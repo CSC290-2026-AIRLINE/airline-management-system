@@ -154,6 +154,12 @@ export function parseDelayBody(raw: unknown): DelayInput {
 // 50 is a guard against a runaway request, not an agreed business limit.
 const MAX_BATCH = 50
 
+/** How many flights of a batch went through (a 2xx status) and how many did not, for the `summary` of a 207 answer. */
+export const batchSummary = (results: { status: number }[]) => {
+  const ok = results.filter((r) => r.status < 400).length
+  return { ok, failed: results.length - ok }
+}
+
 /** POST flights/batch/aircraft: the flights and the one aircraft to put on all of them. */
 export function parseBatchAircraftBody(raw: unknown): BatchAircraftInput {
   const body = asBody(raw)

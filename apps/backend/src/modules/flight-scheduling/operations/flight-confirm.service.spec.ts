@@ -185,7 +185,7 @@ describe('FlightConfirmService.confirmBatch', () => {
       return Promise.resolve(done(f.flight_number) as never)
     })
 
-    const { results } = await service.confirmBatch(
+    const { results, summary } = await service.confirmBatch(
       {
         flights: [
           flight('ZZ101', '2026-11-02T01:00:00Z'),
@@ -195,6 +195,7 @@ describe('FlightConfirmService.confirmBatch', () => {
       },
       STAFF,
     )
+    expect(summary).toEqual({ ok: 2, failed: 1 })
 
     expect(results.map((r) => [r.flight_number, r.status])).toEqual([
       ['ZZ101', 201],
