@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { SettingsService } from './settings.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -35,8 +35,8 @@ describe('SettingsService', () => {
   })
 
   it('validates the approval mode and the response delay', async () => {
-    await expect(service.update({ approval_mode: 'sometimes' })).rejects.toBeInstanceOf(BadRequestException)
-    await expect(service.update({ approval_response_delay_minutes: -1 })).rejects.toBeInstanceOf(BadRequestException)
+    await expect(service.update({ approval_mode: 'sometimes' })).rejects.toBeInstanceOf(UnprocessableEntityException)
+    await expect(service.update({ approval_response_delay_minutes: -1 })).rejects.toBeInstanceOf(UnprocessableEntityException)
     await service.update({ approval_mode: 'manual', approval_response_delay_minutes: 0 })
     expect(db.flight_setting.upsert).toHaveBeenCalledTimes(2)
   })
@@ -55,18 +55,18 @@ describe('SettingsService', () => {
     expect((db.$transaction.mock.calls[0] as unknown[][])[0]).toHaveLength(2)
   })
 
-  it.each([
-    {},
-    [],
-    null,
-    { holding_limit_minutes: 0 },
-    { holding_limit_minutes: '30' },
-    { holding_limit_minutes: 1.5 },
-    { airline_code: 'XXX' },
-  ])('rejects %j', async (body) => {
+  it.each([[], null])('rejects %j with 400 because it is not a JSON object', async (body) => {
     await expect(service.update(body)).rejects.toBeInstanceOf(BadRequestException)
     expect(db.flight_setting.upsert).not.toHaveBeenCalled()
   })
+
+  it.each([{}, { holding_limit_minutes: 0 }, { holding_limit_minutes: '30' }, { holding_limit_minutes: 1.5 }, { airline_code: 'XXX' }])(
+    'rejects %j',
+    async (body) => {
+      await expect(service.update(body)).rejects.toBeInstanceOf(UnprocessableEntityException)
+      expect(db.flight_setting.upsert).not.toHaveBeenCalled()
+    },
+  )
 
   it('saves one key from PUT flight-settings/:key, taking a number as text too', async () => {
     await service.updateOne('holding_limit_minutes', { value: '45' })
@@ -75,9 +75,9 @@ describe('SettingsService', () => {
     )
   })
 
-  it('refuses an unknown key with 404 and a missing or bad value with 400', async () => {
+  it('refuses an unknown key with 404 and a missing or bad value with 422', async () => {
     await expect(Promise.resolve().then(() => service.updateOne('colour', { value: 'red' }))).rejects.toBeInstanceOf(NotFoundException)
-    await expect(service.updateOne('approval_mode', {})).rejects.toBeInstanceOf(BadRequestException)
-    await expect(service.updateOne('approval_mode', { value: 'sometimes' })).rejects.toBeInstanceOf(BadRequestException)
+    await expect(service.updateOne('approval_mode', {})).rejects.toBeInstanceOf(UnprocessableEntityException)
+    await expect(service.updateOne('approval_mode', { value: 'sometimes' })).rejects.toBeInstanceOf(UnprocessableEntityException)
   })
 })

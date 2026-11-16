@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { RouteService } from './route.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -34,8 +34,11 @@ describe('RouteService', () => {
       expect(db.route.create).toHaveBeenCalledWith({ data: { ...valid, origin: 'AAA', destination: 'BBB', is_active: undefined } })
     })
 
+    it('rejects a body that is not an object with 400', async () => {
+      await expect(service.create(null)).rejects.toBeInstanceOf(BadRequestException)
+    })
+
     it.each([
-      ['non-object body', null],
       ['bad origin', { ...valid, origin: 'AA' }],
       ['same origin and destination', { ...valid, destination: 'AAA' }],
       ['zero distance', { ...valid, distance_km: 0 }],
@@ -43,7 +46,7 @@ describe('RouteService', () => {
       ['string distance', { ...valid, distance_km: '900' }],
       ['non-boolean is_active', { ...valid, is_active: 1 }],
     ])('rejects %s', async (_label, body) => {
-      await expect(service.create(body)).rejects.toBeInstanceOf(BadRequestException)
+      await expect(service.create(body)).rejects.toBeInstanceOf(UnprocessableEntityException)
       expect(db.route.create).not.toHaveBeenCalled()
     })
 

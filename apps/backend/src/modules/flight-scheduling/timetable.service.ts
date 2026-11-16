@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { ListTimetablesQueryDto, parseTimetableBody } from './dto/timetable.dto'
 import { parseDate, parseLimit, prismaCode, UUID } from './pagination'
@@ -100,7 +100,7 @@ export class TimetableService {
       ? flightNumber.startsWith(setting.value) && /^\d{1,4}$/.test(flightNumber.slice(setting.value.length))
       : /^[A-Z0-9]{2}\d{1,4}$/.test(flightNumber)
     if (!ok) {
-      throw new BadRequestException(
+      throw new UnprocessableEntityException(
         setting
           ? `flight_number must be ${setting.value} followed by 1 to 4 digits`
           : 'flight_number must be a 2-character airline code followed by 1 to 4 digits',

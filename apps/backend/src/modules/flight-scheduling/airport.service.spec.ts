@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { AirportService } from './airport.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -35,8 +35,11 @@ describe('AirportService', () => {
       })
     })
 
+    it('rejects a body that is not an object with 400', async () => {
+      await expect(service.create('nope')).rejects.toBeInstanceOf(BadRequestException)
+    })
+
     it.each([
-      ['non-object body', 'nope'],
       ['bad iata', { ...valid, iata_code: 'BK' }],
       ['bad icao', { ...valid, icao_code: 'VTB' }],
       ['bad timezone', { ...valid, timezone: 'Mars/Base' }],
@@ -49,7 +52,7 @@ describe('AirportService', () => {
       ['blank country', { ...valid, country: '  ' }],
       ['non-boolean is_active', { ...valid, is_active: 'yes' }],
     ])('rejects %s', async (_label, body) => {
-      await expect(service.create(body)).rejects.toBeInstanceOf(BadRequestException)
+      await expect(service.create(body)).rejects.toBeInstanceOf(UnprocessableEntityException)
       expect(db.airport.create).not.toHaveBeenCalled()
     })
 
