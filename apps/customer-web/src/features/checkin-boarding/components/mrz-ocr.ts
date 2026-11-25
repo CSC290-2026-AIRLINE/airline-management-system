@@ -1,3 +1,4 @@
+import { toAlpha2 } from '../domain/countries.ts'
 import { validateMrz } from '../domain/mrz.ts'
 import { MRZ_LENGTH } from './mrz-input.ts'
 
@@ -10,8 +11,6 @@ export interface MrzLines {
 const DIGIT_POSITIONS = [9, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 42, 43]
 /** Where it always holds a letter: the nationality code. */
 const LETTER_POSITIONS = [10, 11, 12]
-/** Line 1's issuing country code. */
-const LINE1_LETTER_POSITIONS = [2, 3, 4]
 
 const TO_DIGIT: Record<string, string> = { O: '0', Q: '0', D: '0', I: '1', L: '1', B: '8', S: '5', Z: '2', G: '6' }
 const TO_LETTER: Record<string, string> = { '0': 'O', '1': 'I', '8': 'B', '5': 'S', '2': 'Z', '6': 'G' }
@@ -39,9 +38,17 @@ export function mrzFromOcrText(text: string): MrzLines | null {
     if (lines[i][0] !== 'P') continue
     const line1 = repairLine1(lines[i])
     const line2 = repairLine2(lines[i + 1])
-    if (line1 && line2 && validateMrz(line1, line2).ok) return { line1, line2 }
+    if (line1 && line2 && validateMrz(line1, line2).ok && uncheckedFieldsPlausible(line1, line2)) return { line1, line2 }
   }
   return null
+}
+
+/**
+ * No check digit covers the two country codes or the sex, so a misread there would pass `validateMrz`: they must be a
+ * real code and M, F or '<'. A refugee or UN document (XXA, UNO…) has no country and is typed instead of scanned.
+ */
+function uncheckedFieldsPlausible(line1: string, line2: string): boolean {
+  return toAlpha2(line1.slice(2, 5)) !== null && toAlpha2(line2.slice(10, 13)) !== null && 'MF<'.includes(line2[20])
 }
 
 /** True when two reads are the same passport, read the same way. */
@@ -49,7 +56,10 @@ export function sameRead(a: MrzLines | null, b: MrzLines | null): boolean {
   return a !== null && b !== null && a.line1 === b.line1 && a.line2 === b.line2
 }
 
-/** Line 1: the trailing filler is restored from its first '<' on, then padded or trimmed to 44. */
+/**
+ * Line 1: the trailing filler is restored from its first '<' on, then padded or trimmed to 44. A TD3 line 1 never holds
+ * a digit (type, country code and names are letters), so a digit is the letter it looks like.
+ */
 function repairLine1(raw: string): string | null {
   let line = repairTrailingFiller(raw)
   const fill = /<*$/.exec(line)![0].length
@@ -58,7 +68,7 @@ function repairLine1(raw: string): string | null {
     line = line.slice(0, MRZ_LENGTH)
   }
   line = line.padEnd(MRZ_LENGTH, '<')
-  return replaceAt(line, LINE1_LETTER_POSITIONS, TO_LETTER)
+  return line.replace(/[0-9]/g, (digit) => TO_LETTER[digit] ?? digit)
 }
 
 /** Line 2: the filler before the last two check digits is restored and resized to make 44, then digits and letters by position. */

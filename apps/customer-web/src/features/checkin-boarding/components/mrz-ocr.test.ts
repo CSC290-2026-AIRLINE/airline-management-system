@@ -49,6 +49,12 @@ test('letters in the passport number are left as read', () => {
   for (const [line1, line2] of [ANNA, DANA]) assert.deepEqual(read(line1, line2), { line1, line2 })
 })
 
+test('digits read in the names of line 1 become letters', () => {
+  const [line1, line2] = DEMO[9] // Ji-woo Park: JI<WOO read as JI<W00
+  assert.deepEqual(read(line1.replace('WOO', 'W00'), line2), { line1, line2 })
+  assert.deepEqual(read(line1.replace('WOO', 'W0O'), line2), { line1, line2 })
+})
+
 test('filler misread as K at the end of line 1 becomes <', () => {
   const [line1, line2] = NARONG
   const misread = 'P<THASUKJAI<<NARONG<<K<<<<KK<<<<<<<<<<<<<<<<'
@@ -83,6 +89,18 @@ test('a wrong check digit is refused', () => {
   const [line1, line2] = NARONG
   assert.equal(read(line1, `${line2.slice(0, 43)}9`), null)
   assert.equal(read(line1, line2.replace('8503127', '8503137')), null)
+})
+
+test('a country code that is no country is refused (no check digit covers it)', () => {
+  const [line1, line2] = DEMO[8] // Tom Becker, DEU
+  assert.equal(read(line1, line2.replace('DEU', 'OEU')), null)
+  assert.equal(read(line1.replace('DEU', 'OEU'), line2), null)
+})
+
+test('a sex other than M, F or < is refused (no check digit covers it)', () => {
+  const [line1, line2] = DEMO[10] // Arun Mehta, M
+  assert.equal(read(line1, `${line2.slice(0, 20)}R${line2.slice(21)}`), null)
+  assert.deepEqual(read(line1, line2), { line1, line2 })
 })
 
 test('text without an MRZ gives nothing', () => {
