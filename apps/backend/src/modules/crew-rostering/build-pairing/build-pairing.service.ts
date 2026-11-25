@@ -5,7 +5,7 @@ import { AuditService } from '@backend/modules/admin-console/audit/audit.service
 import { loadBaseContext } from '@backend/modules/crew-rostering/base-context'
 import { writeRosteringAudit } from '@backend/modules/crew-rostering/rostering-audit'
 import { RosteringErrorCode, rosteringError } from '@backend/modules/crew-rostering/rostering-error'
-import { buildChains, seededRandom } from './chain-builder'
+import { buildChains } from './chain-builder'
 import { isRestBetween, localDay, shortName } from '@backend/modules/crew-rostering/crew-format'
 import { lockDraftRun } from '@backend/modules/crew-rostering/run-lock'
 
@@ -325,10 +325,10 @@ export class BuildPairingService {
   /**
    * Proposes pairings from the window's unpaired flights. Nothing is stored.
    *
-   * Seeds and connections are picked at random (see `buildChains`), but from a seed made of the base, the dates and
-   * the free flights, so the same input proposes the same pairings every time. Most chains come home to base and some do not. A chain that cannot close is offered
-   * anyway, as Invalid, so Ops can repair it by hand before committing. Pairings committed earlier
-   * come back too, with their run, and their flights are not offered again.
+   * `buildChains` looks for as many legal pairings as the free flights allow, judged by the same checks commit runs, and
+   * the same input always proposes the same pairings. A flight from base that no legal pairing can use is still offered,
+   * as Invalid with the check it fails, so Ops can see what is missing. Pairings committed earlier come back too, with
+   * their run, and their flights are not offered again.
    *
    * Drafts stored by an earlier version of this step are removed first, since they would hold
    * flights nobody can see. From here on a pairing exists in the database only once it is committed.
@@ -362,13 +362,18 @@ export class BuildPairingService {
     ])
 
     const free = flights.filter((flight) => flight.pairing_leg === null)
-    const chains = buildChains(
-      free,
-      params.base,
-      MIN_CONNECTION_MINUTES,
-      (seed, flight) => this.spanDays(seed.dep_at, flight.arr_at, context.timeZone) <= context.defaults.maxPairingDays,
-      seededRandom([params.base, params.dateFrom, params.dateTo, ...free.map((flight) => flight.id)].join('|')),
-    )
+    // The same checks commit runs, so a proposal marked Valid is one commit accepts.
+    const judge = (chain: readonly FlightDbRow[]): PairingEvaluationRow => {
+      const legs = chain.map((flight): FlightLegRow => ({ ...this.toFlightFields(flight), flightId: flight.id, addedManually: false }))
+      return this.evaluate(legs, params.base, this.limitsFor(legs, context), context.timeZone)
+    }
+    const chains = buildChains(free, {
+      base: params.base,
+      minConnectionMinutes: MIN_CONNECTION_MINUTES,
+      withinSpan: (seed, flight) => this.spanDays(seed.dep_at, flight.arr_at, context.timeZone) <= context.defaults.maxPairingDays,
+      isLegal: (chain) => judge(chain).status === 'passed',
+      canGrow: (chain) => judge(chain).checks.every((check) => check.status === 'passed' || check.code === 'PAIRING_NOT_CLOSED'),
+    })
 
     // Pairings committed earlier are listed too, first and locked, so Ops can see what is already on its way to Assign crew.
     const pairings: PairingRow[] = committedRows.map((row) => this.toPairingRow(row, context))

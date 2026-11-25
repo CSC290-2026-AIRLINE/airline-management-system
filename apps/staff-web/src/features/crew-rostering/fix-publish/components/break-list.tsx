@@ -8,7 +8,8 @@
  * them, because "where did this go" is the question a break list has to answer alone.
  */
 import { listLabel } from '../types/labels'
-import type { FixBreak } from '../types/types'
+import { changeTagFor } from '../types/flight-changes'
+import type { FixBreak, FlightChange } from '../types/types'
 
 interface BreakListProps {
   breaks: readonly FixBreak[]
@@ -17,6 +18,8 @@ interface BreakListProps {
   /** `Rule breaks` while drafting, `Open seats` once the roster is live. */
   title: string
   subtitle?: string
+  /** What Feature 2 changed on this roster's flights, so a break one of them may have caused is tagged `Flight change`. */
+  changes?: readonly FlightChange[]
   /**
    * Take whatever height the parent column has left (the fix panel beside it decides the column's height) and
    * scroll the list inside it. Without it the list is as tall as its contents up to a cap, then scrolls.
@@ -60,7 +63,7 @@ function rowStyle(item: FixBreak, selected: boolean): string {
   return `${border} ${item.resolution === undefined ? 'bg-invalid/5' : 'bg-valid/8'}`
 }
 
-export function BreakList({ breaks, selectedId, onSelect, title, subtitle, fill = false }: BreakListProps) {
+export function BreakList({ breaks, selectedId, onSelect, title, subtitle, changes, fill = false }: BreakListProps) {
   return (
     <section
       className={`flex min-h-0 flex-col rounded-2xl border border-border-desc/40 bg-card-bg px-5 py-5 ${fill ? 'flex-1' : 'max-h-[32rem]'}`}
@@ -79,6 +82,7 @@ export function BreakList({ breaks, selectedId, onSelect, title, subtitle, fill 
             const closed = item.resolution !== undefined
             const overridden = item.resolution?.kind === 'overridden'
             const selected = item.id === selectedId
+            const tag = changes ? changeTagFor(item, changes) : undefined
             return (
               <li key={item.id}>
                 <button
@@ -107,6 +111,13 @@ export function BreakList({ breaks, selectedId, onSelect, title, subtitle, fill 
                   <span className={`text-[13px] leading-relaxed break-words ${closed ? 'text-valid/80' : 'text-primary-text/70'}`}>
                     {closed ? item.resolution?.summary : item.shortDetail}
                   </span>
+
+                  {/* Flight Scheduling moved this flight after it was paired, so this break may be the result. */}
+                  {tag && (
+                    <span className="w-fit rounded-full border border-blue-200 bg-info-bg px-2.5 py-0.5 text-[11px] font-semibold text-blue-800">
+                      Flight change · {tag}
+                    </span>
+                  )}
                 </button>
               </li>
             )

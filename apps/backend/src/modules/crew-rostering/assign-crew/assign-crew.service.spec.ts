@@ -307,6 +307,70 @@ describe('AssignCrewService.storeBreaks', () => {
   })
 })
 
+describe('AssignCrewService.evaluate police seats', () => {
+  const evaluate = (...args: unknown[]) =>
+    (service() as unknown as { evaluate: (...a: unknown[]) => { rule: string; legId: string; detail: string }[] }).evaluate(...args)
+  const flight = pairing([leg('1', '2026-09-03T01:00:00Z', '2026-09-03T05:00:00Z')])
+  const context = { defaults: LIMITS, countryRules: new Map(), airportCountry: new Map(), countryLanguages: new Map(), timeZone: 'UTC' }
+  const officers = ['p-1', 'p-2'].map((id) => ({
+    pairing_leg_id: '1',
+    pairing_id: 'p-1',
+    crew_id: id,
+    role: 'police',
+    crew: crew(id, 'police'),
+  }))
+  const noSeat = (freeSeats?: Map<string, number>) =>
+    evaluate([flight], officers, new Map(), context, freeSeats).filter((item) => item.rule === 'POLICE_NO_SEAT')
+
+  it('raises POLICE_NO_SEAT when Feature 3 has fewer free front aisle seats than police on the leg', () => {
+    const found = noSeat(new Map([['1', 1]]))
+
+    expect(found).toHaveLength(1)
+    expect(found[0].detail).toBe('TG1 has 1 free front aisle seat for 2 police.')
+  })
+
+  it('raises nothing when there is a seat for each officer', () => {
+    expect(noSeat(new Map([['1', 2]]))).toHaveLength(0)
+  })
+
+  it('raises nothing when Feature 3 could not answer for the leg, or is not connected', () => {
+    expect(noSeat(new Map())).toHaveLength(0)
+    expect(noSeat(undefined)).toHaveLength(0)
+  })
+})
+
+describe('AssignCrewService.check reads police seats from Feature 3', () => {
+  it('asks only for international legs that have police on them', async () => {
+    const asked: string[] = []
+    const instance = new AssignCrewService(
+      {} as unknown as DbService,
+      fakeClock() as unknown as SimulationClock,
+      fakeAudit() as unknown as AuditService,
+      {
+        freeSeats: (flightId: string) => {
+          asked.push(flightId)
+          return Promise.resolve(4)
+        },
+      },
+    )
+    const domestic = leg('2', '2026-09-03T08:00:00Z', '2026-09-03T10:00:00Z', { international: false })
+    const international = leg('1', '2026-09-03T01:00:00Z', '2026-09-03T05:00:00Z')
+    const free = await (
+      instance as unknown as { freePoliceSeats: (p: unknown, a: unknown) => Promise<Map<string, number>> }
+    ).freePoliceSeats(
+      [pairing([international, domestic])],
+      [
+        { pairing_leg_id: '1', role: 'police' },
+        { pairing_leg_id: '2', role: 'police' },
+        { pairing_leg_id: '1', role: 'captain' },
+      ],
+    )
+
+    expect(asked).toEqual(['f-1'])
+    expect([...free]).toEqual([['1', 4]])
+  })
+})
+
 describe('AssignCrewService duties', () => {
   it('groups a late duty and an early one under minimum rest into one duty', () => {
     // Lands 23:45 and leaves 00:05 the next day: 0.3h apart, nowhere near the 10h rest.

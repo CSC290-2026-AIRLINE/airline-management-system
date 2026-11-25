@@ -17,6 +17,7 @@ import {
 } from '@backend/modules/crew-rostering/assign-crew/assign-crew.service'
 import { isoDate, shortName } from '@backend/modules/crew-rostering/crew-format'
 import { RosteringErrorCode, rosteringError } from '@backend/modules/crew-rostering/rostering-error'
+import { lockDraftRun } from '@backend/modules/crew-rostering/run-lock'
 
 /**
  * Feature 8 · Step 4 — fix and publish.
@@ -137,6 +138,12 @@ export interface FixBreakRow {
   /** Present while the item is open. */
   replacement?: ReplacementSetRow
   resolution?: ResolutionRow
+  /**
+   * True while the run is a draft, this item is open, and both its pairing and at least one other pairing have crew on them.
+   * Taking everyone off the pairing then moves it to the next round (see `moveToNextRound`), which is the way out when
+   * nobody at the base can legally take the seat.
+   */
+  canMoveToNextRound: boolean
 }
 
 export interface PublishCheckRow {
@@ -161,6 +168,36 @@ export interface FixPublishState {
   remainingPairings: number
   /** Before publishing: pairings of this run with nobody on them, which publishing moves to a new draft run. */
   notCrewed: NotCrewedRow[]
+  /** What Feature 2 changed on this roster's flights after they were paired, newest first. The page tags the breaks they may have caused. */
+  flightChanges: FlightChangeRow[]
+}
+
+/** The Feature 2 events that can move a roster: the same ones the flight-change listener re-checks on. */
+export const FLIGHT_CHANGE_TYPES = ['delayed', 'rescheduled', 'aircraft_changed', 'diverted', 'cancelled'] as const
+export type FlightChangeType = (typeof FLIGHT_CHANGE_TYPES)[number]
+
+/** One Feature 2 change to a flight of the roster, from its `flight_event` row. */
+export interface FlightChangeRow {
+  /** `pairing_leg.id`, which a break's `legId` matches. */
+  legId: string
+  /** The flight's id, to open it in Flight Scheduling. */
+  flightId: string
+  /** `P-101`. */
+  pairingCode: string
+  flightNumber: string
+  /** `YYYY-MM-DD`. */
+  serviceDate: string
+  type: FlightChangeType
+  delayMinutes: number | null
+  oldDepAt: string | null
+  newDepAt: string | null
+  /** Where a diverted flight went. */
+  newDestination: string | null
+  /** Tail numbers of an aircraft change. */
+  fromAircraft: string | null
+  toAircraft: string | null
+  reasonCode: string | null
+  occurredAt: string
 }
 
 export interface FixOutcome {
@@ -364,6 +401,7 @@ export class FixPublishService {
           limits: null,
           remainingPairings: 0,
           notCrewed: [],
+          flightChanges: [],
         }
   }
 
@@ -563,6 +601,51 @@ export class FixPublishService {
   }
 
   /**
+   * Moves the pairing a break is on to the next round: everyone comes off it, so this round neither judges nor publishes it.
+   *
+   * This is the way out when nobody at the base can legally take the seat. Publishing then moves the pairing to a new
+   * draft run for the same window, where Assign crew ("Crew the other N") crews it once crew are free. The run's other
+   * crewed pairings are what keeps it in a round at all: with nobody left on any pairing, the check would judge every
+   * pairing again, so the only crewed pairing is refused. Rows are deleted rather than marked unassigned, as auto-assign
+   * does in a draft run, so nobody is recorded as having come off a seat.
+   */
+  async moveToNextRound(breakId: string, actorUserId: string | undefined): Promise<FixOutcome> {
+    const brk = await this.readBreak(breakId)
+    if (brk.resolved_at !== null) throw new ConflictException('This item is already closed')
+
+    const actor = await this.audit.resolveActor(actorUserId)
+    const code = await this.db.$transaction(async (tx) => {
+      await lockDraftRun(tx, brk.roster_run_id, 'This roster is published, so a pairing can no longer move to the next round')
+      const world = await this.loadWorld(tx, brk.roster_run_id)
+      const pairing = world.pairingById.get(brk.pairing_id)
+      if (!pairing) throw new ConflictException('This pairing is no longer in the run. Reload to see the roster as it is now.')
+      if (this.otherCrewedPairing(pairing.id, world) === null) {
+        throw new ConflictException(
+          `${pairing.code} is the only pairing with crew on it, so it cannot wait for the next round. Add crew, or take ${pairing.code} out of this roster.`,
+        )
+      }
+      const removed = await tx.pairing_leg_assignment.deleteMany({ where: { pairing_id: pairing.id, unassigned_at: null } })
+      await this.writeAudit(tx, actor, {
+        action: 'update',
+        entityType: 'roster_run',
+        entityId: brk.roster_run_id,
+        summary: `${pairing.code} moved to the next round: ${removed.count} ${removed.count === 1 ? 'seat' : 'seats'} cleared (${brk.rule} on ${world.legs.get(brk.pairing_leg_id)?.flightNumber ?? 'a leg'})`,
+        before: { pairing: pairing.code, seats: removed.count, rule: brk.rule },
+        after: { pairing: pairing.code, seats: 0, round: 'next' },
+      })
+      return pairing.code
+    })
+
+    // The re-check drops the pairing's open breaks: in a draft run, breaks of a pairing nobody is on are deleted, not fixed.
+    const state = await this.check(brk.roster_run_id)
+    return {
+      closed: true,
+      state,
+      banner: `${code} moved to the next round. Nobody is on it now, so it is not checked or published with this roster. After publishing, crew it with "Crew the other ${state.notCrewed.length}".`,
+    }
+  }
+
+  /**
    * Takes somebody off one leg. The seat stays empty — nothing is filled automatically —
    * and the re-check reports it as an open item for the operator.
    */
@@ -706,7 +789,10 @@ export class FixPublishService {
     const closedFixed = rows.filter((row) => row.resolved_at !== null && row.resolution === 'fixed').map((row) => row.id)
     const trail = await this.swapTrail(closedFixed)
 
-    const breaks = inFlightOrder(rows, world.legs, world.pairingById).map((row, index) => this.toFixBreakRow(row, index + 1, world, trail))
+    const draft = current.rosterRun.status === 'draft'
+    const breaks = inFlightOrder(rows, world.legs, world.pairingById).map((row, index) =>
+      this.toFixBreakRow(row, index + 1, world, trail, draft),
+    )
     const uncovered = new Set(
       breaks.filter((item) => item.resolution === undefined && item.code === 'NO_LEGAL_CREW').map((item) => item.legId),
     )
@@ -724,7 +810,74 @@ export class FixPublishService {
       limits: world.pairings[0]?.limits ?? world.context.defaults,
       remainingPairings,
       notCrewed: current.rosterRun.status === 'draft' ? current.notCrewed : [],
+      flightChanges: await this.flightChanges(world),
     }
+  }
+
+  /**
+   * The Feature 2 changes made to this batch's flights after each was paired, newest first. A change from before the pairing is already
+   * in the flight's times, so it is not a reason for anything on this roster.
+   */
+  private async flightChanges(world: World): Promise<FlightChangeRow[]> {
+    const legs = [...world.legs.values()].filter((leg) => world.scope.has(leg.pairingId))
+    if (legs.length === 0) return []
+    const byFlight = new Map(legs.map((leg) => [leg.flightId, leg]))
+    const [paired, events] = await Promise.all([
+      this.db.pairing_leg.findMany({ where: { id: { in: legs.map((leg) => leg.id) } }, select: { id: true, created_at: true } }),
+      this.db.flight_event.findMany({
+        where: { flight_id: { in: [...byFlight.keys()] }, type: { in: [...FLIGHT_CHANGE_TYPES] } },
+        orderBy: { occurred_at: 'desc' },
+        take: 200,
+        select: {
+          flight_id: true,
+          type: true,
+          delay_minutes: true,
+          old_dep_at: true,
+          new_dep_at: true,
+          new_destination: true,
+          old_aircraft_id: true,
+          new_aircraft_id: true,
+          disruption_reason_code: true,
+          occurred_at: true,
+        },
+      }),
+    ])
+    const pairedAt = new Map(paired.map((row) => [row.id, row.created_at]))
+    const recent = events.filter((event) => {
+      const leg = byFlight.get(event.flight_id)
+      const since = leg ? pairedAt.get(leg.id) : undefined
+      return leg !== undefined && since !== undefined && event.occurred_at > since
+    })
+    const aircraftIds = [
+      ...new Set(recent.flatMap((event) => [event.old_aircraft_id, event.new_aircraft_id]).filter((id): id is string => id !== null)),
+    ]
+    const tails = new Map(
+      aircraftIds.length === 0
+        ? []
+        : (await this.db.aircraft.findMany({ where: { id: { in: aircraftIds } }, select: { id: true, tail_number: true } })).map((row) => [
+            row.id,
+            row.tail_number,
+          ]),
+    )
+    return recent.map((event) => {
+      const leg = byFlight.get(event.flight_id)!
+      return {
+        legId: leg.id,
+        flightId: leg.flightId,
+        pairingCode: leg.pairingCode,
+        flightNumber: leg.flightNumber,
+        serviceDate: leg.serviceDate,
+        type: event.type as FlightChangeType,
+        delayMinutes: event.delay_minutes,
+        oldDepAt: event.old_dep_at === null ? null : event.old_dep_at.toISOString(),
+        newDepAt: event.new_dep_at === null ? null : event.new_dep_at.toISOString(),
+        newDestination: event.new_destination,
+        fromAircraft: event.old_aircraft_id === null ? null : (tails.get(event.old_aircraft_id) ?? null),
+        toAircraft: event.new_aircraft_id === null ? null : (tails.get(event.new_aircraft_id) ?? null),
+        reasonCode: event.disruption_reason_code,
+        occurredAt: event.occurred_at.toISOString(),
+      }
+    })
   }
 
   /** Pairings waiting in a draft run of the same base and window that was made after this run: what its publish left over. */
@@ -747,11 +900,23 @@ export class FixPublishService {
     })
   }
 
+  /**
+   * When `pairingId` has crew on it and another pairing of the run does too, one of those others; otherwise null. Taking
+   * everyone off the only crewed pairing would leave a run nobody is on, which the check judges in full again, so the
+   * pairing could not leave this round that way.
+   */
+  private otherCrewedPairing(pairingId: string, world: World): string | null {
+    const crewed = new Set(world.assignments.map((item) => item.pairingId))
+    if (!crewed.has(pairingId)) return null
+    return [...crewed].find((id) => id !== pairingId) ?? null
+  }
+
   private toFixBreakRow(
     row: BreakDbRow,
     position: number,
     world: World,
     trail: Map<string, { summary: string; short: string }>,
+    draft: boolean,
   ): FixBreakRow {
     const leg = world.legs.get(row.pairing_leg_id)
     const pairing = world.pairingById.get(row.pairing_id)
@@ -809,6 +974,7 @@ export class FixPublishService {
       facts,
       replacement: open ? this.replacementSet(plan, world) : undefined,
       resolution: open ? undefined : this.resolutionFor(row, rule, seatRole, trail),
+      canMoveToNextRound: open && draft && this.otherCrewedPairing(row.pairing_id, world) !== null,
     }
   }
 
@@ -853,7 +1019,7 @@ export class FixPublishService {
         return `Add ${seats} ${ROLE_LABEL[role].toLowerCase()}${role === 'cabin_crew' && leg ? ` (${leg.cabinCrewRequired} on this leg)` : ''}`
       }
       case 'DUTY_LIMIT':
-        return 'Change the pairing in Build pairings'
+        return 'Move the flight, or rebuild the pairing'
       default:
         return subject ? `Replace ${shortName(subject)}` : 'Replace the crew member'
     }
@@ -914,7 +1080,14 @@ export class FixPublishService {
       return { mode: 'replace-subject', role, scope, subjectId: row.crew_id, languages: [] }
     }
 
-    return none('This rule is about the pairing itself, not a person, so a swap cannot close it. Change the pairing in Build pairings.')
+    if (row.rule === 'DUTY_LIMIT') {
+      return none(
+        'The duty is too long, and no swap changes how long it is. It closes by itself once Flight Scheduling moves the flight so the duty fits again. Or delete the pairing in Build pairings and build it again.',
+      )
+    }
+    return none(
+      'This rule is about the pairing itself, not a person, so a swap cannot close it. Delete the pairing in Build pairings and build it again.',
+    )
   }
 
   /**

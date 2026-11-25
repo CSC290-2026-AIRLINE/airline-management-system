@@ -18,6 +18,7 @@ import { validateEnv } from './config/env.validation'
 import { AssignCrewModule } from './modules/crew-rostering/assign-crew/assign-crew.module'
 import { BuildPairingModule } from './modules/crew-rostering/build-pairing/build-pairing.module'
 import { FixPublishModule } from './modules/crew-rostering/fix-publish/fix-publish.module'
+import { FlightChangesModule } from './modules/crew-rostering/flight-changes/flight-changes.module'
 import { SetupCrewModule } from './modules/crew-rostering/setup-crew/setup-crew.module'
 import { SetupRuleModule } from './modules/crew-rostering/setup-rule/setup-rule.module'
 import { ScreeningModule } from './modules/screening/screening.module'
@@ -48,6 +49,7 @@ import { PaymentsDevToolsModule } from './modules/payments-dev-tools/payments-de
     BuildPairingModule,
     AssignCrewModule,
     FixPublishModule,
+    FlightChangesModule,
     SetupCrewModule,
     SetupRuleModule,
     PricingModule,

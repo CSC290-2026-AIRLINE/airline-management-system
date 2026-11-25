@@ -384,6 +384,95 @@ describe('FixPublishService swap, who comes off', () => {
   })
 })
 
+describe('FixPublishService.moveToNextRound', () => {
+  const crewedOn = (...pairingIds: string[]) => ({
+    pairingById: new Map([
+      ['p-1', { id: 'p-1', code: 'P-1' }],
+      ['p-2', { id: 'p-2', code: 'P-2' }],
+    ]),
+    legs: new Map([['leg-1', { flightNumber: 'FX803' }]]),
+    assignments: pairingIds.map((pairingId, index) => ({
+      id: `a-${index}`,
+      crewId: `c-${index}`,
+      pairingId,
+      legId: 'leg-1',
+      role: 'captain',
+    })),
+  })
+
+  function nextRoundSetup(world: unknown, options: { runStatus?: string; resolved?: boolean } = {}) {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ status: options.runStatus ?? 'draft' }]),
+      pairing_leg_assignment: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }) },
+    }
+    const db = { $transaction: jest.fn((write: (client: typeof tx) => Promise<unknown>) => write(tx)) }
+    const audit = fakeAudit()
+    const service = new FixPublishService(
+      db as unknown as DbService,
+      {} as AssignCrewService,
+      audit as unknown as AuditService,
+      fakeClock() as unknown as SimulationClock,
+    )
+    const internals = service as unknown as Record<'readBreak' | 'loadWorld', unknown>
+    jest.spyOn(internals as { readBreak: () => Promise<unknown> }, 'readBreak').mockResolvedValue({
+      id: 'brk-1',
+      roster_run_id: 'run-1',
+      pairing_id: 'p-1',
+      pairing_leg_id: 'leg-1',
+      rule: 'NO_LEGAL_CREW',
+      role: 'captain',
+      crew_id: null,
+      detail: 'FX803 has no legal captain.',
+      resolved_at: options.resolved ? new Date() : null,
+    })
+    jest.spyOn(internals as { loadWorld: () => Promise<unknown> }, 'loadWorld').mockResolvedValue(world)
+    const check = jest.spyOn(service, 'check').mockResolvedValue({ breaks: [], notCrewed: [{}] } as never)
+    return { service, tx, audit, check }
+  }
+
+  it('takes everyone off the pairing, logs it, and re-checks so its breaks leave this round', async () => {
+    const { service, tx, audit, check } = nextRoundSetup(crewedOn('p-1', 'p-2'))
+
+    const outcome = await service.moveToNextRound('brk-1', 'user-1')
+
+    expect(tx.pairing_leg_assignment.deleteMany).toHaveBeenCalledWith({ where: { pairing_id: 'p-1', unassigned_at: null } })
+    expect(audit.write).toHaveBeenCalledWith(
+      expect.objectContaining({ entityType: 'roster_run', summary: expect.stringContaining('P-1 moved to the next round') }),
+      tx,
+    )
+    expect(check).toHaveBeenCalledWith('run-1')
+    expect(outcome.closed).toBe(true)
+    expect(outcome.banner).toContain('Crew the other 1')
+  })
+
+  it('refuses the only pairing with crew on it, and changes nothing', async () => {
+    const { service, tx } = nextRoundSetup(crewedOn('p-1'))
+
+    await expect(service.moveToNextRound('brk-1', 'user-1')).rejects.toThrow('only pairing with crew on it')
+    expect(tx.pairing_leg_assignment.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('refuses a published roster, and a closed item', async () => {
+    const published = nextRoundSetup(crewedOn('p-1', 'p-2'), { runStatus: 'published' })
+    await expect(published.service.moveToNextRound('brk-1', 'user-1')).rejects.toBeInstanceOf(ConflictException)
+    expect(published.tx.pairing_leg_assignment.deleteMany).not.toHaveBeenCalled()
+
+    const closed = nextRoundSetup(crewedOn('p-1', 'p-2'), { resolved: true })
+    await expect(closed.service.moveToNextRound('brk-1', 'user-1')).rejects.toThrow('already closed')
+  })
+
+  it('offers the move only on an open item of a draft run whose pairing and another one are crewed', () => {
+    type Internals = { otherCrewedPairing: (pairingId: string, world: unknown) => string | null }
+    const service = new FixPublishService({} as DbService, {} as AssignCrewService, {} as AuditService, fakeClock() as never)
+    const other = (pairingId: string, world: unknown) => (service as unknown as Internals).otherCrewedPairing(pairingId, world)
+
+    expect(other('p-1', crewedOn('p-1', 'p-2'))).toBe('p-2')
+    expect(other('p-1', crewedOn('p-1'))).toBeNull()
+    // Nobody is on p-1 already, so there is nothing to move.
+    expect(other('p-1', crewedOn('p-2'))).toBeNull()
+  })
+})
+
 describe('FixPublishService.raiseSickCall', () => {
   const NOW = new Date('2026-11-21T00:00:00Z')
 
@@ -570,5 +659,91 @@ describe('inFlightOrder', () => {
   it('puts a break whose leg is gone last', () => {
     const rows = [row('gone', 'missing', 'p9'), row('a', 'late', 'p9')]
     expect(inFlightOrder(rows, legs, pairings).map((item) => item.id)).toEqual(['a', 'gone'])
+  })
+})
+
+describe('FixPublishService.flightChanges', () => {
+  const paired = new Date('2026-11-24T10:00:00Z')
+  const event = (over: object) => ({
+    flight_id: 'flight-1',
+    type: 'delayed',
+    delay_minutes: 30,
+    old_dep_at: null,
+    new_dep_at: null,
+    new_destination: null,
+    old_aircraft_id: null,
+    new_aircraft_id: null,
+    disruption_reason_code: 'WX',
+    occurred_at: new Date('2026-11-24T12:00:00Z'),
+    ...over,
+  })
+  const world = (inScope = true) => ({
+    scope: new Set(inScope ? ['p-1'] : []),
+    legs: new Map([
+      [
+        'leg-1',
+        { id: 'leg-1', pairingId: 'p-1', pairingCode: 'P-1', flightId: 'flight-1', flightNumber: 'XX302', serviceDate: '2026-11-27' },
+      ],
+    ]),
+  })
+  function setup(events: object[]) {
+    const db = {
+      pairing_leg: { findMany: jest.fn().mockResolvedValue([{ id: 'leg-1', created_at: paired }]) },
+      flight_event: { findMany: jest.fn().mockResolvedValue(events) },
+      aircraft: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'ac-1', tail_number: 'HS-DM4' },
+          { id: 'ac-2', tail_number: 'HS-O01' },
+        ]),
+      },
+    }
+    const service = new FixPublishService(
+      db as unknown as DbService,
+      {} as AssignCrewService,
+      fakeAudit() as unknown as AuditService,
+      fakeClock() as unknown as SimulationClock,
+    )
+    const run = (w: unknown) =>
+      (service as unknown as { flightChanges: (w: unknown) => Promise<Record<string, unknown>[]> }).flightChanges(w)
+    return { db, run }
+  }
+
+  it('lists a delay made after the flight was paired, tied to the leg a break would name', async () => {
+    const { run } = setup([event({})])
+
+    const changes = await run(world())
+
+    expect(changes).toEqual([
+      expect.objectContaining({
+        legId: 'leg-1',
+        pairingCode: 'P-1',
+        flightNumber: 'XX302',
+        serviceDate: '2026-11-27',
+        type: 'delayed',
+        delayMinutes: 30,
+        reasonCode: 'WX',
+      }),
+    ])
+  })
+
+  it('leaves out a change from before the pairing, because the flight times already include it', async () => {
+    const { run } = setup([event({ occurred_at: new Date('2026-11-24T09:00:00Z') })])
+
+    expect(await run(world())).toEqual([])
+  })
+
+  it('names the tail numbers of an aircraft change', async () => {
+    const { run } = setup([event({ type: 'aircraft_changed', delay_minutes: null, old_aircraft_id: 'ac-1', new_aircraft_id: 'ac-2' })])
+
+    expect(await run(world())).toEqual([
+      expect.objectContaining({ type: 'aircraft_changed', fromAircraft: 'HS-DM4', toAircraft: 'HS-O01' }),
+    ])
+  })
+
+  it('reads nothing when no pairing is in play', async () => {
+    const { run, db } = setup([event({})])
+
+    expect(await run(world(false))).toEqual([])
+    expect(db.flight_event.findMany).not.toHaveBeenCalled()
   })
 })

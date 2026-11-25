@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearch } from '@tanstack/react-router'
 import { useAppAuth } from '../../../../auth/AuthProvider'
+import { createBuildPairingsApi } from '../../build-pairings/types/api'
 import { formatDateRange, todayAndTomorrow } from '../../build-pairings/types/format'
 import type { BuildPairingParams } from '../../build-pairings/types/types'
 import { DEFAULT_PARAMS } from '../../assign-crew/types/mock-data'
@@ -22,6 +23,7 @@ import type {
   FixBreak,
   FixOutcome,
   FixPublishData,
+  FlightChange,
   LegAssignment,
   PageBanner,
   PublishCheck,
@@ -66,6 +68,10 @@ export interface FixPublishState {
   /** Puts each chosen person on the seat, one request after the other; the first rejection stops the rest. */
   swapIn: (breakId: string, candidateIds: readonly string[]) => void
   overrideBreak: (breakId: string, reason: string) => void
+  /** Takes everyone off the item's pairing, so it waits for the next round instead of blocking this one. */
+  moveToNextRound: (breakId: string) => void
+  /** Deletes a pairing from this draft roster; its flights go back to Build pairings. */
+  removePairing: (pairingId: string, pairingCode: string) => void
   /** True once a seat a sick call left open has been refilled. */
   isUpdated: boolean
   raiseSickCall: (legId: string, memberId: string, reason: string) => void
@@ -81,6 +87,8 @@ export interface FixPublishState {
   remainingPairings: number
   /** Pairings nobody is on, which publishing moves to a new draft run. */
   notCrewed: readonly NotCrewedPairing[]
+  /** What Feature 2 changed on this roster's flights since they were paired, newest first. */
+  flightChanges: readonly FlightChange[]
   /** The URL asked to open straight in the fix workspace. */
   startInFix: boolean
 }
@@ -225,6 +233,35 @@ export function useFixPublish(): FixPublishState {
     [edit, getApi, isBusy],
   )
 
+  const moveToNextRound = useCallback(
+    (breakId: string) => {
+      if (isBusy) return
+      void edit(() => getApi().moveToNextRound(breakId)).then((answer) => {
+        if (!answer || !('banner' in answer)) return
+        setFixNotice(answer.banner)
+        setSelectedId(null)
+      })
+    },
+    [edit, getApi, isBusy],
+  )
+
+  const removePairing = useCallback(
+    (pairingId: string, pairingCode: string) => {
+      const runId = data?.rosterRun?.id
+      if (!runId || isBusy) return
+      // Build pairings owns deleting a pairing (with its audit line); the re-check then reads the run without it.
+      void edit(async () => {
+        await createBuildPairingsApi(fetchRef.current).deletePairing(pairingId)
+        return getApi().check(runId)
+      }).then((answer) => {
+        if (!answer) return
+        setFixNotice(`${pairingCode} taken out of this roster. Its flights are back in Build pairings to pair again.`)
+        setSelectedId(null)
+      })
+    },
+    [data, edit, getApi, isBusy],
+  )
+
   const raiseSickCall = useCallback(
     (legId: string, memberId: string, reason: string) => {
       const runId = data?.rosterRun?.id
@@ -335,6 +372,8 @@ export function useFixPublish(): FixPublishState {
     publish,
     swapIn,
     overrideBreak,
+    moveToNextRound,
+    removePairing,
     isUpdated: updateNote !== null,
     raiseSickCall,
     coverLeg,
@@ -343,6 +382,7 @@ export function useFixPublish(): FixPublishState {
     uncoveredLegIds: data?.uncoveredLegIds ?? [],
     remainingPairings: data?.remainingPairings ?? 0,
     notCrewed: data?.notCrewed ?? [],
+    flightChanges: data?.flightChanges ?? [],
     startInFix,
   }
 }

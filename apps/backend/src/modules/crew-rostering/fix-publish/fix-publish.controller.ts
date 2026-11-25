@@ -63,6 +63,12 @@ export class FixPublishController {
     return this.fixPublishService.override(breakId, body.reason, user?.id)
   }
 
+  /** Takes everyone off the break's pairing, so it waits for the next round instead of blocking this one. Draft runs only. */
+  @Post('breaks/:breakId/next-round')
+  async moveToNextRound(@Param('breakId', uuidParam('breakId')) breakId: string, @CurrentUser() user: { id: string }): Promise<FixOutcome> {
+    return this.fixPublishService.moveToNextRound(breakId, user?.id)
+  }
+
   @Post('runs/:rosterRunId/sick-calls')
   async raiseSickCall(
     @Param('rosterRunId', uuidParam('rosterRunId')) rosterRunId: string,

@@ -127,6 +127,8 @@ export interface FixBreak {
   /** Present only while the item is open. */
   replacement?: ReplacementSet
   resolution?: Resolution
+  /** The run is a draft and another pairing is crewed, so this item's pairing can wait for the next round. */
+  canMoveToNextRound: boolean
 }
 
 /** The published roster's state machine. Draft is what the wizard arrives in. */
@@ -170,6 +172,29 @@ export interface FixPublishData {
   remainingPairings: number
   /** Before publishing: pairings nobody is on, which publishing moves to a new draft run. */
   notCrewed: NotCrewedPairing[]
+  /** What Flight Scheduling (Feature 2) changed on this roster's flights after they were paired, newest first. */
+  flightChanges: FlightChange[]
+}
+
+/** One Feature 2 change to a flight of the roster. A break on the same leg may be its result. */
+export interface FlightChange {
+  /** `pairing_leg.id`, which `FixBreak.legId` matches. */
+  legId: string
+  /** The flight's id, to open it in Flight Scheduling. */
+  flightId: string
+  /** `P-101`. */
+  pairingCode: string
+  flightNumber: string
+  /** `YYYY-MM-DD`. */
+  serviceDate: string
+  type: 'delayed' | 'rescheduled' | 'aircraft_changed' | 'diverted' | 'cancelled'
+  delayMinutes: number | null
+  newDepAt: string | null
+  newDestination: string | null
+  fromAircraft: string | null
+  toAircraft: string | null
+  reasonCode: string | null
+  occurredAt: string
 }
 
 /** What an edit answers: the sentence for the panel, whether the item closed, and the new state. */

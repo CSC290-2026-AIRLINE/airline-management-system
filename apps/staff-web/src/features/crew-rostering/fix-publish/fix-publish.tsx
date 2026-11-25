@@ -20,6 +20,7 @@ import { BreakChips } from './components/break-chips'
 import { BreakList, SeatRules } from './components/break-list'
 import { ClosedList } from './components/closed-list'
 import { FixPanel } from './components/fix-panel'
+import { FlightChangesNote } from './components/flight-changes'
 import { NoticeStrip } from './components/notice-strip'
 import { ProgressHeader } from './components/progress-header'
 import { PublishChecks } from './components/publish-checks'
@@ -69,6 +70,11 @@ export function FixPublishPage() {
     onSwap: state.swapIn,
     isPublished,
     onLeaveUncovered: () => setFixing(false),
+    flightChanges: state.flightChanges,
+    onOpenFlight: (flightId: string) => void navigate({ to: '/flights/$flightId', params: { flightId } }),
+    onAddCrew: () => void navigate({ to: '/setup-crew' }),
+    onMoveToNextRound: state.moveToNextRound,
+    onRemovePairing: state.removePairing,
   }
 
   function pickAbsent(assignment: LegAssignment, memberId: string) {
@@ -185,6 +191,8 @@ export function FixPublishPage() {
 
         {!isPublished && <NotCrewedNote pairings={state.notCrewed} />}
 
+        <FlightChangesNote changes={state.flightChanges} />
+
         {/* What the last fix did. Wide screens print it at the top of the panel; on a phone it is a strip. */}
         {state.fixNotice && showFix && (
           <div className="lg:hidden">
@@ -225,6 +233,7 @@ export function FixPublishPage() {
                     selectedId={state.selectedBreak?.id ?? null}
                     onSelect={state.selectBreak}
                     title={isPublished ? 'Open seats' : 'Rule breaks'}
+                    changes={state.flightChanges}
                   />
                   <SeatRules />
                 </div>
@@ -238,6 +247,7 @@ export function FixPublishPage() {
                 selectedId={state.selectedBreak?.id ?? null}
                 onSelect={state.selectBreak}
                 title={isPublished ? 'Open seats' : 'Rule breaks'}
+                changes={state.flightChanges}
               />
               <SeatRules />
               <FixPanel {...panelProps} notice={state.fixNotice} />
