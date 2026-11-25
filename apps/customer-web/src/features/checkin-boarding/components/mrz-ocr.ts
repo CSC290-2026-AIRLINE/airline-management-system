@@ -51,6 +51,34 @@ function uncheckedFieldsPlausible(line1: string, line2: string): boolean {
   return toAlpha2(line1.slice(2, 5)) !== null && toAlpha2(line2.slice(10, 13)) !== null && 'MF<'.includes(line2[20])
 }
 
+export interface PassportGuide {
+  left: number
+  top: number
+  width: number
+  height: number
+  bandTop: number
+  bandHeight: number
+}
+
+/**
+ * The passport outline drawn over the camera view, and the MRZ band read from it, as shares of the video frame (0..1).
+ * The outline has the TD3 page shape (125 x 88 mm) and is 64 % of the frame wide, so a passenger who fills it holds the
+ * passport about as close as the OCR needs; it shrinks to 90 % of the frame height on a tall video. The MRZ is the
+ * bottom fifth of the page: the band starts a little above it and runs a little below the page, for a slight tilt.
+ */
+export function passportGuide(aspect: number): PassportGuide {
+  let width = 0.64
+  let height = (width * aspect * 88) / 125
+  if (height > 0.9) {
+    width *= 0.9 / height
+    height = 0.9
+  }
+  const left = (1 - width) / 2
+  const top = (1 - height) / 2
+  const bandTop = top + height * 0.74
+  return { left, top, width, height, bandTop, bandHeight: Math.min(1, top + height * 1.03) - bandTop }
+}
+
 /** True when two reads are the same passport, read the same way. */
 export function sameRead(a: MrzLines | null, b: MrzLines | null): boolean {
   return a !== null && b !== null && a.line1 === b.line1 && a.line2 === b.line2

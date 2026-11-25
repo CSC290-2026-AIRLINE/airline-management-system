@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mrzFromOcrText, sameRead } from './mrz-ocr.ts'
+import { mrzFromOcrText, passportGuide, sameRead } from './mrz-ocr.ts'
 
 /** The two lines of each of the 14 demo passports (the seed's passengers; Anna keeps the ICAO specimen). */
 const DEMO: Array<[string, string]> = [
@@ -107,6 +107,21 @@ test('text without an MRZ gives nothing', () => {
   assert.equal(mrzFromOcrText(''), null)
   assert.equal(mrzFromOcrText('PASSPORT\nKINGDOM OF THAILAND\n'), null)
   assert.equal(mrzFromOcrText(NARONG[0]), null)
+})
+
+test('the passport guide keeps the page shape, fits the frame and puts the band over the MRZ', () => {
+  for (const aspect of [16 / 9, 4 / 3, 1]) {
+    const g = passportGuide(aspect)
+    // 125 x 88 mm in video pixels: width * W / (height * H) = 125 / 88
+    assert.ok(Math.abs((g.width * aspect) / g.height - 125 / 88) < 1e-9, `shape at ${aspect}`)
+    assert.ok(g.left >= 0 && g.top >= 0 && g.left + g.width <= 1 && g.top + g.height <= 0.95, `fits at ${aspect}`)
+    // The MRZ sits in the bottom fifth of a TD3 page; the band covers it with room for a tilt, inside the frame.
+    assert.ok(g.bandTop <= g.top + g.height * 0.78, `band starts above the MRZ at ${aspect}`)
+    assert.ok(g.bandTop + g.bandHeight >= g.top + g.height, `band reaches the page bottom at ${aspect}`)
+    assert.ok(g.bandTop + g.bandHeight <= 1, `band inside the frame at ${aspect}`)
+  }
+  // On a 16:9 webcam the page fills 64 % of the width: about the distance the OCR check confirms in a few frames.
+  assert.equal(passportGuide(16 / 9).width, 0.64)
 })
 
 test('a read is confirmed only by the same two lines again', () => {

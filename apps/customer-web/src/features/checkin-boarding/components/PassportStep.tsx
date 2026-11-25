@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Button } from '@customer-web/components/ui/button'
 import type { FlowError } from './flow-error.ts'
 import { MRZ_CHECKS, inlineMrzChecks, mrzLineReady } from './mrz-input.ts'
+import { type MrzLines, sameRead } from './mrz-ocr.ts'
 import { Message } from './Message.tsx'
+import { PassportScan } from './PassportScan.tsx'
 import styles from './flow.module.css'
 
 export function PassportStep({
@@ -19,6 +21,9 @@ export function PassportStep({
   const [line1, setLine1] = useState('')
   const [line2, setLine2] = useState('')
   const [visaNumber, setVisaNumber] = useState('')
+  const [scanning, setScanning] = useState(false)
+  /** The lines the camera read, while the inputs still hold them. */
+  const [scanned, setScanned] = useState<MrzLines | null>(null)
 
   const needsVisa = error?.code === 'VISA_REQUIRED'
   const failedCheck = typeof error?.details?.failedCheck === 'string' ? error.details.failedCheck : null
@@ -35,7 +40,33 @@ export function PassportStep({
       }}
     >
       <h2 className={styles.panelTitle}>Passport details</h2>
-      <p className={styles.panelHint}>Type or paste the 2 lines at the bottom of your passport photo page.</p>
+      <p className={styles.panelHint}>Scan your passport photo page with the camera, or type or paste the 2 lines at the bottom of it.</p>
+
+      {scanning ? (
+        <PassportScan
+          onRead={(lines) => {
+            setLine1(lines.line1)
+            setLine2(lines.line2)
+            setScanned(lines)
+            setScanning(false)
+          }}
+          onCancel={() => setScanning(false)}
+        />
+      ) : (
+        <div>
+          <Button
+            variant="outline"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setScanned(null)
+              setScanning(true)
+            }}
+          >
+            Scan passport
+          </Button>
+        </div>
+      )}
 
       <label className={styles.field}>
         <span className={styles.label}>Line 1</span>
@@ -93,7 +124,11 @@ export function PassportStep({
       </ul>
 
       {ready && allDigitsPass ? (
-        <Message tone="success">All four check digits pass. Press Check passport to verify the document.</Message>
+        <Message tone="success">
+          {sameRead(scanned, { line1, line2 })
+            ? 'Passport read. Check the lines, then press Check passport.'
+            : 'All four check digits pass. Press Check passport to verify the document.'}
+        </Message>
       ) : null}
 
       <div className={styles.actions}>
