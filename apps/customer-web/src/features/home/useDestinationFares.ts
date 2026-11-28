@@ -61,7 +61,7 @@ export function useDestinationFares(origin: string): DestinationFares {
         for (const { leg, options } of legs) {
           for (const option of options) {
             for (const cabin of option.cabins) {
-              if (cabin.cabin !== 'economy' || cabin.unavailableReason !== null || cabin.fareQuoteId === null || cabin.seatsLeft < 1)
+              if (cabin.cabin !== 'economy' || cabin.unavailableReason !== null || cabin.seatsLeft < 1)
                 continue
               if (!best || cabin.pricePerPassenger < best.price) {
                 best = { price: cabin.pricePerPassenger, currency: cabin.currency, date: leg.date }
