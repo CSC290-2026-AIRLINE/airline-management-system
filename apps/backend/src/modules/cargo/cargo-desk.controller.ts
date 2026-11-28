@@ -16,6 +16,7 @@ import {
 import type { Response } from 'express'
 import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { CargoStaffGuard } from './guards/cargo-staff.guard'
 import { CargoDeskService } from './cargo-desk.service'
 import { CargoOperationsService } from './cargo-operations.service'
@@ -74,6 +75,7 @@ export class CargoDeskController {
   constructor(
     private readonly desk: CargoDeskService,
     private readonly ops: CargoOperationsService,
+    private readonly clock: SimulationClock,
   ) {}
 
   @Get('bookings')
@@ -154,7 +156,7 @@ export class CargoDeskController {
     @Query('to', new ParseIsoDatePipe({ optional: true })) to?: string,
     @Query('route_id') routeId?: string,
   ) {
-    const today = new Date().toISOString().slice(0, 10)
+    const today = this.clock.now().toISOString().slice(0, 10)
     return this.desk.listFlightsWithCargo(from || today, to || today, routeId && UUID_RE.test(routeId) ? routeId : undefined)
   }
 

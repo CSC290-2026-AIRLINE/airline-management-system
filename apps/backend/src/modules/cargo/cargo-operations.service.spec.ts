@@ -5,7 +5,8 @@ import type { CargoEventsService } from './cargo-events.service'
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
 const NOW = new Date('2026-11-10T12:00:00Z')
-jest.mock('@backend/modules/pricing/fare-quote/sim-clock', () => ({ simNow: () => NOW }))
+// Stands in for the shared SimulationClock.
+const clock = { now: () => NOW }
 jest.mock('./cargo-deps', () => ({
   getAircraftCapacity: jest.fn().mockResolvedValue({ holdLimitKg: 4000, sellableSeats: 180 }),
   seatsTakenOnFlight: jest.fn().mockReturnValue(0),
@@ -55,7 +56,7 @@ function setup(rows: Row[]) {
     cargo_shipment_event: { findFirst: jest.fn().mockResolvedValue(null) },
     cargo_handling_conflict: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn(), create: jest.fn() },
   }
-  const svc = new CargoOperationsService(db as never, { appendEvent } as unknown as CargoEventsService)
+  const svc = new CargoOperationsService(db as never, { appendEvent } as unknown as CargoEventsService, clock as never)
   return { svc, db, tx, appendEvent }
 }
 

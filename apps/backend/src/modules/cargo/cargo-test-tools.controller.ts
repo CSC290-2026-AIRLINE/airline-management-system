@@ -2,7 +2,7 @@ import { Body, Controller, Logger, Param, ParseUUIDPipe, Post, UseGuards, UsePip
 import { IsInt, IsOptional, Max, Min } from 'class-validator'
 import { DbService } from '@backend/db/db.service'
 import { CargoStaffGuard } from './guards/cargo-staff.guard'
-import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { CargoBookingService } from './cargo-booking.service'
 import { CargoClaimsService } from './cargo-claims.service'
 import { CargoEventsService } from './cargo-events.service'
@@ -60,6 +60,7 @@ export class CargoTestToolsController {
     private readonly bookings: CargoBookingService,
     private readonly claims: CargoClaimsService,
     private readonly events: CargoEventsService,
+    private readonly clock: SimulationClock,
   ) {}
 
   @Post('flights')
@@ -71,7 +72,7 @@ export class CargoTestToolsController {
       return { error: 'No routes found. Run npm run db:seed first.' }
     }
 
-    const now = simNow()
+    const now = this.clock.now()
     const created: string[] = []
     const skipped: string[] = []
 
@@ -138,7 +139,7 @@ export class CargoTestToolsController {
 
     for (let i = 0; i < count; i++) {
       try {
-        const now = simNow()
+        const now = this.clock.now()
         const flight = await this.db.flight.findFirst({
           where: {
             status: { in: ['scheduled', 'delayed', 'holding'] },
@@ -175,7 +176,7 @@ export class CargoTestToolsController {
         })
 
         const charge = Number(booking.quoted_charge)
-        const now2 = simNow()
+        const now2 = this.clock.now()
         const payment = await this.db.payment.create({
           data: {
             source_feature: 17,

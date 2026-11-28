@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
-import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { CargoBookingService, type QuoteInput, type BookingInput } from './cargo-booking.service'
 import { CargoEventsService } from './cargo-events.service'
 import { refundFailed, refundFull, getAircraftCapacity, seatsTakenOnFlight } from './cargo-deps'
@@ -14,6 +14,7 @@ export class CargoCustomerService {
     private readonly db: DbService,
     private readonly bookings: CargoBookingService,
     private readonly events: CargoEventsService,
+    private readonly clock: SimulationClock,
   ) {}
 
   async resolveCustomerId(userId: string): Promise<string> {
@@ -141,7 +142,7 @@ export class CargoCustomerService {
   }
 
   async getShipDates(routeId: string, weightKg?: number) {
-    const now = simNow()
+    const now = this.clock.now()
     const settings = await this.loadSettings()
     const { today, lastDay } = await this.shipDateWindow(routeId, now, settings.requestWindowDays)
     const cutoffTime = new Date(now.getTime() + settings.cutoffHours * 3_600_000)
@@ -186,7 +187,7 @@ export class CargoCustomerService {
   }
 
   async getRouteFlights(routeId: string, date: string) {
-    const now = simNow()
+    const now = this.clock.now()
     const settings = await this.loadSettings()
     const cutoffTime = new Date(now.getTime() + settings.cutoffHours * 3_600_000)
 
@@ -269,7 +270,7 @@ export class CargoCustomerService {
   }
 
   async createBooking(customerId: string, input: BookingInput) {
-    const now = simNow()
+    const now = this.clock.now()
     const settings = await this.loadSettings()
     const { today, lastDay: maxDateStr } = await this.shipDateWindow(input.routeId, now, settings.requestWindowDays)
 
@@ -546,7 +547,14 @@ export class CargoCustomerService {
       if (status === 'booked' && booking.payment_id) {
         let refundResult: { refundId: string | undefined }
         try {
-          refundResult = await refundFull(tx, booking.booking_ref, booking.payment_id, Number(booking.quoted_charge), 'cancel')
+          refundResult = await refundFull(
+            tx,
+            booking.booking_ref,
+            booking.payment_id,
+            Number(booking.quoted_charge),
+            'cancel',
+            this.clock.now(),
+          )
         } catch (e) {
           throw refundFailed('cancellation', e)
         }
@@ -617,7 +625,7 @@ export class CargoCustomerService {
     if (notice.read_at) {
       return { id: notice.id, readAt: notice.read_at }
     }
-    const now = simNow()
+    const now = this.clock.now()
     const updated = await this.db.cargo_notice.update({
       where: { id: noticeId },
       data: { read_at: now },
@@ -627,7 +635,7 @@ export class CargoCustomerService {
 
   async listClaimable(customerId: string) {
     const settings = await this.loadSettings()
-    const now = simNow()
+    const now = this.clock.now()
     const windowMs = settings.claimWindowDays * 24 * 3600_000
 
     const rows = await this.db.$queryRaw<
@@ -686,7 +694,7 @@ export class CargoCustomerService {
   }
 
   async markAllNoticesRead(customerId: string) {
-    const now = simNow()
+    const now = this.clock.now()
     const result = await this.db.cargo_notice.updateMany({
       where: {
         cargo_booking: { customer_id: customerId },

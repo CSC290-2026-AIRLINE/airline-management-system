@@ -1,9 +1,3 @@
-// Deprecated: Feature 4 reads the shared SimulationClock now. Only Feature 17 still imports this, and it reads the real
-// time; remove it once Feature 17 has moved to SimulationClock.
-export function simNow(): Date {
-  return new Date()
-}
-
 // The calendar date of a moment in a timezone, as YYYY-MM-DD ('en-CA' writes dates in that order).
 export function localDate(moment: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(moment)

@@ -5,10 +5,8 @@ import { CargoEventsService } from './cargo-events.service'
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
 const NOW = new Date('2026-11-10T12:00:00Z')
-
-jest.mock('@backend/modules/pricing/fare-quote/sim-clock', () => ({
-  simNow: () => NOW,
-}))
+// Stands in for the shared SimulationClock.
+const clock = { now: () => NOW }
 
 jest.mock('./cargo-deps', () => ({
   getAircraftCapacity: jest.fn().mockResolvedValue({ holdLimitKg: 4000, sellableSeats: 180 }),
@@ -75,7 +73,7 @@ describe('CargoDeskService', () => {
   beforeEach(() => {
     db = makeDb()
     events = makeEventsService()
-    service = new CargoDeskService(db as never, events as unknown as CargoEventsService)
+    service = new CargoDeskService(db as never, events as unknown as CargoEventsService, clock as never)
   })
 
   function seedStaff(staffId = 'staff-1') {
@@ -259,7 +257,7 @@ describe('CargoDeskService', () => {
       })
 
       await service.postEvent('b1', 'cancelled', 'Flight cancelled', 'user-1')
-      expect(refundFull).toHaveBeenCalledWith(expect.anything(), 'CB-000001', 'pay-1', 100, 'flight')
+      expect(refundFull).toHaveBeenCalledWith(expect.anything(), 'CB-000001', 'pay-1', 100, 'flight', NOW)
     })
 
     it('refunds a staff cancel of an offloaded booking as an ordinary cancel', async () => {
@@ -279,7 +277,7 @@ describe('CargoDeskService', () => {
       })
 
       await service.postEvent('b1', 'cancelled', 'Missed the flight', 'user-1')
-      expect(refundFull).toHaveBeenCalledWith(expect.anything(), 'CB-000001', 'pay-1', 100, 'cancel')
+      expect(refundFull).toHaveBeenCalledWith(expect.anything(), 'CB-000001', 'pay-1', 100, 'cancel', NOW)
     })
 
     it('refuses to cancel an unpaid held booking with 409 and starts no refund', async () => {
@@ -307,7 +305,7 @@ describe('CargoDeskService', () => {
 describe('CargoEventsService check constraint handling', () => {
   it('wraps PostgreSQL 23514 check constraint error as 400', async () => {
     const db = { staff: { findFirst: jest.fn() } }
-    const eventsService = new CargoEventsService(db as never)
+    const eventsService = new CargoEventsService(db as never, clock as never)
 
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([{ id: 'b1', booking_ref: 'CB-000001', flight_id: 'f1' }]),
@@ -334,7 +332,7 @@ describe('CargoEventsService check constraint handling', () => {
 })
 
 describe('CargoDeskService CSV exports', () => {
-  const service = new CargoDeskService(makeDb() as never, makeEventsService() as unknown as CargoEventsService)
+  const service = new CargoDeskService(makeDb() as never, makeEventsService() as unknown as CargoEventsService, clock as never)
 
   const row = (over: Record<string, unknown> = {}) => ({
     id: 'b1',
@@ -378,7 +376,7 @@ describe('CargoDeskService CSV exports', () => {
 
 describe('CargoEventsService confirmed notice', () => {
   it('names the Air Waybill, the flight and the local departure time', async () => {
-    const eventsService = new CargoEventsService({} as never)
+    const eventsService = new CargoEventsService({} as never, clock as never)
     const tx = {
       $queryRaw: jest.fn().mockResolvedValue([
         {

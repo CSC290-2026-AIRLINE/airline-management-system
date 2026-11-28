@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { availableKg, chargeableKg, exceedsTolerance, formatAwb } from './cargo-calc'
 import { getAircraftCapacity, loadedBaggageKg, refundFailed, refundFull, seatsTakenOnFlight } from './cargo-deps'
 import { CargoEventsService } from './cargo-events.service'
@@ -56,6 +57,7 @@ export class CargoDeskService {
   constructor(
     private readonly db: DbService,
     private readonly events: CargoEventsService,
+    private readonly clock: SimulationClock,
   ) {}
 
   async listBookings(opts: {
@@ -392,7 +394,7 @@ export class CargoDeskService {
 
       let refundResult: { refundId: string | undefined }
       try {
-        refundResult = await refundFull(tx, booking.booking_ref, paymentId, Number(booking.quoted_charge), 'rejected')
+        refundResult = await refundFull(tx, booking.booking_ref, paymentId, Number(booking.quoted_charge), 'rejected', this.clock.now())
       } catch (e) {
         throw refundFailed('rejection', e)
       }
@@ -458,7 +460,7 @@ export class CargoDeskService {
         const refundReason = status === 'rebook_required' && (cause === 'flight_cancelled' || cause === 'diverted') ? 'flight' : 'cancel'
         let refundResult: { refundId: string | undefined }
         try {
-          refundResult = await refundFull(tx, booking.booking_ref, paymentId, Number(booking.quoted_charge), refundReason)
+          refundResult = await refundFull(tx, booking.booking_ref, paymentId, Number(booking.quoted_charge), refundReason, this.clock.now())
         } catch (e) {
           throw refundFailed('cancellation', e)
         }

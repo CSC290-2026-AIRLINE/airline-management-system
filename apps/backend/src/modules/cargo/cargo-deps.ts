@@ -2,7 +2,6 @@ import { HttpException, HttpStatus } from '@nestjs/common'
 import type { DbService } from '@backend/db/db.service'
 import { computeCapacity } from '@backend/modules/aircraft-management/seat-map'
 import type { SeatLayout } from '@backend/modules/aircraft-management/dto/layout.dto'
-import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
 
 type PrismaLike = Pick<DbService, 'aircraft' | 'flight_setting' | 'refund' | 'seat_inventory'>
 
@@ -89,6 +88,8 @@ export async function refundFull(
   paymentId: string,
   amount: number,
   reason: 'cancel' | 'rejected' | 'flight',
+  /** The caller's SimulationClock time, stamped on the fallback refund row. */
+  now: Date,
 ): Promise<{ refundId: string | undefined }> {
   if (cargoRefundPort) {
     const refund = await cargoRefundPort({ bookingRef, paymentId, amount, reason })
@@ -100,7 +101,6 @@ export async function refundFull(
   const existing = await db.refund.findFirst({ where: { source_key: sourceKey } })
   if (existing) return { refundId: existing.id }
 
-  const now = simNow()
   try {
     const refund = await db.refund.create({
       data: {

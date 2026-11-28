@@ -5,10 +5,8 @@ import { CargoEventsService } from './cargo-events.service'
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
 const NOW = new Date('2026-11-10T12:00:00Z')
-
-jest.mock('@backend/modules/pricing/fare-quote/sim-clock', () => ({
-  simNow: () => NOW,
-}))
+// Stands in for the shared SimulationClock.
+const clock = { now: () => NOW }
 
 jest.mock('./cargo-deps', () => ({
   getAircraftCapacity: jest.fn().mockResolvedValue({ holdLimitKg: 4000, sellableSeats: 180 }),
@@ -52,7 +50,7 @@ describe('CargoCustomerService.cancelMyBooking', () => {
       $queryRaw: db.$queryRaw,
     }
     db.$transaction.mockImplementation((fn: (t: unknown) => Promise<unknown>) => fn(tx))
-    service = new CargoCustomerService(db as never, {} as never, events as unknown as CargoEventsService)
+    service = new CargoCustomerService(db as never, {} as never, events as unknown as CargoEventsService, clock as never)
   })
 
   it('held cancel has no refund and actor is customer', async () => {
@@ -145,7 +143,7 @@ describe('CargoCustomerService.cancelMyBooking', () => {
     refundFull.mockClear()
 
     await service.cancelMyBooking('cust-1', 'b1')
-    expect(refundFull).toHaveBeenCalledWith(tx, 'CB-000001', 'pay-1', 100, 'cancel')
+    expect(refundFull).toHaveBeenCalledWith(tx, 'CB-000001', 'pay-1', 100, 'cancel', NOW)
   })
 
   it('returns 404 when booking not found', async () => {
@@ -172,7 +170,7 @@ describe('CargoCustomerService.trackBooking', () => {
       cargo_booking: { findFirst: jest.fn().mockResolvedValue({ id: 'b1', booking_ref: 'CG-MFHYSH', awb_number: '99900000151' }) },
       cargo_shipment_event: { findMany: jest.fn().mockResolvedValue([{ status_after: 'booked' }]) },
     }
-    const service = new CargoCustomerService(db as never, {} as never, {} as never)
+    const service = new CargoCustomerService(db as never, {} as never, {} as never, clock as never)
     return { db, service }
   }
 

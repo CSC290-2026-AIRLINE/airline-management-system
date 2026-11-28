@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
-import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 
 function generateClaimRef(): string {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
@@ -18,7 +18,10 @@ export interface FileClaimInput {
 
 @Injectable()
 export class CargoClaimsService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly clock: SimulationClock,
+  ) {}
 
   async fileClaim(bookingId: string, customerId: string, input: FileClaimInput) {
     const booking = await this.db.cargo_booking.findUnique({
@@ -61,7 +64,7 @@ export class CargoClaimsService {
     const settingMap = new Map(settings.map((s) => [s.key, s.value]))
     const windowDays = Number(settingMap.get('claim_window_days') ?? 14)
 
-    const now = simNow()
+    const now = this.clock.now()
     const deadline = new Date(deliveredEvent.occurred_at.getTime() + windowDays * 24 * 3600_000)
     if (now > deadline) {
       throw new ConflictException({
@@ -351,7 +354,7 @@ export class CargoClaimsService {
         }
       }
 
-      const now = simNow()
+      const now = this.clock.now()
 
       await tx.cargo_claim_decision.create({
         data: {

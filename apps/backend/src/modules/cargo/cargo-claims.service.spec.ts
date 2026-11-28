@@ -4,10 +4,8 @@ import { CargoClaimsService } from './cargo-claims.service'
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
 const NOW = new Date('2026-11-10T12:00:00Z')
-
-jest.mock('@backend/modules/pricing/fare-quote/sim-clock', () => ({
-  simNow: () => NOW,
-}))
+// Stands in for the shared SimulationClock.
+const clock = { now: () => NOW }
 
 function makeDb() {
   return {
@@ -58,7 +56,7 @@ describe('CargoClaimsService', () => {
 
   beforeEach(() => {
     db = makeDb()
-    service = new CargoClaimsService(db as never)
+    service = new CargoClaimsService(db as never, clock as never)
   })
 
   describe('fileClaim', () => {

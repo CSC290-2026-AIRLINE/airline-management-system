@@ -1,4 +1,5 @@
 import { Module, type OnModuleInit } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { PaymentsRefundsModule } from '@backend/modules/payments-refunds/payments-refunds.module'
 import { CargoRefundAdapter } from '@backend/modules/payments-refunds/cargo-refund.adapter'
 import { setCargoRefundPort } from './cargo-deps'
@@ -21,7 +22,8 @@ import { CargoTestToolsController } from './cargo-test-tools.controller'
 const devControllers = process.env.NODE_ENV !== 'production' ? [CargoTestToolsController] : []
 
 @Module({
-  imports: [PaymentsRefundsModule],
+  // AuditModule owns the one shared SimulationClock, the same one Feature 5 checks its holds with.
+  imports: [PaymentsRefundsModule, AuditModule],
   controllers: [
     CargoController,
     CargoSettingsController,

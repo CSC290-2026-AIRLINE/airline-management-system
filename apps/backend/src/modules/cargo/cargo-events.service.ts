@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import type { Prisma } from '@backend/db/generated/prisma/client'
 import { DbService } from '@backend/db/db.service'
-import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { formatAwb } from './cargo-calc'
 
 export interface AppendEventInput {
@@ -77,7 +77,10 @@ const NOTICE_TEMPLATES: Record<string, { title: string; message: (ctx: NoticeCon
 
 @Injectable()
 export class CargoEventsService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly clock: SimulationClock,
+  ) {}
 
   async currentStatus(bookingId: string): Promise<string | null> {
     const latest = await this.db.cargo_shipment_event.findFirst({
@@ -127,7 +130,7 @@ export class CargoEventsService {
   }
 
   async appendEvent(tx: Prisma.TransactionClient, input: AppendEventInput) {
-    const now = simNow()
+    const now = this.clock.now()
 
     const rows = await tx.$queryRaw<
       {

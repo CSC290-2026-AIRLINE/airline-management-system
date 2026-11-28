@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common'
 import type { Prisma } from '@backend/db/generated/prisma/client'
 import { DbService } from '@backend/db/db.service'
-import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { CargoEventsService } from './cargo-events.service'
 import { availableKg } from './cargo-calc'
 import { getAircraftCapacity, seatsTakenOnFlight } from './cargo-deps'
@@ -37,11 +37,12 @@ export class CargoOperationsService {
   constructor(
     private readonly db: DbService,
     private readonly events: CargoEventsService,
+    private readonly clock: SimulationClock,
   ) {}
 
   /** One pass of every job. Safe to run again at any time. */
   async tick(): Promise<{ expired: number; moved: number }> {
-    const now = simNow()
+    const now = this.clock.now()
     const rows = await this.db.$queryRaw<LiveBooking[]>`
       SELECT b.id AS booking_id, s.status_after AS status, b.hold_expires_at,
              f.id AS flight_id, f.status AS flight_status, f.dep_at, f.arr_at, r.destination
@@ -160,7 +161,7 @@ export class CargoOperationsService {
   /** Open flights of the booking's route that could take it, with the room each has. */
   async listMoveTargets(bookingId: string) {
     const booking = await this.requireRebookBooking(this.db, bookingId)
-    const now = simNow()
+    const now = this.clock.now()
     const settings = await this.loadSettings(this.db)
     const flights = await this.db.flight.findMany({
       where: {
@@ -218,7 +219,7 @@ export class CargoOperationsService {
       }
 
       const settings = await this.loadSettings(tx)
-      const now = simNow()
+      const now = this.clock.now()
       if (!OPEN_FLIGHT_STATUSES.includes(flight.status) || flight.dep_at <= new Date(now.getTime() + settings.cutoffHours * 3_600_000)) {
         throw new ConflictException({ error: { code: 'FLIGHT_CLOSED', message: 'That flight is closed for cargo' } })
       }

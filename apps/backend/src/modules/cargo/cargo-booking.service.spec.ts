@@ -6,7 +6,8 @@ import type { CargoOperationsService } from './cargo-operations.service'
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
 const NOW = new Date('2026-11-10T12:00:00Z')
-jest.mock('@backend/modules/pricing/fare-quote/sim-clock', () => ({ simNow: () => NOW }))
+// Stands in for the shared SimulationClock.
+const clock = { now: () => NOW }
 
 jest.mock('./cargo-deps', () => ({
   getAircraftCapacity: jest.fn().mockResolvedValue({ holdLimitKg: 4000, sellableSeats: 180 }),
@@ -70,7 +71,12 @@ describe('CargoBookingService', () => {
     const db = { $transaction: jest.fn((fn: (t: unknown) => Promise<unknown>) => fn(tx)) }
     ops = { conflictingBookingRef: jest.fn() }
     events = { appendEvent: jest.fn().mockResolvedValue({ status_after: 'held' }) }
-    service = new CargoBookingService(db as never, events as unknown as CargoEventsService, ops as unknown as CargoOperationsService)
+    service = new CargoBookingService(
+      db as never,
+      events as unknown as CargoEventsService,
+      ops as unknown as CargoOperationsService,
+      clock as never,
+    )
     runQuote = jest.spyOn(CargoBookingService.prototype as unknown as { runQuote: () => Promise<unknown> }, 'runQuote')
   })
 
@@ -136,6 +142,7 @@ describe('CargoBookingService', () => {
         quoteDb as never,
         events as unknown as CargoEventsService,
         ops as unknown as CargoOperationsService,
+        clock as never,
       )
 
       const q = await quoteService.quote(INPUT)

@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import type { Prisma } from '@backend/db/generated/prisma/client'
 import { DbService } from '@backend/db/db.service'
-import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { CargoEventsService } from './cargo-events.service'
 import { CargoOperationsService } from './cargo-operations.service'
 import { chargeableKg, freightCharge, availableKg, awbNumber } from './cargo-calc'
@@ -54,6 +54,7 @@ export class CargoBookingService {
     private readonly db: DbService,
     private readonly events: CargoEventsService,
     private readonly ops: CargoOperationsService,
+    private readonly clock: SimulationClock,
   ) {}
 
   async quote(input: QuoteInput): Promise<QuoteResult> {
@@ -108,7 +109,7 @@ export class CargoBookingService {
         throw new ConflictException({ error: { code: 'CAPACITY_EXCEEDED', message: 'Not enough cargo capacity on this flight' } })
       }
 
-      const now = simNow()
+      const now = this.clock.now()
       const ref = generateBookingRef()
 
       const booking = await tx.cargo_booking.create({
@@ -175,7 +176,7 @@ export class CargoBookingService {
         throw new ConflictException({ error: { code: 'ALREADY_CONFIRMED', message: 'Booking is already confirmed' } })
       }
 
-      const now = simNow()
+      const now = this.clock.now()
 
       if (now > booking.hold_expires_at) {
         throw new ConflictException({ error: { code: 'HOLD_EXPIRED', message: 'The booking hold has expired' } })
@@ -215,7 +216,7 @@ export class CargoBookingService {
   // ── Private ────────────────────────────────────────────────────────
 
   private async runQuote(tx: Prisma.TransactionClient | DbService, input: QuoteInput): Promise<QuoteResult> {
-    const now = simNow()
+    const now = this.clock.now()
     const settings = await this.loadSettings(tx)
 
     // 1. Prohibited items
