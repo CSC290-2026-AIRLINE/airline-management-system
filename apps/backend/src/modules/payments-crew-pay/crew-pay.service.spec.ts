@@ -234,3 +234,63 @@ describe('CrewPayService pay runs', () => {
     await expect(service.retryPayout(finance, 'po-2')).rejects.toBeInstanceOf(ConflictException)
   })
 })
+
+describe('CrewPayService pricing job', () => {
+  function pricingSetup(pairings: unknown[]) {
+    const { db, settings, postings, service } = setup(null)
+    const extra = {
+      pairing: { findMany: jest.fn().mockResolvedValue(pairings) },
+      crew_pay_rate: { findMany: jest.fn().mockResolvedValue([{ crew_role: 'captain', hourly_rate: '100.00', per_diem: '0.00' }]) },
+      crew_setting: { findMany: jest.fn().mockResolvedValue([]) },
+      payroll_line: {
+        ...db.payroll_line,
+        createManyAndReturn: jest
+          .fn()
+          .mockImplementation(({ data }: { data: object[] }) => data.map((line, i) => ({ id: `l${i}`, ...line }))),
+      },
+    }
+    Object.assign(db, extra)
+    settings.get.mockImplementation((key: string) => Promise.resolve(key === 'overtime_multiplier' ? 1.5 : 10))
+    return { db: db as typeof db & typeof extra, postings, service }
+  }
+
+  it('only asks for pairings on a published roster whose legs all arrived or were cancelled, and reads only the flown legs', async () => {
+    const { db, service } = pricingSetup([])
+
+    await expect(service.pricePendingPairings()).resolves.toBe(0)
+
+    const args = db.pairing.findMany.mock.calls[0][0] as { where: unknown; include: { pairing_leg: { where: unknown } } }
+    expect(args.where).toEqual({
+      roster_run_pairing: { roster_run: { status: 'published' } },
+      pairing_leg: { some: { flight: { status: 'arrived' } }, none: { flight: { status: { notIn: ['arrived', 'cancelled'] } } } },
+      payroll_line: { none: { line_type: 'base' } },
+    })
+    expect(args.include.pairing_leg.where).toEqual({ flight: { status: 'arrived' } })
+  })
+
+  it('pays the legs that were flown (the query left the cancelled leg out)', async () => {
+    const { db, postings, service } = pricingSetup([
+      {
+        id: 'pairing-1',
+        code: 'P-1',
+        airport: { timezone: BKK },
+        pairing_leg: [
+          {
+            flight: { dep_at: at('2026-11-18T01:00:00Z'), arr_at: at('2026-11-18T03:00:00Z') },
+            pairing_leg_assignment: [{ crew_id: 'crew-1', role: 'captain' }],
+          },
+        ],
+      },
+    ])
+
+    await expect(service.pricePendingPairings()).resolves.toBe(1)
+
+    expect(db.payroll_line.createManyAndReturn).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({ crew_id: 'crew-1', pairing_id: 'pairing-1', line_type: 'base', quantity: '2.00', amount: '200.00' }),
+      ],
+      skipDuplicates: true,
+    })
+    expect(postings.post).toHaveBeenCalledTimes(1)
+  })
+})
