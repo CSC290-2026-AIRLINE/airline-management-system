@@ -1,6 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common'
-import type { BagAllowance, BoardingPassView, Cabin, CheckInView, SeatChoice, SeatLock, SeatMap, SeatMapSeat } from './api-types'
+import type {
+  BagAllowance,
+  BoardingPassView,
+  Cabin,
+  CheckInView,
+  SeatChoice,
+  SeatConfirmView,
+  SeatLock,
+  SeatMap,
+  SeatMapSeat,
+} from './api-types'
 import type { Actor } from './actor'
+import { SYSTEM_ACTOR } from './actor'
 import { cancelCheckIn } from './cancel-check-in'
 import { bagAllowance } from './domain/allowance'
 import { boardingGroup } from './domain/boarding'
@@ -291,7 +302,7 @@ export class CheckInService {
     await this.seats.release(lockId)
   }
 
-  async confirmSeat(actor: Actor, id: string, input: { lockId: string }): Promise<CheckInView> {
+  async confirmSeat(actor: Actor, id: string, input: { lockId: string }): Promise<SeatConfirmView> {
     const record = await this.require(actor, id)
     this.assertOpen(record, 'The seat can only be confirmed while the check-in is open')
     const flight = await this.flightOf(record.flight_id)
@@ -303,32 +314,69 @@ export class CheckInService {
     if (new Date(held.expiresAt).getTime() <= this.clock.now().getTime()) {
       throw new CheckInError(409, 'LOCK_EXPIRED', 'The seat hold has expired', { seatCode: held.seatCode })
     }
+    if (held.fee > 0) return this.paySeat(record, held)
+    const confirmed = await this.seats.confirm(input.lockId, null)
+    await this.seatConfirmed(actor, record, confirmed.seatCode)
+    return { ...(await this.viewOf(record)), pendingPayment: null }
+  }
+
+  /**
+   * A seat with a fee is paid through feature 5 before it is the passenger's: feature 5 asks `seatFeePaid` once the
+   * card is authorised and captures only on a yes. Paid on the spot, the seat is confirmed when this returns; on the
+   * provider's page, the view carries the page to send the passenger to and the seat follows the payment.
+   */
+  private async paySeat(record: CheckInRecord, held: SeatLock & { bookingPassengerId: string }): Promise<SeatConfirmView> {
     const booking = await this.bookingOf(record)
-    let paymentId: string | null = null
-    if (held.fee > 0) {
-      const charge = await this.payments.charge({
-        amount: held.fee,
-        currency: 'THB',
-        purpose: 'seat',
-        reference: `seat_assignment:${input.lockId}`,
-        bookingId: booking.bookingId,
-      })
-      paymentId = charge.paymentId
+    const reference = `seat_assignment:${held.id}`
+    const charge = await this.payments.charge({
+      amount: held.fee,
+      currency: 'THB',
+      purpose: 'seat',
+      reference,
+      bookingId: booking.bookingId,
+      lines: [{ description: `Seat ${held.seatCode}`, amount: held.fee, sourceRef: reference }],
+      expiresAt: new Date(held.expiresAt),
+    })
+    // Feature 5 already asked when it settled on the spot; asking again is a yes for the seat it confirmed then.
+    if (charge.status === 'paid' && (await this.seatFeePaid(held.id, charge.paymentId))) {
+      return { ...(await this.viewOf(record)), pendingPayment: null }
     }
+    if (charge.status === 'pending') {
+      return { ...(await this.viewOf(record)), pendingPayment: { paymentId: charge.paymentId, checkoutUrl: charge.checkoutUrl } }
+    }
+    // Nothing was charged. A hold that ran out (or was taken) is the reason; else the card was refused.
+    if (!(await this.seats.lock(held.id))) {
+      throw new CheckInError(409, 'LOCK_EXPIRED', 'The seat hold has expired', { seatCode: held.seatCode })
+    }
+    throw invalidState('The seat fee was not paid')
+  }
+
+  /**
+   * Feature 5's question once the seat fee is authorised: is the hold still the passenger's seat to sell? A yes makes it
+   * the passenger's seat with the payment on it, and the card is captured; a no voids the card. Safe to repeat: the seat
+   * this payment already confirmed is a yes.
+   */
+  async seatFeePaid(lockId: string, paymentId: string): Promise<boolean> {
+    const held = await this.seats.lock(lockId)
+    const record = held ? await this.store.findActiveCheckInByBookingPassenger(held.bookingPassengerId, held.flightId) : null
+    if (held && (!record || (record.status !== 'started' && record.status !== 'checked_in'))) return false
     let confirmed: { seatCode: string }
     try {
-      confirmed = await this.seats.confirm(input.lockId, paymentId)
+      confirmed = await this.seats.confirm(lockId, paymentId)
     } catch (error) {
-      // The money went in but the seat did not: the payment is left behind on purpose, the audit says so.
-      if (paymentId) {
-        await this.record(actor, 'seat.payment_orphaned', 'payment', paymentId, `seat ${input.lockId} was paid but not confirmed`)
-      }
+      // The hold ran out, was given back or never existed: nothing is sold, so nothing is charged.
+      if (error instanceof CheckInError && (error.getStatus() === 404 || error.getStatus() === 409)) return false
       throw error
     }
+    if (record) await this.seatConfirmed(SYSTEM_ACTOR, record, confirmed.seatCode, paymentId)
+    return true
+  }
+
+  private async seatConfirmed(actor: Actor, record: CheckInRecord, seatCode: string, paymentId?: string): Promise<void> {
     const pass = (await this.store.passesForCheckIn(record.id))[0]
-    if (pass) await this.store.updatePass(pass.id, { seat_code: confirmed.seatCode })
-    await this.record(actor, 'check_in.seat_confirm', 'check_in', record.id, `seat ${confirmed.seatCode} confirmed`)
-    return this.viewOf(record)
+    if (pass) await this.store.updatePass(pass.id, { seat_code: seatCode })
+    const paid = paymentId ? `, paid by payment ${paymentId}` : ''
+    await this.record(actor, 'check_in.seat_confirm', 'check_in', record.id, `seat ${seatCode} confirmed${paid}`)
   }
 
   async declareBags(actor: Actor, id: string, input: { declaredBags: number }): Promise<CheckInView> {
@@ -654,8 +702,8 @@ export class CheckInService {
     isSensitive = false,
   ): Promise<void> {
     await this.audit.record({
-      actorType: actor.staffId ? 'staff' : 'customer',
-      actorId: actor.userId,
+      actorType: actor === SYSTEM_ACTOR ? 'system' : actor.staffId ? 'staff' : 'customer',
+      actorId: actor === SYSTEM_ACTOR ? null : actor.userId,
       action,
       entityType,
       entityId,

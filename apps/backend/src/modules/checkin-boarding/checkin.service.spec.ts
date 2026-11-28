@@ -884,16 +884,64 @@ describe('CheckInService seats', () => {
     expect(payments.charges).toHaveLength(0)
   })
 
-  it('a paid seat that cannot be confirmed leaves the payment behind and says so', async () => {
-    const { svc, audit, seats } = build()
+  it('a seat fee goes to feature 5 with one seat_fee line and the hold as its deadline', async () => {
+    const { svc, payments } = build()
     const c = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
     await svc.submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
     const lock = await svc.holdSeat(cust, 'flt-fy204', { checkInId: c.id, seatCode: '4A' })
-    jest.spyOn(seats, 'confirm').mockRejectedValue(new CheckInError(409, 'SEAT_TAKEN', 'the seat is gone'))
-    const spy = jest.spyOn(audit, 'record')
+    const view = await svc.confirmSeat(cust, c.id, { lockId: lock.id })
+    expect(view.pendingPayment).toBeNull()
+    expect(payments.charges).toEqual([
+      {
+        amount: 250,
+        currency: 'THB',
+        purpose: 'seat',
+        reference: `seat_assignment:${lock.id}`,
+        bookingId: 'bk-er224f',
+        lines: [{ description: 'Seat 4A', amount: 250, sourceRef: `seat_assignment:${lock.id}` }],
+        expiresAt: new Date(lock.expiresAt),
+      },
+    ])
+  })
 
-    await expect(svc.confirmSeat(cust, c.id, { lockId: lock.id })).rejects.toMatchObject({ code: 'SEAT_TAKEN' })
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ action: 'seat.payment_orphaned', entityType: 'payment', entityId: 'pay-1' }))
+  it("a seat paid on the provider page is not the passenger's until feature 5 reports it paid", async () => {
+    const { svc, payments, seats } = build()
+    const c = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
+    await svc.submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
+    const lock = await svc.holdSeat(cust, 'flt-fy204', { checkInId: c.id, seatCode: '4A' })
+    jest.spyOn(payments, 'charge').mockResolvedValue({ paymentId: 'pay-9', status: 'pending', checkoutUrl: 'https://pay.example/9' })
+
+    const view = await svc.confirmSeat(cust, c.id, { lockId: lock.id })
+    expect(view.pendingPayment).toEqual({ paymentId: 'pay-9', checkoutUrl: 'https://pay.example/9' })
+    expect(view.seat).toBeNull()
+    expect(await seats.assigned('bp-er224f', 'flt-fy204')).toBeNull()
+
+    // Feature 5 asks once the card is authorised, and may ask again for the same payment.
+    await expect(svc.seatFeePaid(lock.id, 'pay-9')).resolves.toBe(true)
+    await expect(svc.seatFeePaid(lock.id, 'pay-9')).resolves.toBe(true)
+    expect(await seats.assigned('bp-er224f', 'flt-fy204')).toMatchObject({ seatCode: '4A', paymentId: 'pay-9' })
+    expect((await svc.get(cust, c.id)).seat).toMatchObject({ code: '4A', fee: 250, paymentId: 'pay-9' })
+  })
+
+  it('feature 5 is told no for a seat hold that ran out, so the card is never charged', async () => {
+    const { svc, clock, seats } = build()
+    const c = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
+    await svc.submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
+    const lock = await svc.holdSeat(cust, 'flt-fy204', { checkInId: c.id, seatCode: '4A' })
+    clock.set(new Date(clock.now().getTime() + 6 * 60_000))
+    await expect(svc.seatFeePaid(lock.id, 'pay-9')).resolves.toBe(false)
+    await expect(svc.seatFeePaid('lock-unknown', 'pay-9')).resolves.toBe(false)
+    expect(await seats.assigned('bp-er224f', 'flt-fy204')).toBeNull()
+  })
+
+  it('a seat fee feature 5 could not take leaves the seat unassigned', async () => {
+    const { svc, payments, seats } = build()
+    const c = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
+    await svc.submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
+    const lock = await svc.holdSeat(cust, 'flt-fy204', { checkInId: c.id, seatCode: '4A' })
+    jest.spyOn(payments, 'charge').mockResolvedValue({ paymentId: 'pay-9', status: 'failed', checkoutUrl: null })
+    await expect(svc.confirmSeat(cust, c.id, { lockId: lock.id })).rejects.toMatchObject({ code: 'INVALID_STATE' })
+    expect(await seats.assigned('bp-er224f', 'flt-fy204')).toBeNull()
   })
 
   it('charges a paid seat, confirms, and a later change updates the pass in place', async () => {

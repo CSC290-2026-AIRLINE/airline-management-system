@@ -46,6 +46,12 @@ export interface TravelDocumentView {
   nameMismatchClearedAt: string | null
   profileDifferences: string[]
 }
+/** A fee feature 5 is still collecting: the payer finishes on the provider's page, and the seat or bag follows the payment. */
+export interface PendingPayment {
+  paymentId: string
+  /** The provider's page to send the payer to. Null while the capture of a confirmed payment is still running. */
+  checkoutUrl: string | null
+}
 export interface SeatChoice {
   code: string
   type: SeatType
@@ -143,6 +149,8 @@ export interface StaffCheckInView {
   boardingPass: BoardingPassView | null
   isPolice: boolean
 }
+/** `POST /staff/check-ins/:id/bags/pay`: the counter view, and the excess fee feature 5 is still collecting, if any. */
+export type ExcessPaymentView = StaffCheckInView & { pendingPayment: PendingPayment | null }
 /** A booked passenger on the counter's list. `id` is the check-in; it is null until one is started. */
 export interface StaffCheckInRow {
   id: string | null

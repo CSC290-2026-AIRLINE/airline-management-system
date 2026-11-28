@@ -47,6 +47,8 @@ export function BagDrop({ api, view, onUpdated }: Props) {
   const [size, setSize] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Feature 5's page the passenger is paying the excess on; the bags show paid once that payment goes through. */
+  const [paymentPage, setPaymentPage] = useState<string | null>(null)
   /** The bag view carries no size, so the size of the bags weighed here is kept in the page. */
   const [sizes, setSizes] = useState<Record<string, number>>({})
 
@@ -109,7 +111,10 @@ export function BagDrop({ api, view, onUpdated }: Props) {
     setBusy(true)
     setError(null)
     try {
-      onUpdated(await api.payExcess(view.checkIn.id))
+      const { pendingPayment, ...next } = await api.payExcess(view.checkIn.id)
+      setPaymentPage(pendingPayment?.checkoutUrl ?? null)
+      if (pendingPayment?.checkoutUrl) window.open(pendingPayment.checkoutUrl, '_blank', 'noopener')
+      onUpdated(next)
     } catch (err) {
       setError(messageOf(err))
     } finally {
@@ -197,6 +202,16 @@ export function BagDrop({ api, view, onUpdated }: Props) {
       {unpaid ? (
         <Message tone="warn">
           Bag {unpaidIndex} adds {unpaid.excessKg} kg over the allowance. Take the fee before printing its tag (EXCESS_UNPAID).
+        </Message>
+      ) : null}
+
+      {unpaid && paymentPage ? (
+        <Message tone="warn">
+          The passenger pays the fee on the{' '}
+          <a className="underline" href={paymentPage} target="_blank" rel="noopener noreferrer">
+            payment page
+          </a>
+          . Reopen the passenger once it is paid to print the tags.
         </Message>
       ) : null}
 

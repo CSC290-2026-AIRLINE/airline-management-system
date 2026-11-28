@@ -20,6 +20,7 @@ import { F7Screening } from './providers/f7-screening'
 import { F13Notify } from './providers/f13-notify'
 import { ScreeningModule } from '@backend/modules/screening/screening.module'
 import { CustomerServiceModule } from '@backend/modules/customer-service'
+import { PaymentsCheckoutModule } from '@backend/modules/payments-checkout/payments-checkout.module'
 import {
   FixtureBookings,
   FixtureClock,
@@ -136,7 +137,9 @@ export class CheckinBoardingModule implements OnModuleInit {
     const repository = db ? PrismaCheckInRepository : CheckInStore
     return {
       module: CheckinBoardingModule,
-      imports: db ? [DbModule, AuditModule, ScreeningModule, AdminConsoleModule, CustomerServiceModule] : [DbModule],
+      imports: db
+        ? [DbModule, AuditModule, ScreeningModule, AdminConsoleModule, CustomerServiceModule, PaymentsCheckoutModule]
+        : [DbModule],
       controllers: [CheckInController, StaffController],
       providers: [
         ...(db ? DB_PROVIDERS : MEMORY_PROVIDERS),
@@ -149,7 +152,8 @@ export class CheckinBoardingModule implements OnModuleInit {
         ActorGuard,
         StaffGuard,
       ],
-      exports: [...EXPORTED_TOKENS, repository],
+      // Feature 5 asks the two services whether a paid seat or bag is still for sale (`CheckinSellerService`).
+      exports: [...EXPORTED_TOKENS, repository, CheckInService, CounterService],
     }
   }
 }

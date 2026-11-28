@@ -114,7 +114,7 @@ export interface SeatProvider {
   /** A live hold and who holds it; null once it was released, confirmed or never existed. */
   lock(lockId: string): Promise<(SeatLock & { bookingPassengerId: string }) | null>
   release(lockId: string): Promise<void>
-  /** A paid seat is confirmed with the payment id, so the row carries both. */
+  /** A paid seat is confirmed with the payment id, so the row carries both. A repeat with the same payment is a yes. */
   confirm(lockId: string, paymentId: string | null): Promise<{ seatCode: string; type: SeatType }>
   assigned(bookingPassengerId: string, flightId: string): Promise<{ seatCode: string; type: SeatType; paymentId: string | null } | null>
   assignAnyStandard(
@@ -133,8 +133,22 @@ export interface PricingProvider {
   seatFee(cabin: Cabin, type: SeatType): Promise<number>
 }
 
-/** Feature 5 owns payments. */
+/**
+ * Where a fee stands at feature 5. `paid`: feature 5 settled it on the spot, `pending`: the payer finishes on the
+ * provider's page (`checkoutUrl`) or the capture is still running, `failed`: nothing was charged.
+ */
+export interface FeePayment {
+  paymentId: string
+  status: 'paid' | 'pending' | 'failed'
+  checkoutUrl: string | null
+}
+
+/**
+ * Feature 5 owns payments. A seat or a bag counts as paid only once feature 5 reports it paid: it asks
+ * `CheckInService.seatFeePaid` or `CounterService.excessFeePaid` once the card is authorised, and captures on a yes.
+ */
 export interface PaymentProvider {
+  /** Starts the payment of a fee, or picks up the live one of the same purchase when it asks for the same money. */
   charge(input: {
     amount: number
     currency: 'THB'
@@ -142,7 +156,11 @@ export interface PaymentProvider {
     reference: string
     /** The booking the check-in or the seat belongs to; the payment row hangs on it. */
     bookingId: string
-  }): Promise<{ paymentId: string }>
+    /** One line per thing charged (`seat_assignment:<id>`, `checked_bag:<id>`); they add up to `amount`. */
+    lines: { description: string; amount: number; sourceRef: string }[]
+    /** The deadline of the payment: the seat hold's end. Bags have none of their own. */
+    expiresAt?: Date
+  }): Promise<FeePayment>
 }
 
 /** Feature 7 owns screening: clear or held. */

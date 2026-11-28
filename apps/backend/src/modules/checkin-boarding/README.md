@@ -103,7 +103,7 @@ decided by `register('memory' | 'db')` in `checkin-boarding.module.ts` — one l
 | `PASSENGERS`     | `PassengerProfileProvider` | F7 passenger profile             | `DbPassengers` (`passenger`; fills empty fields only)                       | `FixturePassengers`                                          |
 | `SEATS`          | `SeatProvider`             | F3 seat map and holds            | `DbSeats` (`seat_assignment`; seats from the aircraft's layout)             | `FixtureSeats` (5 minute hold, `SEAT_TAKEN`, `LOCK_EXPIRED`) |
 | `PRICING`        | `PricingProvider`          | F4 baggage and seat fees         | `DbPricing` (`overweight_baggage_rate`, `seat_fee`)                         | `FixturePricing` (20 kg free, 500 THB/kg, max 32 kg)         |
-| `PAYMENTS`       | `PaymentProvider`          | F5 payments                      | `DbPayments` (writes the `payment` row itself)                              | `FixturePayments` (fake payment ids)                         |
+| `PAYMENTS`       | `PaymentProvider`          | F5 payments                      | `DbPayments` (feature 5's `PaymentsCheckoutService`)                        | `FixturePayments` (fake payment ids, paid on the spot)       |
 | `SETTINGS`       | `SettingsProvider`         | F6 settings (`check_in_setting`) | `DbSettings` (`check_in_setting`, `carry_on_allowance`, `visa_requirement`) | `FixtureSettings`                                            |
 | `AUDIT`          | `AuditProvider`            | F15 audit log                    | `F15Audit` (writes feature 15's `audit_log`)                                | `LoggerAudit`                                                |
 | `SCREENING`      | `ScreeningProvider`        | F7 screening                     | `F7Screening` (feature 7's `ScreeningCheckService.checkSystem`)             | `FixtureScreening`                                           |
@@ -212,18 +212,21 @@ The demo customer (`f6-demo-customer@flython.example`) has no Clerk id, so it ca
 a real Clerk account and finds the booking by PNR and surname; that account's customer row is not the customer of
 the seeded booking, so the check-in is held by its UUID (see below).
 
-### The payments until feature 5 has a checkout
+### The payments go through feature 5
 
-Feature 5 exposes no checkout API yet, so feature 6 writes the `payment` row itself: `source_feature = 6`,
-`provider = 'fake'`, `status = 'captured'`, `currency = 'THB'`, `amount_total = card_amount = amount`,
-`idempotency_key = purchase_ref`, and the booking and its customer taken from the booking. A seat uses the
-reference `seat_assignment:<lock id>`, the bags of one check-in `check_in:<check-in id>:bags:<n>`. The rows point
-back at the payment: `seat_assignment.payment_id` and `checked_bag.excess_payment_id`. `DbPayments` is idempotent on
-`(source_feature, purchase_ref)`, so a retry finds the payment it made the first time.
+Feature 6 never writes a `payment` row. `DbPayments` starts a feature 5 payment (`source_feature = 6`) for the
+booking's customer, with one line per thing charged: a seat is one `seat_fee` line on the seat's coupon, with the
+reference `seat_assignment:<lock id>` and the hold's end as its deadline; the bags of one check-in are
+`check_in:<check-in id>:bags:<n>`, one `baggage` line per bag (`checked_bag:<bag id>`). A live payment of the same
+purchase that asks for the same money is picked up again; one that is still unpaid and asks for other money is closed.
 
-A seat is charged before it is confirmed, because the migration refuses an assigned seat with a fee and no payment
-id. When the confirmation fails, the payment is left behind on purpose and the audit says so
-(`seat.payment_orphaned`) — F5 reconciles it when it owns payments.
+Feature 5 settles the payment on the spot when it needs no page (the fake provider), else it answers the provider's
+hosted page (`pendingPayment.checkoutUrl` on the seat and bag responses). Either way it asks feature 6 once the card is
+authorised, through `CheckinSellerService` (payments-booking): `CheckInService.seatFeePaid` turns the live hold into the
+passenger's seat with the payment id, `CounterService.excessFeePaid` sets `checked_bag.excess_payment_id` on the bags
+of the lines when each still owes exactly its line. A no voids the card, so a seat or a bag is never paid without
+money behind it, and is never charged when it is not sold. The `memory` mode has no feature 5: `FixturePayments`
+answers paid and the services mark the seat or bags themselves.
 
 ### What the schema does not carry yet
 
@@ -297,8 +300,8 @@ shown by the demo script.
   `seat_assignment` and reads the seats from the aircraft's layout; replace the provider with G13's contract when it exists.
   Feature 3's special-assistance codes are read from `booking_service_request` (`requested` or `accepted`).
 - **F11 tier**: `FixtureTiers` returns none, so nobody gets the tier bag bonus or boarding group 2/3 by tier.
-- **F5 checkout**: `DbPayments` writes the `payment` row itself, with `provider = 'fake'`. When feature 5 exposes a
-  checkout, that provider is the one file to replace.
+- **F5 checkout**: the fees are charged through feature 5 (see "The payments go through feature 5"). The amounts are
+  still sent in THB, although the schema calls `rate_per_kg` the base currency; features 5 and 6 should settle on one.
 - **`nameOnPassport` is not stored**: the schema keeps only the last four characters of the passport number, so the
   staff view answers `null` and the frontends show "—".
 - **The customer access shortcut**: a booking whose customer has no Clerk account (the seed's demo customer) has no
