@@ -251,7 +251,7 @@ describe('CrewPayService pricing job', () => {
     }
     Object.assign(db, extra)
     settings.get.mockImplementation((key: string) => Promise.resolve(key === 'overtime_multiplier' ? 1.5 : 10))
-    return { db: db as typeof db & typeof extra, postings, service }
+    return { db: extra, postings, service }
   }
 
   it('only asks for pairings on a published roster whose legs all arrived or were cancelled, and reads only the flown legs', async () => {
