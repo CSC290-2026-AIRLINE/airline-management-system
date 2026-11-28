@@ -128,14 +128,20 @@ export class CheckinBoardingModule implements OnModuleInit {
     await this.adminConsole.registerSelfScreens(F06_SCREENS)
   }
 
+  /** One dynamic module per mode: Nest tells modules apart by reference, so a second import reuses the first one's providers. */
+  private static readonly registered = new Map<'memory' | 'db', DynamicModule>()
+
   /**
    * The module of feature 6. 'memory' runs on the fixtures and the in-memory store, 'db' on the Prisma repository and
-   * the real tables of the other groups.
+   * the real tables of the other groups. Every call for a mode answers the same module, so `AppModule` and feature 5's
+   * `PaymentsBookingModule` share one instance (one set of services and routes).
    */
   static register(mode: 'memory' | 'db'): DynamicModule {
+    const known = CheckinBoardingModule.registered.get(mode)
+    if (known) return known
     const db = mode === 'db'
     const repository = db ? PrismaCheckInRepository : CheckInStore
-    return {
+    const dynamic: DynamicModule = {
       module: CheckinBoardingModule,
       imports: db
         ? [DbModule, AuditModule, ScreeningModule, AdminConsoleModule, CustomerServiceModule, PaymentsCheckoutModule]
@@ -155,5 +161,7 @@ export class CheckinBoardingModule implements OnModuleInit {
       // Feature 5 asks the two services whether a paid seat or bag is still for sale (`CheckinSellerService`).
       exports: [...EXPORTED_TOKENS, repository, CheckInService, CounterService],
     }
+    CheckinBoardingModule.registered.set(mode, dynamic)
+    return dynamic
   }
 }

@@ -36,6 +36,11 @@ describe('CheckinBoardingModule screen registration', () => {
     expect(CheckinBoardingModule.register('memory').imports).not.toContain(AdminConsoleModule)
   })
 
+  it('answers the same module for the same mode, so a second import shares its services', () => {
+    expect(CheckinBoardingModule.register('db')).toBe(CheckinBoardingModule.register('db'))
+    expect(CheckinBoardingModule.register('db')).not.toBe(CheckinBoardingModule.register('memory'))
+  })
+
   it('charges its fees through feature 5 in db mode only', () => {
     expect(CheckinBoardingModule.register('db').imports).toContain(PaymentsCheckoutModule)
     expect(CheckinBoardingModule.register('memory').imports).not.toContain(PaymentsCheckoutModule)
