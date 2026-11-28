@@ -51,6 +51,7 @@ function makeTx() {
     cargo_setting: { findMany: jest.fn().mockResolvedValue([]) },
     cargo_booking: {
       findMany: jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue({ id: 'new-booking' }),
       update: jest.fn().mockResolvedValue({}),
     },
@@ -157,6 +158,27 @@ describe('CargoBookingService', () => {
       const lockCall = tx.$executeRaw.mock.calls.findIndex(([sql]: [TemplateStringsArray]) => sql.join('').includes('cargo-awb-serial'))
       expect(lockCall).toBeGreaterThanOrEqual(0)
       expect(tx.$executeRaw.mock.invocationCallOrder[lockCall]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[1])
+    })
+  })
+
+  describe('releaseCargoBooking', () => {
+    it('ends a held booking with an expired event through the transition table', async () => {
+      tx.cargo_booking.findUnique.mockResolvedValue({ id: 'b1' })
+      const lockedStatus = jest.fn().mockResolvedValue('held')
+      Object.assign(events, { lockedStatus })
+
+      await expect(service.releaseCargoBooking('CG-ABCDEF')).resolves.toBe(true)
+      expect(lockedStatus).toHaveBeenCalledWith(tx, 'b1')
+      expect(events.appendEvent).toHaveBeenCalledWith(tx, { bookingId: 'b1', eventType: 'expired', actorType: 'system' })
+    })
+
+    it('leaves a booking that is no longer held, or does not exist, alone', async () => {
+      tx.cargo_booking.findUnique.mockResolvedValueOnce({ id: 'b1' }).mockResolvedValueOnce(null)
+      Object.assign(events, { lockedStatus: jest.fn().mockResolvedValue('booked') })
+
+      await expect(service.releaseCargoBooking('CG-ABCDEF')).resolves.toBe(false)
+      await expect(service.releaseCargoBooking('CG-NOPE22')).resolves.toBe(false)
+      expect(events.appendEvent).not.toHaveBeenCalled()
     })
   })
 })

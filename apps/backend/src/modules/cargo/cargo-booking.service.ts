@@ -212,6 +212,19 @@ export class CargoBookingService {
     })
   }
 
+  /**
+   * Feature 5a's call when the payment of a held booking ended unpaid: the hold ends now with an `expired` event and the shipper's
+   * notice, instead of waiting for the hold timer. A booking that moved on (paid, cancelled, already expired) is left alone.
+   */
+  async releaseCargoBooking(ref: string): Promise<boolean> {
+    return this.db.$transaction(async (tx) => {
+      const booking = await tx.cargo_booking.findUnique({ where: { booking_ref: ref }, select: { id: true } })
+      if (!booking || (await this.events.lockedStatus(tx, booking.id)) !== 'held') return false
+      await this.events.appendEvent(tx, { bookingId: booking.id, eventType: 'expired', actorType: 'system' })
+      return true
+    })
+  }
+
   // ── Private ────────────────────────────────────────────────────────
 
   private async runQuote(tx: Prisma.TransactionClient | DbService, input: QuoteInput): Promise<QuoteResult> {
