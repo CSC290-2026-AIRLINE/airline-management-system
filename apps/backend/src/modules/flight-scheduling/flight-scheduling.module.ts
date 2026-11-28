@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { AirportFeeController } from './airport-fee.controller'
 import { AirportFeeService } from './airport-fee.service'
 import { AirportController } from './airport.controller'
@@ -26,7 +27,7 @@ import { ApprovalPolicyService } from './operations/approval-policy.service'
 import { AUDIT_SINK, AuditServiceSink } from './operations/audit-sink'
 import { CascadeDetector } from './operations/cascade-detector'
 import { ConflictService } from './operations/conflict.service'
-import { FLIGHT_CLOCK, InterimMachineClock } from './operations/flight-clock'
+import { FLIGHT_CLOCK } from './operations/flight-clock'
 import { FlightConfirmService } from './operations/flight-confirm.service'
 import { FlightEventBus, FlightEventPublisher } from './operations/flight-event-bus'
 import { FlightEventWriter } from './operations/flight-event-writer'
@@ -67,8 +68,8 @@ import { StaffActorService } from './operations/staff-actor.service'
     AircraftFeasibilityService,
     // Until Feature 9 publishes its aircraft API, availability and type facts are read from its tables.
     { provide: AIRCRAFT_DIRECTORY, useClass: DbAircraftDirectory },
-    // Until Feature 1 publishes its simulation clock, business times come from the machine clock.
-    { provide: FLIGHT_CLOCK, useClass: InterimMachineClock },
+    // Business times come from the one shared SimulationClock, which AuditModule provides.
+    { provide: FLIGHT_CLOCK, useExisting: SimulationClock },
     { provide: AUDIT_SINK, useClass: AuditServiceSink },
     { provide: SCHEDULE_APPROVALS, useClass: DbScheduleApprovals },
     FlightEventWriter,

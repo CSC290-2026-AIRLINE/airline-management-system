@@ -99,13 +99,13 @@ suite('schedule approvals and confirm against Postgres', () => {
     approvals = new ApprovalService(db, clock)
     confirm = new FlightConfirmService(
       db,
-      new AircraftFeasibilityService(db, new DbAircraftDirectory(db)),
+      new AircraftFeasibilityService(db, new DbAircraftDirectory(db, clock)),
       new FlightEventWriter(clock),
       new FlightEventPublisher(db, new FlightEventBus(), clock),
       new DbScheduleApprovals(),
     )
-    gates = new GateCheckService(db, new AircraftFeasibilityService(db, new DbAircraftDirectory(db)))
-    const feasibility = new AircraftFeasibilityService(db, new DbAircraftDirectory(db))
+    gates = new GateCheckService(db, new AircraftFeasibilityService(db, new DbAircraftDirectory(db, clock)))
+    const feasibility = new AircraftFeasibilityService(db, new DbAircraftDirectory(db, clock))
     operations = new FlightOperationsService(
       db,
       new FlightEventWriter(clock),
@@ -394,7 +394,7 @@ suite('schedule approvals and confirm against Postgres', () => {
     ).id
     const hidden = await aircraft('ZZZ', inactiveType)
 
-    const ids = (await new DbAircraftDirectory(db).list()).map((a) => a.id)
+    const ids = (await new DbAircraftDirectory(db, clock).list()).map((a) => a.id)
 
     expect(ids).toContain(listed)
     expect(ids).not.toContain(retired)

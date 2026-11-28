@@ -9,7 +9,8 @@ const TO = new Date('2026-11-02T11:00:00Z')
 
 describe('DbAircraftDirectory', () => {
   const db = { aircraft: { findFirst: jest.fn(), findMany: jest.fn() }, aircraft_status_period: { findFirst: jest.fn() } }
-  const directory = new DbAircraftDirectory(db as never)
+  const clock = { now: () => new Date('2026-11-02T09:00:00Z') }
+  const directory = new DbAircraftDirectory(db as never, clock)
   const row = (over: object = {}) => ({
     tail_number: 'ZZ-AAA',
     entry_into_service_date: day('2020-01-01'),
@@ -147,7 +148,8 @@ describe('DbAircraftDirectory', () => {
         expect.objectContaining({
           where: {
             deleted_at: null,
-            OR: [{ retired_on: null }, { retired_on: { gte: expect.any(Date) } }],
+            // "Today" is the simulation clock's UTC day, not the machine's.
+            OR: [{ retired_on: null }, { retired_on: { gte: day('2026-11-02') } }],
             aircraft_type: { is_active: true, deleted_at: null },
           },
           orderBy: { tail_number: 'asc' },

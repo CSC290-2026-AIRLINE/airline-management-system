@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import { FLIGHT_CLOCK, type FlightClock } from './flight-clock'
 
 // What Feature 2 needs from Feature 9 (Aircraft). Iteration-03 says these values come from Feature 9's API, which does not
 // exist yet. Until it does, DbAircraftDirectory reads Feature 9's tables, read-only, behind this interface (the reviewer's
@@ -51,7 +52,10 @@ const dayOf = (d: Date) => d.toISOString().slice(0, 10)
 export class DbAircraftDirectory implements AircraftDirectory {
   readonly connected = true
 
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    @Inject(FLIGHT_CLOCK) private readonly clock: FlightClock,
+  ) {}
 
   async availability(aircraftId: string, from: Date, to: Date): Promise<AircraftAvailability> {
     const aircraft = await this.db.aircraft.findFirst({
@@ -114,7 +118,7 @@ export class DbAircraftDirectory implements AircraftDirectory {
   }
 
   async list(): Promise<AircraftSummary[]> {
-    const today = new Date(dayOf(new Date()))
+    const today = new Date(dayOf(this.clock.now()))
     const rows = await this.db.aircraft.findMany({
       where: {
         deleted_at: null,
