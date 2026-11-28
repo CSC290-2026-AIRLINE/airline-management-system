@@ -5,7 +5,7 @@
 
 import type { DbService } from '../../../db/db.service'
 import type { AuditService } from '../common/audit.service'
-import type { StubPaymentsService } from '../common/cross-module-ports'
+import type { PaymentsPort } from '../common/cross-module-ports'
 import type { FlightContextService } from '../common/flight-context.service'
 import type { ReservationsService } from '../common/reservations.service'
 import { ApiErrorException } from '../common/api-error'
@@ -38,7 +38,7 @@ function setup(callerCustomer: { id: string } | null) {
     db as unknown as DbService,
     { now: () => NOW },
     {} as AuditService,
-    {} as StubPaymentsService,
+    {} as PaymentsPort,
     {} as FlightContextService,
     {} as ReservationsService,
   )

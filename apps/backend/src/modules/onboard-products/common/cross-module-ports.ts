@@ -1,6 +1,5 @@
 // Cross-module ports. Bookings (F3b) and tier (F11) are read from their tables,
-// read-only. Payments (F5) has no module yet, so that port is still a stub: swap
-// the implementation when F5 ships and the rest of F12 stays unchanged.
+// read-only. Payments go through PAYMENTS_PORT, which F5's adapter implements.
 // booking_passenger_id and payment_id are opaque ids with no foreign key.
 
 import { Injectable } from '@nestjs/common'
@@ -85,82 +84,8 @@ export interface PaymentsPort {
   refund(paymentId: string, amount: number, reason: string): Promise<boolean>
 }
 
-// F5 has its tables (`payment`) but no service yet, so F12 writes the payment row itself with provider 'fake'. Swap this
-// class for F5's service when it ships; nothing else in F12 changes.
-@Injectable()
-export class StubPaymentsService implements PaymentsPort {
-  constructor(private readonly db: DbService) {}
-
-  async isPaymentConfirmed(paymentId: string): Promise<boolean> {
-    if (!isUuid(paymentId)) return false
-    const row = await this.db.payment.findUnique({ where: { id: paymentId }, select: { status: true } })
-    return row?.status === 'captured'
-  }
-
-  async startPayment(request: PaymentRequest): Promise<PaymentStartResult> {
-    // A retry of the same checkout reuses the same payment (the idempotency key is the order reference).
-    const key = `f12:${request.reference}`
-    const existing = await this.db.payment.findFirst({ where: { payer_customer_id: request.customerId, idempotency_key: key } })
-    if (existing) return { paymentId: existing.id, status: 'pending' }
-    const now = new Date()
-    const row = await this.db.payment.create({
-      data: {
-        source_feature: 12,
-        purchase_ref: request.reference,
-        payer_customer_id: request.customerId,
-        idempotency_key: key,
-        status: 'created',
-        provider: 'fake',
-        currency: request.currency,
-        amount_total: request.amount,
-        card_amount: request.amount,
-        started_at: now,
-        expires_at: new Date(now.getTime() + 60 * 60_000),
-      },
-    })
-    // F5 confirms later through POST /payment-events.
-    return { paymentId: row.id, status: 'pending' }
-  }
-
-  async collect(request: PaymentRequest): Promise<PaymentStartResult> {
-    const now = new Date()
-    const row = await this.db.payment.create({
-      data: {
-        source_feature: 12,
-        purchase_ref: request.reference,
-        payer_customer_id: request.customerId,
-        idempotency_key: `f12:${request.reference}`,
-        status: 'captured',
-        provider: 'fake',
-        currency: request.currency,
-        amount_total: request.amount,
-        card_amount: request.amount,
-        started_at: now,
-        expires_at: new Date(now.getTime() + 60 * 60_000),
-        authorised_at: now,
-        captured_at: now,
-      },
-    })
-    return { paymentId: row.id, status: 'paid' }
-  }
-
-  async settle(paymentId: string, result: 'paid' | 'failed'): Promise<void> {
-    if (!isUuid(paymentId)) return
-    const now = new Date()
-    await this.db.payment.updateMany({
-      where: { id: paymentId, status: 'created' },
-      data: result === 'paid' ? { status: 'captured', authorised_at: now, captured_at: now } : { status: 'failed' },
-    })
-  }
-
-  async refund(paymentId: string, amount: number, reason: string): Promise<boolean> {
-    void amount
-    void reason
-    if (!isUuid(paymentId)) return false
-    await this.db.payment.updateMany({ where: { id: paymentId, status: 'captured' }, data: { status: 'reversed' } })
-    return true
-  }
-}
+// Injection token for PaymentsPort. OnboardProductsModule binds it to Feature 5's OnboardPaymentsAdapter.
+export const PAYMENTS_PORT = Symbol('F12_PAYMENTS_PORT')
 
 // 'none' or the F11 tier code. A missing or lapsed tier is 'none' and never blocks an order.
 export type TierStatus = string

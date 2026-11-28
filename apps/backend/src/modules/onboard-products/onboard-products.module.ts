@@ -12,7 +12,7 @@ import { SystemClock } from './common/clock'
 import { AuditService } from './common/audit.service'
 import { FlightsService } from './common/flights.service'
 import { AuditModule } from '../admin-console/audit/audit.module'
-import { NoopStorageService, DbBookingsService, StubPaymentsService, DbTierService } from './common/cross-module-ports'
+import { NoopStorageService, DbBookingsService, PAYMENTS_PORT, DbTierService } from './common/cross-module-ports'
 import { SharedModule } from './common/shared.module'
 import { ProductsModule } from './products/products.module'
 import { OfferingsModule } from './offerings/offerings.module'
@@ -70,11 +70,10 @@ import { SchedulerModule } from './scheduler/scheduler.module'
     FlightsService,
     NoopStorageService,
     DbBookingsService,
-    // Feature 5 takes the payments F12 asked for. The class token stays, so every service that injects it gets Feature 5's
-    // adapter; the stub only wrote fake payment rows.
-    { provide: StubPaymentsService, useExisting: OnboardPaymentsAdapter },
+    // Feature 5 takes the payments F12 asked for: every service that injects PAYMENTS_PORT gets Feature 5's adapter.
+    { provide: PAYMENTS_PORT, useExisting: OnboardPaymentsAdapter },
     DbTierService,
   ],
-  exports: [SystemClock, AuditService, FlightsService, NoopStorageService, DbBookingsService, StubPaymentsService, DbTierService],
+  exports: [SystemClock, AuditService, FlightsService, NoopStorageService, DbBookingsService, PAYMENTS_PORT, DbTierService],
 })
 export class OnboardProductsModule {}

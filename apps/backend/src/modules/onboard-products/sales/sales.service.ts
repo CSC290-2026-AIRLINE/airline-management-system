@@ -4,11 +4,11 @@
 // earliest-expiring valid aircraft batch.
 
 import { randomUUID } from 'node:crypto'
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
 import { CateringSettingsService } from '../common/catering-settings.service'
-import { StubPaymentsService } from '../common/cross-module-ports'
+import { PAYMENTS_PORT, type PaymentsPort } from '../common/cross-module-ports'
 import { toNumber } from '../common/mapping'
 
 export interface ProductSaleDto {
@@ -29,7 +29,7 @@ export interface ProductSaleDto {
 export class SalesService {
   constructor(
     private readonly db: DbService,
-    private readonly payments: StubPaymentsService,
+    @Inject(PAYMENTS_PORT) private readonly payments: PaymentsPort,
     private readonly cateringSettings: CateringSettingsService,
   ) {}
 

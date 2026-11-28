@@ -14,7 +14,7 @@
 //   - every status change is guarded, so a repeated call cannot move
 //     an order twice.
 
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import type { Prisma } from '../../../db/generated/prisma/client'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
@@ -26,7 +26,7 @@ import { resolveOfferings, type OfferingRow } from '../common/menu'
 import { toNumber, type F12Cabin } from '../common/mapping'
 import { cutoffAt, isOrderWindowOpen, orderExpiresAt, priceBasisFor, priceOrder, type OrderLineInput } from '../common/order-pricing'
 import { ReservationsService, validAtDepartureApplies } from '../common/reservations.service'
-import { DbBookingsService, StubPaymentsService, DbTierService } from '../common/cross-module-ports'
+import { DbBookingsService, PAYMENTS_PORT, type PaymentsPort, DbTierService } from '../common/cross-module-ports'
 import { CabinSettingsService } from '../cabin-settings/cabin-settings.service'
 import {
   parseCheckoutInput,
@@ -69,7 +69,7 @@ export class ProductOrdersService {
     private readonly clock: SystemClock,
     private readonly audit: AuditService,
     private readonly bookings: DbBookingsService,
-    private readonly payments: StubPaymentsService,
+    @Inject(PAYMENTS_PORT) private readonly payments: PaymentsPort,
     private readonly tiers: DbTierService,
     private readonly settings: CabinSettingsService,
     private readonly cateringSettings: CateringSettingsService,

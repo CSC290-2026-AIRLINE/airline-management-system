@@ -6,14 +6,14 @@
 // event wins, the second one finds nothing to do. The guard is the
 // order's status, plus paid_at for the late-payment refund.
 
-import { Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger } from '@nestjs/common'
 import type { Prisma } from '../../../db/generated/prisma/client'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
 import { AuditService } from '../common/audit.service'
 import { SystemClock } from '../common/clock'
 import { FlightContextService } from '../common/flight-context.service'
-import { StubPaymentsService } from '../common/cross-module-ports'
+import { PAYMENTS_PORT, type PaymentsPort } from '../common/cross-module-ports'
 import { toNumber } from '../common/mapping'
 import { ReservationsService } from '../common/reservations.service'
 import { parsePaymentEvent, type PaymentEventInput } from './dto/payment-event.dto'
@@ -37,7 +37,7 @@ export class PaymentEventsService {
     private readonly db: DbService,
     private readonly clock: SystemClock,
     private readonly audit: AuditService,
-    private readonly payments: StubPaymentsService,
+    @Inject(PAYMENTS_PORT) private readonly payments: PaymentsPort,
     private readonly flightContext: FlightContextService,
     private readonly reservations: ReservationsService,
   ) {}
