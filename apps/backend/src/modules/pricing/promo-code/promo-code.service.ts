@@ -1,9 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type { PromoInvalidReason } from '../pricing.constants'
 import { PricingAudit } from '../pricing.audit'
 import { PricingErrorCode, isUniqueViolation, pricingError } from '../pricing.errors'
-import { simNow } from '../fare-quote/sim-clock'
 import { CreatePromoCodeDto } from './dto/create-promo-code.dto'
 import { RedeemPromoDto } from './dto/redeem-promo.dto'
 import { UpdatePromoCodeDto } from './dto/update-promo-code.dto'
@@ -34,6 +34,7 @@ export class PromoCodeService {
   constructor(
     private readonly db: DbService,
     private readonly audit: PricingAudit,
+    private readonly clock: SimulationClock,
   ) {}
 
   // Inactive codes are hidden unless asked for, like fare classes and taxes.
@@ -194,7 +195,7 @@ export class PromoCodeService {
 
       if (!existing) {
         const inserted = await tx.promo_redemption.createMany({
-          data: [{ ...key, fare_quote_id, redeemed_at: simNow() }],
+          data: [{ ...key, fare_quote_id, redeemed_at: this.clock.now() }],
           skipDuplicates: true, // ON CONFLICT DO NOTHING: a concurrent retry got there first
         })
         if (inserted.count === 0) {
@@ -212,7 +213,7 @@ export class PromoCodeService {
       const row = existing
         ? await tx.promo_redemption.update({
             where: { id: existing.id },
-            data: { status: 'redeemed', released_at: null, redeemed_at: simNow(), fare_quote_id },
+            data: { status: 'redeemed', released_at: null, redeemed_at: this.clock.now(), fare_quote_id },
           })
         : await tx.promo_redemption.findUniqueOrThrow({ where: { promo_code_id_booking_ref: key } })
       await this.audit.write(
@@ -242,7 +243,10 @@ export class PromoCodeService {
         )
       }
       if (existing.status === 'released') return
-      const released = await tx.promo_redemption.update({ where: { id: existing.id }, data: { status: 'released', released_at: simNow() } })
+      const released = await tx.promo_redemption.update({
+        where: { id: existing.id },
+        data: { status: 'released', released_at: this.clock.now() },
+      })
       await this.audit.write(
         userId,
         {

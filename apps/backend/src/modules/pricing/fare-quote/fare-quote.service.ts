@@ -8,6 +8,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { FareClassService } from '../fare-class/fare-class.service'
 import { CurrencyRateService } from '../currency-rate/currency-rate.service'
 import { FARE_RULE_FIELDS, SEAT_TYPES, type SeatType } from '../pricing.constants'
@@ -22,7 +23,7 @@ import { CreateFareQuoteDto } from './dto/create-fare-quote.dto'
 import type { QuoteFeeType } from './dto/quote-fee.dto'
 import { buildQuoteLines, feeCents, toCents, type QuoteLine } from './quote-calculator'
 import { SeatAvailability } from './seat-availability'
-import { daysBetween, localDate, simNow } from './sim-clock'
+import { daysBetween, localDate } from './sim-clock'
 
 // The flight statuses a ticket can still be sold on. A closed list, so a status Feature 2 adds later is refused until
 // someone decides. holding and diverted are aircraft already in the air.
@@ -71,6 +72,7 @@ export class FareQuoteService {
     private readonly seatAvailability: SeatAvailability,
     private readonly currencyRates: CurrencyRateService,
     private readonly audit: PricingAudit,
+    private readonly clock: SimulationClock,
   ) {}
 
   // Returns the live shared quote for this key, or works out and saves a new one. The price is shared by everyone
@@ -79,7 +81,7 @@ export class FareQuoteService {
   // Every check that can refuse a sale runs before the reuse lookup, even though the guide lists some of them under the
   // calculation: a saved quote must not keep selling a flight just cancelled or a promo just switched off.
   async create(dto: CreateFareQuoteDto, userId: string | null = null) {
-    const now = simNow()
+    const now = this.clock.now()
     const seatType = this.checkSeatType(dto.seat_type)
     await this.checkDisplayCurrency(dto.display_currency)
     const flight = await this.findBookableFlight(dto.flight_id, now)
@@ -194,7 +196,7 @@ export class FareQuoteService {
   // An expired quote is 410, as the doc has it. /fee still works on one: 5b acts on a booking made earlier.
   async findOne(id: string, displayCurrency?: string) {
     const quote = await this.findQuote(id)
-    if (quote.expires_at <= simNow()) {
+    if (quote.expires_at <= this.clock.now()) {
       throw new GoneException(pricingError(PricingErrorCode.QUOTE_EXPIRED, 'This quote has expired', { expires_at: quote.expires_at }))
     }
     await this.checkDisplayCurrency(displayCurrency)

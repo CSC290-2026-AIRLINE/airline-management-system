@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { buildQuoteLines, toCents, type QuoteLine } from '../fare-quote/quote-calculator'
-import { simNow } from '../fare-quote/sim-clock'
 import { simulatedToday } from '../finance/finance.constants'
 import { RULE_GROUPS, type SeatType } from '../pricing.constants'
 import { PricingErrorCode, pricingError } from '../pricing.errors'
@@ -37,19 +37,21 @@ export class PricingSimulatorService {
     private readonly taxFees: TaxFeeService,
     private readonly settings: SettingService,
     private readonly promoCodes: PromoCodeService,
+    private readonly clock: SimulationClock,
   ) {}
 
   // Dry run of the quote calculation for one passenger: reads only, and writes no quote, line or redemption.
   // Order follows the schema review: rules, seat fee, promo, then taxes on that subtotal (percentages do not compound).
   // Without a fare class, class-specific rules are skipped. A promo is checked as on a real quote but no use is counted.
   async simulate(dto: SimulatePriceDto) {
-    const today = simulatedToday()
+    const now = this.clock.now()
+    const today = simulatedToday(now)
     const daysToDeparture = Math.round((new Date(`${dto.departure_date}T00:00:00.000Z`).getTime() - today.getTime()) / DAY_MS)
     if (Number.isNaN(daysToDeparture) || daysToDeparture < 0) {
       throw new BadRequestException(pricingError(PricingErrorCode.SIMULATION_INVALID, 'Departure must be today or later'))
     }
 
-    const promo = dto.promo_code ? await this.promoCodes.checkPromo(dto.promo_code, simNow()) : null
+    const promo = dto.promo_code ? await this.promoCodes.checkPromo(dto.promo_code, now) : null
 
     const [ruled, seatFees, taxFees, currency, holdMinutes] = await Promise.all([
       this.pricingRules.applyRules(dto.base_fare, {

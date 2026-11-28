@@ -7,6 +7,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common'
 import type { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type { PricingAudit } from '../pricing.audit'
 import { mockAudit } from '../pricing.testing'
 import type { CurrencyRateService } from '../currency-rate/currency-rate.service'
@@ -106,6 +107,7 @@ describe('FareQuoteService', () => {
   const currencyRates = { convert: jest.fn() }
   const seats = { seatsLeftPct: jest.fn() }
   let service: FareQuoteService
+  let clock: SimulationClock
 
   const dto = { flight_id: FLIGHT_ID, fare_class_id: CLASS_ID }
 
@@ -133,6 +135,7 @@ describe('FareQuoteService', () => {
     currencyRates.convert.mockResolvedValue(0)
     settings.getQuoteHoldMinutes.mockResolvedValue(15)
     promoCodes.checkPromo.mockResolvedValue(PROMO)
+    clock = new SimulationClock()
     service = new FareQuoteService(
       db as unknown as DbService,
       fareClasses as unknown as FareClassService,
@@ -144,6 +147,7 @@ describe('FareQuoteService', () => {
       seats,
       currencyRates as unknown as CurrencyRateService,
       audit as unknown as PricingAudit,
+      clock,
     )
   })
 
@@ -598,6 +602,15 @@ describe('FareQuoteService', () => {
       expect(error).toBeInstanceOf(GoneException)
       expect(error.getResponse()).toMatchObject({ error: { code: 'QUOTE_EXPIRED' } })
       await expect(service.fee(QUOTE_ID, 'cancel')).resolves.toMatchObject({ allowed: true })
+    })
+
+    it('expires a quote by the simulation clock, not the machine clock', async () => {
+      db.fare_quote.findUnique.mockResolvedValue(stored)
+      clock.shift(20 * 60_000) // the quote's 10 minutes are up in simulated time only
+
+      const error = await errorOf(service.findOne(QUOTE_ID))
+
+      expect(error).toBeInstanceOf(GoneException)
     })
 
     it('works out the fee from the frozen snapshot, and never reads the live fare class', async () => {

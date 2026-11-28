@@ -1,5 +1,6 @@
 import { BadRequestException, UnprocessableEntityException } from '@nestjs/common'
 import type { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type { PricingAudit } from '../pricing.audit'
 import { mockAudit } from '../pricing.testing'
 import type { PromoCodeService } from '../promo-code/promo-code.service'
@@ -49,8 +50,10 @@ describe('PricingSimulatorService', () => {
   const settings = { getBaseCurrency: jest.fn(), getQuoteHoldMinutes: jest.fn() }
   const promoCodes = { checkPromo: jest.fn() }
   let service: PricingSimulatorService
+  let clock: SimulationClock
 
   beforeEach(() => {
+    clock = new SimulationClock()
     jest.useFakeTimers({ now: new Date('2026-10-06T06:00:00.000Z') })
     db.pricing_rule.findMany.mockResolvedValue(RULES)
     seatFees.findAll.mockResolvedValue([])
@@ -63,6 +66,7 @@ describe('PricingSimulatorService', () => {
       taxFees as unknown as TaxFeeService,
       settings as unknown as SettingService,
       promoCodes as unknown as PromoCodeService,
+      clock,
     )
   })
 
@@ -86,6 +90,14 @@ describe('PricingSimulatorService', () => {
       unmatched_groups: ['month', 'period'],
       quote_hold_minutes: 15,
     })
+  })
+
+  it('counts days to departure from the simulation clock, not the machine clock', async () => {
+    clock.shift(3 * 86_400_000)
+
+    const result = await service.simulate(dto)
+
+    expect(result).toMatchObject({ today: '2026-10-09', days_to_departure: 4 })
   })
 
   it('adds the economy seat fee before tax, ignoring other cabins', async () => {

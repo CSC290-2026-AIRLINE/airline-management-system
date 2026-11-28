@@ -7,15 +7,9 @@ export type PaymentScheduleStatus = (typeof PAYMENT_SCHEDULE_STATUSES)[number]
 // YYYY-MM-DD; DATE columns hold no time.
 export const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
-// TODO: read the simulated date once Core says how. Until then this is the real date, as UTC midnight to match DATE columns.
-export function simulatedToday(): Date {
-  const now = new Date()
+// The date of `now` (the SimulationClock's time), as UTC midnight to match DATE columns.
+export function simulatedToday(now: Date): Date {
   return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))
-}
-
-// TODO: read the simulated time once Core says how. Until then this is the real time.
-export function simulatedNow(): Date {
-  return new Date()
 }
 
 // YYYY-MM, e.g. 2026-11. A month is stored as its first day (DATE 2026-11-01).

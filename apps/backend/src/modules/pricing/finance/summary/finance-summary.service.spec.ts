@@ -1,5 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import type { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { FinanceSummaryService, profitOf } from './finance-summary.service'
 import { ParseMonthPipe } from './month.pipe'
 
@@ -58,7 +59,7 @@ describe('FinanceSummaryService', () => {
   beforeEach(() => {
     jest.resetAllMocks()
     db.expense.groupBy.mockResolvedValue([])
-    service = new FinanceSummaryService(db as unknown as DbService)
+    service = new FinanceSummaryService(db as unknown as DbService, new SimulationClock())
   })
 
   describe('recompute', () => {

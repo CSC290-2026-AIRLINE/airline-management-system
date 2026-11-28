@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException, NotFoundException } from '@nestj
 import { plainToInstance } from 'class-transformer'
 import { validate } from 'class-validator'
 import type { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type { PricingAudit } from '../../pricing.audit'
 import { mockAudit } from '../../pricing.testing'
 import { CreatePaymentScheduleDto } from './dto/create-payment-schedule.dto'
@@ -54,6 +55,7 @@ describe('CreatePaymentScheduleDto', () => {
 
 describe('PaymentScheduleService', () => {
   let service: PaymentScheduleService
+  let clock: SimulationClock
   const audit = mockAudit()
   const db = {
     payment_schedule: {
@@ -79,7 +81,8 @@ describe('PaymentScheduleService', () => {
     db.staff.findFirst.mockResolvedValue({ id: STAFF_ID })
     // Runs the callback with the same mocks as the transaction client.
     db.$transaction.mockImplementation((work: (tx: typeof db) => unknown) => work(db))
-    service = new PaymentScheduleService(db as unknown as DbService, audit as unknown as PricingAudit)
+    clock = new SimulationClock()
+    service = new PaymentScheduleService(db as unknown as DbService, audit as unknown as PricingAudit, clock)
   })
 
   describe('findAll', () => {
@@ -102,6 +105,18 @@ describe('PaymentScheduleService', () => {
 
       expect(db.payment_schedule.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { deleted_at: null, status: 'scheduled', due_date: { lt: new Date('2026-11-15') } } }),
+      )
+      jest.useRealTimers()
+    })
+
+    it('takes today from the simulation clock, not the machine clock', async () => {
+      jest.useFakeTimers().setSystemTime(new Date(2026, 10, 15, 9, 30))
+      clock.shift(2 * 86_400_000)
+
+      await service.findAll({ overdue: 'true' })
+
+      expect(db.payment_schedule.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { deleted_at: null, status: 'scheduled', due_date: { lt: new Date('2026-11-17') } } }),
       )
       jest.useRealTimers()
     })

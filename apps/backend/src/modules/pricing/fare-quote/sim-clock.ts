@@ -1,5 +1,5 @@
-// TODO: read the simulation clock once Platform has an API for it. Until then this is the real time. Everything in
-// quotes goes through this one function, so that change stays in one place.
+// Deprecated: Feature 4 reads the shared SimulationClock now. Only Feature 17 still imports this, and it reads the real
+// time; remove it once Feature 17 has moved to SimulationClock.
 export function simNow(): Date {
   return new Date()
 }

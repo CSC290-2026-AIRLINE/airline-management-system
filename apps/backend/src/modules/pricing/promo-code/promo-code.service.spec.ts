@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import type { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type { PricingAudit } from '../pricing.audit'
 import { mockAudit } from '../pricing.testing'
 import type { CreatePromoCodeDto } from './dto/create-promo-code.dto'
@@ -72,7 +73,7 @@ describe('PromoCodeService', () => {
     db.promo_code.create.mockResolvedValue({ id: 'promo-new', code: 'NEW' })
     db.promo_code.update.mockResolvedValue({ id: 'promo-new', code: 'NEW' })
     db.$transaction.mockImplementation((work: (client: typeof tx) => Promise<unknown>) => work(tx))
-    service = new PromoCodeService(db as unknown as DbService, audit as unknown as PricingAudit)
+    service = new PromoCodeService(db as unknown as DbService, audit as unknown as PricingAudit, new SimulationClock())
   })
 
   describe('findAll', () => {

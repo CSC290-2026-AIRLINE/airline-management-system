@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { PricingAudit } from '../../pricing.audit'
 import { PricingErrorCode, isUniqueViolation, pricingError } from '../../pricing.errors'
 import { staffIdFor } from '../../pricing.staff'
@@ -13,6 +14,7 @@ export class PaymentScheduleService {
   constructor(
     private readonly db: DbService,
     private readonly audit: PricingAudit,
+    private readonly clock: SimulationClock,
   ) {}
 
   // Overdue = still scheduled and due before today, so ?status=paid&overdue=true can never match.
@@ -24,7 +26,7 @@ export class PaymentScheduleService {
       where: {
         deleted_at: null,
         ...(status && { status }),
-        ...(overdue === 'true' && { status: 'scheduled', due_date: { lt: simulatedToday() } }),
+        ...(overdue === 'true' && { status: 'scheduled', due_date: { lt: simulatedToday(this.clock.now()) } }),
       },
       orderBy: { due_date: 'asc' },
     })
@@ -98,7 +100,7 @@ export class PaymentScheduleService {
   async pay(id: string, userId: string) {
     const staffId = await staffIdFor(this.db, userId)
     const schedule = await this.findUnpaid(id)
-    const paidOn = simulatedToday()
+    const paidOn = simulatedToday(this.clock.now())
     try {
       return await this.db.$transaction(async (tx) => {
         // Only flips a bill that is still scheduled, so a second click that got past findUnpaid changes nothing.

@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { PricingErrorCode, pricingError } from '../../pricing.errors'
-import { monthStart, simulatedNow, simulatedToday, type ExpenseCategory } from '../finance.constants'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
+import { monthStart, simulatedToday, type ExpenseCategory } from '../finance.constants'
 
 // A Prisma Decimal or a plain number: both have toFixed.
 type Numeric = number | { toFixed(decimalPlaces: number): string }
@@ -28,13 +29,16 @@ const COST_COLUMNS: Record<ExpenseCategory, CostColumn> = {
 
 @Injectable()
 export class FinanceSummaryService {
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly clock: SimulationClock,
+  ) {}
 
   // Recalculates one month and saves it over the old row, so running it again gives the same single row.
   async recompute(month: string) {
     const start = monthStart(month)
     const amounts = { ...this.incomeFor(), ...(await this.costsFor(month)) }
-    const row = { ...amounts, profit_amount: profitOf(amounts), computed_at: simulatedNow() }
+    const row = { ...amounts, profit_amount: profitOf(amounts), computed_at: this.clock.now() }
     return this.db.finance_monthly_summary.upsert({ where: { month: start }, create: { month: start, ...row }, update: row })
   }
 
@@ -62,7 +66,7 @@ export class FinanceSummaryService {
         orderBy: [{ incurred_on: 'asc' }, { created_at: 'asc' }],
       }),
       this.db.payment_schedule.findMany({
-        where: { deleted_at: null, status: 'scheduled', due_date: { gte: simulatedToday() } },
+        where: { deleted_at: null, status: 'scheduled', due_date: { gte: simulatedToday(this.clock.now()) } },
         orderBy: { due_date: 'asc' },
       }),
     ])
