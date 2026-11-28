@@ -154,12 +154,15 @@ export const FLIGHT_SCHEDULING_ITEMS: readonly {
   { to: '/congestion', label: 'Congestion', icon: Gauge },
 ]
 
+/** Feature 10's one screen for the four baggage desk pages, registered by the backend (`baggage.screens.ts`). */
+export const BAGGAGE_DESK_SCREEN = 'f10.baggage'
+
 /** The Feature 10 (lost and found baggage) staff pages. */
 export const BAGGAGE_ITEMS = [
-  { to: '/baggage/lost-bag-cases', label: 'Lost bag cases', icon: Luggage },
-  { to: '/baggage/found-bags', label: 'Found bags', icon: PackageSearch },
-  { to: '/baggage/match-review', label: 'Match review', icon: GitCompareArrows },
-  { to: '/baggage/deliveries', label: 'Deliveries', icon: Truck },
+  { to: '/baggage/lost-bag-cases', code: BAGGAGE_DESK_SCREEN, label: 'Lost bag cases', icon: Luggage },
+  { to: '/baggage/found-bags', code: BAGGAGE_DESK_SCREEN, label: 'Found bags', icon: PackageSearch },
+  { to: '/baggage/match-review', code: BAGGAGE_DESK_SCREEN, label: 'Match review', icon: GitCompareArrows },
+  { to: '/baggage/deliveries', code: BAGGAGE_DESK_SCREEN, label: 'Deliveries', icon: Truck },
 ] as const
 
 /** The Feature 11 (loyalty programme) staff pages. */
