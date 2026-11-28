@@ -26,7 +26,7 @@ import { Button } from '@customer-web/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@customer-web/components/ui/card'
 import { Skeleton } from '@customer-web/components/ui/skeleton'
 import { useAppAuth } from '../../auth/AuthProvider'
-import { fetchBooking, fetchProductOrdersForBooking, fetchShop, placeOrder, reportPayment } from './api'
+import { fetchBooking, fetchProductOrdersForBooking, fetchShop, openOrderCheckout, placeOrder, reportPayment } from './api'
 import { CabinInfoStrip } from './CabinInfoStrip'
 import { CategoryTabs } from './CategoryTabs'
 import { CountdownBanner } from './CountdownBanner'
@@ -164,6 +164,7 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
   const [catalogState, setCatalogState] = useState<CatalogState>({ kind: 'idle' })
   const [isPlacingOrder, setIsPlacingOrder] = useState(false)
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null)
+  const [checkoutPaymentId, setCheckoutPaymentId] = useState<string | null>(null)
   const [isResolvingF5, setIsResolvingF5] = useState(false)
   const [paymentFailed, setPaymentFailed] = useState(false)
   const [orderConfirmed, setOrderConfirmed] = useState(false)
@@ -442,10 +443,32 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
         return
       }
       setPendingOrderId(placed.id)
+      if (placed.paymentId) {
+        setCheckoutPaymentId(placed.paymentId)
+        await openOrderCheckout(placed.paymentId, fetchWithAuth)
+      }
     } catch (e: unknown) {
       setAlert(e instanceof Error ? e.message : 'Failed to place order')
     } finally {
       setIsPlacingOrder(false)
+    }
+  }
+
+  const resumablePayment = existingOrders.find((order) =>
+    order.flightId === selectedFlightId && order.status === 'pending_payment' && order.paymentId,
+  )
+  const paymentToContinue = checkoutPaymentId ?? resumablePayment?.paymentId ?? null
+
+  async function continuePayment() {
+    if (!paymentToContinue) return
+    setIsResolvingF5(true)
+    setAlert(null)
+    try {
+      await openOrderCheckout(paymentToContinue, fetchWithAuth)
+    } catch (error) {
+      setAlert(error instanceof Error ? error.message : 'Could not open checkout')
+    } finally {
+      setIsResolvingF5(false)
     }
   }
 
@@ -454,7 +477,7 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
     setIsResolvingF5(true)
     setAlert(null)
     try {
-      await reportPayment(pendingOrderId, 'paid', fetchWithAuth)
+      await reportPayment(pendingOrderId, 'paid')
       setPendingOrderId(null)
       setOrderConfirmed(true)
       setConfirmedOrderId(pendingOrderId)
@@ -471,7 +494,7 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
     setIsResolvingF5(true)
     setAlert(null)
     try {
-      await reportPayment(pendingOrderId, 'failed', fetchWithAuth)
+      await reportPayment(pendingOrderId, 'failed')
       setPendingOrderId(null)
       setPaymentFailed(true)
     } catch (e: unknown) {
@@ -618,7 +641,8 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
             canPlaceOrder={canPlaceOrder && !paymentFailed && !orderConfirmed}
             isPlacingOrder={isPlacingOrder}
             isResolvingF5={isResolvingF5}
-            pendingOrderId={pendingOrderId}
+            pendingOrderId={pendingOrderId ?? resumablePayment?.id ?? null}
+            onContinuePayment={paymentToContinue ? continuePayment : undefined}
             paymentFailed={paymentFailed}
             orderConfirmed={orderConfirmed}
             confirmedOrderId={confirmedOrderId}

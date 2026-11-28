@@ -58,6 +58,34 @@ async function startPayment(svc: PaymentsCheckoutService, clock: SimulationClock
 const body = (event: Partial<ProviderEvent> & Pick<ProviderEvent, 'id' | 'kind'>) =>
   Buffer.from(JSON.stringify({ type: 'x', payment_id: null, session_id: null, intent_id: null, ...event }))
 
+describe('PaymentsCheckoutService.startOnboardCheckout', () => {
+  it('starts hosted checkout for the owner of an onboard order and rejects other purchases', async () => {
+    const { svc, clock, gateway } = makeService()
+    const booking = await startPayment(svc, clock)
+    const order = await svc.createPayment({
+      source_feature: 12,
+      purchase_ref: 'product_order:checkout-test',
+      payer_customer_id: DEMO_CUSTOMER_ID,
+      idempotency_key: 'f12-onboard-checkout-test',
+      amount_total: 8,
+      lines: [{ line_type: 'onboard_order', description: 'Sparkling water', amount: 8 }],
+      expires_at: new Date(clock.now().getTime() + 15 * 60_000),
+    })
+    const result = 'http://app/payments/result?payment=' + order.id
+    await expect(svc.startOnboardCheckout('different-user', order.id, result)).rejects.toBeInstanceOf(NotFoundException)
+    await expect(svc.startOnboardCheckout(DEMO_USER_ID, booking.id, result)).rejects.toBeInstanceOf(NotFoundException)
+    await expect(svc.startOnboardCheckout(DEMO_USER_ID, order.id, result)).resolves.toMatchObject({
+      checkout_url: 'https://pay.test/c/cs_test_1',
+    })
+    expect(gateway.createCheckout).toHaveBeenCalledTimes(1)
+    expect(gateway.createCheckout).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'Onboard products',
+      success_url: result + '&outcome=paid',
+      cancel_url: result + '&outcome=cancelled',
+    }))
+  })
+})
+
 describe('PaymentsCheckoutService.startCheckout', () => {
   it('opens a session, remembers it as the open attempt and returns the page', async () => {
     const { svc, clock, gateway, repo } = makeService()

@@ -319,6 +319,7 @@ export class ProductOrdersService {
           amount: priced.totalAmount,
           currency,
           customerId,
+          expiresAt,
         })
         // F5 refused the payment at once: nothing is stored (the transaction rolls back, so the reservation goes too).
         if (payment.status === 'failed') {

@@ -106,6 +106,24 @@ export class StripePaymentGateway implements PaymentGateway {
   }
 
   async createCheckout(request: CheckoutRequest): Promise<CheckoutSession> {
+    const items = request.lines?.length ? request.lines : [{ name: request.description, quantity: 1, unitAmount: request.amount }]
+    const lineItems = items.map((item) => ({
+      quantity: item.quantity,
+      price_data: {
+        currency: request.currency.toLowerCase(),
+        unit_amount: toMinorUnits(item.unitAmount, request.currency),
+        product_data: {
+          name: item.name,
+          ...(request.lines?.length && item.quantity > 1
+            ? { description: new Intl.NumberFormat('en', { style: 'currency', currency: request.currency }).format(item.unitAmount) + ' each' }
+            : {}),
+        },
+      },
+    }))
+    const total = lineItems.reduce((sum, item) => sum + item.quantity * item.price_data.unit_amount, 0)
+    if (total !== toMinorUnits(request.amount, request.currency)) {
+      throw new Error('Stripe checkout items do not match the payment total')
+    }
     const body = {
       mode: 'payment',
       client_reference_id: request.payment_id,
@@ -114,16 +132,7 @@ export class StripePaymentGateway implements PaymentGateway {
       expires_at: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
       metadata: { payment_id: request.payment_id },
       payment_intent_data: { capture_method: 'manual', metadata: { payment_id: request.payment_id } },
-      line_items: [
-        {
-          quantity: 1,
-          price_data: {
-            currency: request.currency.toLowerCase(),
-            unit_amount: toMinorUnits(request.amount, request.currency),
-            product_data: { name: request.description },
-          },
-        },
-      ],
+      line_items: lineItems,
     }
     const session = await this.call('POST', '/checkout/sessions', body, `session:${request.payment_id}:${request.attempt_no}`)
     return { session_id: String(session.id), url: String(session.url), intent_id: str(session.payment_intent) }

@@ -45,6 +45,15 @@ function formatDateTime(iso: string, timeZone?: string | null): string {
   })
 }
 
+function departureDate(flight: Flight): string {
+  return new Date(flight.scheduledDeparture).toLocaleDateString('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    ...(flight.departureTimeZone ? { timeZone: flight.departureTimeZone } : {}),
+  })
+}
+
 function formatTime(iso: string, timeZone?: string | null): string {
   return new Date(iso).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', ...(timeZone ? { timeZone } : {}) })
 }
@@ -189,6 +198,8 @@ export function CateringOrdersPage() {
   const [searchText, setSearchText] = useState('')
   const [airportFilter, setAirportFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [dateFilter, setDateFilter] = useState('')
+  const [departureSort, setDepartureSort] = useState<'latest' | 'earliest'>('latest')
 
   function showToast(kind: 'success' | 'error', message: string) {
     if (kind === 'success') toast.success(message)
@@ -382,7 +393,8 @@ export function CateringOrdersPage() {
 
   const filteredFlights = useMemo(() => {
     const q = searchText.trim().toLowerCase()
-    return flights.filter((f) => {
+    const matches = flights.filter((f) => {
+      if (dateFilter && departureDate(f) !== dateFilter) return false
       if (airportFilter !== 'all' && f.departureAirport !== airportFilter) return false
       const o = orders[f.id] ?? null
       const ui = uiStatus(f, o)
@@ -393,7 +405,8 @@ export function CateringOrdersPage() {
       }
       return true
     })
-  }, [flights, orders, searchText, airportFilter, statusFilter])
+    return departureSort === 'earliest' ? matches.reverse() : matches
+  }, [flights, orders, searchText, airportFilter, statusFilter, dateFilter, departureSort])
 
   const visibleFlights = filteredFlights.slice(0, pageSize)
   const canShowMore = filteredFlights.length > pageSize
@@ -523,6 +536,35 @@ export function CateringOrdersPage() {
               </NativeSelect>
             </div>
 
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                Departure date
+                <Input
+                  type="date"
+                  className="min-w-0"
+                  value={dateFilter}
+                  onChange={(e) => {
+                    setDateFilter(e.target.value)
+                    setPageSize(8)
+                  }}
+                />
+              </label>
+              <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                Sort by departure
+                <NativeSelect
+                  className="w-full"
+                  value={departureSort}
+                  onChange={(e) => {
+                    setDepartureSort(e.target.value === 'earliest' ? 'earliest' : 'latest')
+                    setPageSize(8)
+                  }}
+                >
+                  <NativeSelectOption value="latest">Latest first</NativeSelectOption>
+                  <NativeSelectOption value="earliest">Earliest first</NativeSelectOption>
+                </NativeSelect>
+              </label>
+            </div>
+
             {loading ? (
               <div className="flex flex-col gap-2" aria-busy="true">
                 <Skeleton className="h-20 w-full" />
@@ -531,7 +573,12 @@ export function CateringOrdersPage() {
             ) : visibleFlights.length === 0 ? (
               <p className="m-0 py-6 text-center text-sm text-muted-foreground">No flights match these filters.</p>
             ) : (
-              <div className="flex flex-col gap-2">
+              <div
+                className="flex max-h-[min(30rem,55dvh)] flex-col gap-2 overflow-y-auto overscroll-contain p-1"
+                role="region"
+                aria-label="Flight results"
+                tabIndex={0}
+              >
                 {visibleFlights.map((f) => {
                   const o = orders[f.id] ?? null
                   const ui = uiStatus(f, o)
@@ -543,7 +590,7 @@ export function CateringOrdersPage() {
                       key={f.id}
                       type="button"
                       className={cn(
-                        'flex flex-col gap-1 rounded-lg border bg-card px-3 py-2.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                        'flex shrink-0 flex-col gap-1 rounded-lg border bg-card px-3 py-2.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50',
                         active && 'border-primary bg-accent ring-1 ring-primary',
                       )}
                       onClick={() => onSelectFlight(f.id)}

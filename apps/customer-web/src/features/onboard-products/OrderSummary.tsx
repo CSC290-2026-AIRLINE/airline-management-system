@@ -4,6 +4,7 @@
 // so the customer knows the amount before they click.
 
 import { Alert, AlertDescription } from '@customer-web/components/ui/alert'
+import { USE_MOCK } from './api'
 import { Button } from '@customer-web/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@customer-web/components/ui/card'
 import type { Cart, CartLine, PassengerRef, ProductCategory } from './types'
@@ -30,6 +31,7 @@ interface Props {
   alert: string | null
   onPlaceOrder: () => void
   pendingOrderId: string | null
+  onContinuePayment?: () => void
   isResolvingF5: boolean
   onF5ReportsPaid: () => void
   onF5ReportsFailed: () => void
@@ -166,23 +168,31 @@ export function OrderSummary(props: Props) {
             <Alert role="status" className="border-amber-200 bg-amber-50 text-amber-800">
               <AlertDescription className="col-start-2 text-amber-800">
                 <span>
-                  <strong className="font-semibold">Waiting for F5 payment.</strong> Your stock is reserved.
+                  <strong className="font-semibold">Payment pending.</strong> Your stock is reserved.
                 </span>
               </AlertDescription>
             </Alert>
-            <p className="m-0 text-xs text-muted-foreground">Demo: choose what F5 reports back.</p>
-            <Button type="button" onClick={props.onF5ReportsPaid} disabled={props.isResolvingF5} className="w-full">
-              F5 reports: paid
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={props.onF5ReportsFailed}
-              disabled={props.isResolvingF5}
-              className="w-full border-destructive text-destructive hover:bg-destructive/10"
-            >
-              F5 reports: failed
-            </Button>
+            {props.onContinuePayment ? (
+              <Button type="button" onClick={props.onContinuePayment} disabled={props.isResolvingF5} className="w-full">
+                Continue to payment
+              </Button>
+            ) : USE_MOCK ? (
+              <>
+                <p className="m-0 text-xs text-muted-foreground">Demo payment</p>
+                <Button type="button" onClick={props.onF5ReportsPaid} disabled={props.isResolvingF5} className="w-full">
+                  F5 reports: paid
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={props.onF5ReportsFailed}
+                  disabled={props.isResolvingF5}
+                  className="w-full border-destructive text-destructive hover:bg-destructive/10"
+                >
+                  F5 reports: failed
+                </Button>
+              </>
+            ) : null}
           </>
         ) : (
           <>

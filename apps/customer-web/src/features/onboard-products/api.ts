@@ -35,7 +35,7 @@ import {
 
 type FetchWithAuth = (path: string, init?: RequestInit) => Promise<Response>
 
-const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_F12_MOCK === 'true'
+export const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_F12_MOCK === 'true'
 
 async function parseError(res: Response): Promise<ApiError> {
   let payload: ApiErrorPayload | null = null
@@ -112,6 +112,7 @@ interface OrderLineWire {
 }
 
 interface OrderWire {
+  paymentId?: string | null
   id: string
   bookingId: string
   flightId: string
@@ -130,6 +131,7 @@ function toOrder(wire: OrderWire, booking: Booking | null): ProductOrder {
   const flight = booking?.flights.find((f) => f.id === wire.flightId)
   return {
     id: wire.id,
+    paymentId: wire.paymentId,
     bookingId: wire.bookingId,
     flightId: wire.flightId,
     flightNumber: wire.flightNumber,
@@ -363,18 +365,18 @@ export async function placeOrder(
   return toOrder((await res.json()) as OrderWire, booking)
 }
 
-// Stands in for F5 until its payment screen exists: reports the payment of an order as paid or failed.
-export async function reportPayment(orderId: string, status: 'paid' | 'failed', fetchWithAuth: FetchWithAuth): Promise<void> {
+export async function openOrderCheckout(paymentId: string, fetchWithAuth: FetchWithAuth): Promise<void> {
+  const res = await fetchWithAuth(`/api/payments/${encodeURIComponent(paymentId)}/onboard-checkout`, { method: 'POST' })
+  if (!res.ok) throw await parseError(res)
+  const result = (await res.json()) as { checkout_url: string }
+  window.location.assign(result.checkout_url)
+}
+
+// The prototype can still demonstrate payment states without creating a payment.
+export async function reportPayment(orderId: string, status: 'paid' | 'failed'): Promise<void> {
   if (USE_MOCK) {
     if (status === 'paid') await confirmOrderMock(orderId)
     return
   }
-  const res = await fetchWithAuth('/api/payment-events', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ orderId, status }),
-  })
-  if (!res.ok) {
-    throw await parseError(res)
-  }
+  throw new Error('Payment simulation is only available in the prototype.')
 }

@@ -39,6 +39,14 @@ export class PaymentsController {
     return this.svc.startCheckout(user.id, id, { success_url: `${result}&outcome=paid`, cancel_url: `${result}&outcome=cancelled` })
   }
 
+  @Post(':id/onboard-checkout')
+  @HttpCode(200)
+  startOnboardCheckout(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    const origin = Object.entries(APP_ORIGINS).find(([, config]) => config.userType === 'customer')?.[0] ?? ''
+    const result = `${origin}/payments/result?payment=${encodeURIComponent(id)}`
+    return this.svc.startOnboardCheckout(user.id, id, result)
+  }
+
   /** `POST /payments/:id/attempts` — a new session after the old one ended, while the hold lasts (the spec's name for the route above). */
   @Post(':id/attempts')
   @HttpCode(200)

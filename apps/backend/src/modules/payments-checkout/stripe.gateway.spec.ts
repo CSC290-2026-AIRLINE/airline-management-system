@@ -101,6 +101,32 @@ describe('StripePaymentGateway', () => {
     expect(init.headers).toMatchObject({ Authorization: `Bearer ${KEY}`, 'Idempotency-Key': 'session:pay-1:2' })
   })
 
+  it('sends item quantities and unit prices and refuses a mismatched total', async () => {
+    const { calls } = mockFetch([{ body: { id: 'cs_test_1', url: 'https://checkout.stripe.com/c/pay/cs_test_1' } }])
+    const request = {
+      payment_id: 'pay-1',
+      amount: 99.5,
+      currency: 'USD',
+      description: 'Onboard products',
+      success_url: 'http://app/ok',
+      cancel_url: 'http://app/no',
+      attempt_no: 1,
+      lines: [
+        { name: 'Sparkling water', quantity: 2, unitAmount: 5.75 },
+        { name: 'Duty-free gift', quantity: 1, unitAmount: 88 },
+      ],
+    }
+    await gateway.createCheckout(request)
+    const form = new URLSearchParams(bodyOf(calls[0].init))
+    expect(form.get('line_items[0][quantity]')).toBe('2')
+    expect(form.get('line_items[0][price_data][unit_amount]')).toBe('575')
+    expect(form.get('line_items[0][price_data][product_data][description]')).toBe('$5.75 each')
+    expect(form.get('line_items[1][price_data][product_data][name]')).toBe('Duty-free gift')
+    expect(form.get('line_items[1][price_data][unit_amount]')).toBe('8800')
+    await expect(gateway.createCheckout({ ...request, amount: 99 })).rejects.toThrow('items do not match')
+    expect(calls).toHaveLength(1)
+  })
+
   it('captures by the intent id and reports the fee in major units', async () => {
     const { calls } = mockFetch([{ body: { latest_charge: { balance_transaction: { fee: 435 } } } }])
 

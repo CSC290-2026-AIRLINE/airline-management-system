@@ -3,6 +3,7 @@ import { messageAmount, purchaseReferenceOf, queueCustomerMessage, receiptNumber
 import { capturedPostings, writePostings } from './finance-journal'
 import { DbService } from '@backend/db/db.service'
 import type { Prisma } from '@backend/db/generated/prisma/client'
+import type { CheckoutLine } from './payment.gateway'
 import { LIVE_STATUSES, type PaymentRepository } from './payment.repository'
 import type {
   PaymentAttemptRecord,
@@ -63,6 +64,22 @@ export class PrismaPaymentRepository implements PaymentRepository {
   private readonly exceptions = new Map<string, PaymentExceptionRecord>()
 
   constructor(private readonly db: DbService) {}
+
+  async findOnboardCheckoutLines(paymentId: string): Promise<CheckoutLine[]> {
+    const lines = await this.db.product_order_line.findMany({
+      where: { deleted_at: null, product_order: { payment_id: paymentId, status: 'pending_payment' } },
+      select: { product_id: true, quantity: true, unit_price_amount: true, product: { select: { name: true } } },
+      orderBy: { id: 'asc' },
+    })
+    const grouped = new Map<string, CheckoutLine>()
+    for (const line of lines) {
+      const key = line.product_id + ':' + line.unit_price_amount.toString()
+      const item = grouped.get(key)
+      if (item) item.quantity += line.quantity
+      else grouped.set(key, { name: line.product.name, quantity: line.quantity, unitAmount: num(line.unit_price_amount) })
+    }
+    return [...grouped.values()]
+  }
 
   async insert(payment: PaymentRecord): Promise<PaymentRecord> {
     await this.db.$transaction(async (tx) => {

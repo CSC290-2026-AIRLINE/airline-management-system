@@ -86,6 +86,7 @@ export interface ProductOrderLine {
 }
 
 export interface ProductOrder {
+  paymentId?: string | null
   id: string
   bookingId: string
   flightId: string
