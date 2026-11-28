@@ -31,7 +31,6 @@ import {
   CHECKOUT_PORT,
   FLIGHT_EVENT_SOURCE,
   INVENTORY_PORT,
-  LOYALTY_PORT,
   PRICING_PORT,
   REFUND_PORT,
   SCREENING_PORT,
@@ -45,7 +44,6 @@ import { BookingChargeAdapter } from '@backend/modules/payments-checkout/booking
 import { SchedulingFlightEventSource } from './providers/scheduling-flight-events.adapter'
 import { FlightSchedulingModule } from '@backend/modules/flight-scheduling/flight-scheduling.module'
 import { InventoryService } from './inventory/inventory.service'
-import { LoyaltyStub } from './stubs/loyalty.stub'
 import { PaymentsRefundsModule } from '@backend/modules/payments-refunds/payments-refunds.module'
 import { BookingRefundAdapter } from '@backend/modules/payments-refunds/booking-refund.adapter'
 import { ScreeningStub } from './stubs/screening.stub'
@@ -136,7 +134,6 @@ import { BookingInsuranceService } from './insurance/insurance.service'
     { provide: SEAT_PORT, useClass: SeatService },
     { provide: SERVICE_REQUEST_PORT, useExisting: AssistanceService },
     { provide: PRICING_PORT, useClass: PricingAdapter },
-    { provide: LOYALTY_PORT, useClass: LoyaltyStub },
     // Feature 5 records the add-on payment with its line, receipt and journal rows; the stub only wrote the payment row.
     { provide: CHECKOUT_PORT, useExisting: BookingChargeAdapter },
     // Feature 5 pays refunds (and voids a payment that was only authorised); the stub only recorded the request.
@@ -164,7 +161,6 @@ import { BookingInsuranceService } from './insurance/insurance.service'
     SEAT_PORT,
     SERVICE_REQUEST_PORT,
     PRICING_PORT,
-    LOYALTY_PORT,
     CHECKOUT_PORT,
     REFUND_PORT,
     SCREENING_PORT,

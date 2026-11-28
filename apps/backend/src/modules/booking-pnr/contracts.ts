@@ -16,7 +16,6 @@ export const INVENTORY_PORT = Symbol('INVENTORY_PORT')
 export const SEAT_PORT = Symbol('SEAT_PORT')
 export const SERVICE_REQUEST_PORT = Symbol('SERVICE_REQUEST_PORT')
 export const PRICING_PORT = Symbol('PRICING_PORT')
-export const LOYALTY_PORT = Symbol('LOYALTY_PORT')
 export const CHECKOUT_PORT = Symbol('CHECKOUT_PORT')
 export const REFUND_PORT = Symbol('REFUND_PORT')
 export const SCREENING_PORT = Symbol('SCREENING_PORT')
@@ -153,23 +152,6 @@ export interface PricingPort {
   seatFee: (request: SeatFeeRequest) => Promise<number>
   // Counts the promo use once per quote at confirm (B1). Feature 4's `PromoCodeService.redeem`.
   redeem: (promoCode: string, fareQuoteId: string, bookingRef: string) => Promise<void>
-}
-
-// An award seat has no fare class (booking_segment.fare_class_id is null for miles).
-export interface AwardQuoteRequest {
-  flightId: string
-  cabin: Cabin
-  passengerCount: number
-}
-
-export interface MilesQuote {
-  miles: number
-  taxes: FareQuote
-}
-
-export interface LoyaltyPort {
-  isEnabled: () => boolean
-  quoteAward: (request: AwardQuoteRequest) => Promise<MilesQuote | null>
 }
 
 export interface ChargeRequest {
