@@ -10,7 +10,8 @@
  *   R5 both sweeps hold share locks -> a raise of both waits on each in turn, no deadlock (40P01), raise commits last.
  *   R6 a report row locked by another transaction is skipped (SKIP LOCKED): the lost sweep neither blocks nor deadlocks.
  *
- * Not part of Jest or CI. Run only against the disposable container described in the Feature 10 test notes:
+ * Jest runs it through feature10-integration.spec.ts only when FEATURE10_TEST_DATABASE_URL is set (CI has no database).
+ * Run only against the disposable container described in the Feature 10 test notes:
  *   FEATURE10_TEST_DATABASE_URL=postgresql://feature10_test:<pw>@127.0.0.1:55432/feature10_concurrency_test \
  *     npx tsx -r tsconfig-paths/register src/modules/baggage/integration-tests/feature10-settings-locking.integration-spec.ts
  * DATABASE_URL must be unset. The runner refuses any database that holds Feature 10 rows it did not create, because the
