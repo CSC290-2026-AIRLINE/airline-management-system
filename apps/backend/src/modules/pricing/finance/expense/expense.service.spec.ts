@@ -118,6 +118,22 @@ describe('ExpenseService', () => {
       await expect(service.create(supplies, USER_ID)).rejects.toBeInstanceOf(ForbiddenException)
       expect(db.expense.create).not.toHaveBeenCalled()
     })
+
+    it("saves the expense and its audit entry in the caller's transaction when one is passed", async () => {
+      const tx = {
+        expense: { create: jest.fn().mockResolvedValue({ id: 'expense-tx', description: 'Delivery', category: 'other' }) },
+        staff: { findFirst: jest.fn().mockResolvedValue({ id: STAFF_ID }) },
+      }
+
+      const row = await service.create(supplies, USER_ID, tx as never)
+
+      expect(row).toMatchObject({ id: 'expense-tx' })
+      expect((db as unknown as { $transaction: jest.Mock }).$transaction).not.toHaveBeenCalled()
+      expect(db.expense.create).not.toHaveBeenCalled()
+      expect(tx.staff.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { user_id: USER_ID, deleted_at: null } }))
+      expect(tx.expense.create).toHaveBeenCalledWith({ data: { ...supplies, incurred_on: new Date('2026-11-05'), created_by: STAFF_ID } })
+      expect(audit.write).toHaveBeenCalledWith(USER_ID, expect.objectContaining({ entityId: 'expense-tx' }), tx)
+    })
   })
 
   describe('update', () => {
