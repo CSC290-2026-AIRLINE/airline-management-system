@@ -15,7 +15,6 @@
 //      - the catalogue of a flight
 //      - a checkout (reserve stock, start the payment)
 //      - the order list and the order detail
-//      - a payment event, and the same event a second time (F5 retries)
 //      - a cancel
 //
 // The routes are the ones of the Iteration-02 API table: creates are
@@ -313,17 +312,6 @@ async function main() {
 
   if (orderId) {
     await call('product-orders.get', `/api/product-orders/${orderId}`, undefined, CUSTOMER_TOKEN)
-
-    // F5 reports the payment, and then the same event again: the
-    // second one must not move the order a second time.
-    await call('payment-events.paid', '/api/payment-events', {
-      method: 'POST',
-      body: JSON.stringify({ reference: orderId, status: 'paid' }),
-    })
-    await call('payment-events.paid-again', '/api/payment-events', {
-      method: 'POST',
-      body: JSON.stringify({ reference: orderId, status: 'paid' }),
-    })
 
     // Cancel the order: it releases the stock and asks F5 to refund.
     await call('product-orders.cancel', `/api/product-orders/${orderId}`, { method: 'DELETE' }, CUSTOMER_TOKEN)

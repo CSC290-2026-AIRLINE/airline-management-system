@@ -1,4 +1,4 @@
-// The payment event F5 posts to /payment-events.
+// The payment event F5 reports to PaymentEventsService.
 //
 // F5 owns the payment, so it tells F12 which order it belongs to and
 // whether the money arrived. The order is identified by the reference

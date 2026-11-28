@@ -1,5 +1,5 @@
-// PaymentEventsService: handles the callback F5 posts to
-// /payment-events when a payment completes.
+// PaymentEventsService: handles the result F5 reports, in process
+// (OnboardSellerService), when a payment completes.
 //
 // F5 may deliver the same event twice (a retry, a duplicate webhook),
 // so every transition is guarded by a conditional update: the first
