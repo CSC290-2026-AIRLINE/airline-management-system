@@ -12,6 +12,7 @@ import {
 import { plainToInstance } from 'class-transformer'
 import { DbService } from '@backend/db/db.service'
 import type { Prisma } from '@backend/db/generated/prisma/client'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type {
   CreateSavedPassengerDto,
   ProfileUpdateDto,
@@ -117,6 +118,7 @@ export class CustomerAccountProfilesService {
   constructor(
     private readonly db: DbService,
     private readonly rescreen: ScreeningRescreenService,
+    private readonly clock: SimulationClock,
   ) {}
 
   private async customerFor(db: Database, userId: string) {
@@ -168,7 +170,7 @@ export class CustomerAccountProfilesService {
     ids: string[],
   ) {
     if (!ids.length) return
-    const occurredAt = new Date()
+    const occurredAt = this.clock.now()
     await db.audit_log.createMany({
       data: ids.map((id) => ({
         occurred_at: occurredAt,
@@ -267,7 +269,7 @@ export class CustomerAccountProfilesService {
           const updated = await this.customerFor(tx, userId)
           await this.auditSensitiveRead(tx, userId, 'customer', [customer.id])
           if (identityChanged(customer.passenger, body))
-            await this.rescreen.run(tx, new Date(), 'customer_profile', 'identity_change', customer.passenger.id)
+            await this.rescreen.run(tx, this.clock.now(), 'customer_profile', 'identity_change', customer.passenger.id)
           return profileView(updated)
         },
         { isolationLevel: 'Serializable' },
@@ -449,7 +451,7 @@ export class CustomerAccountProfilesService {
           const updated = await this.savedFor(tx, customer.id, passengerId)
           await this.auditSensitiveRead(tx, userId, 'passenger', [passengerId])
           if (identityChanged(before.passenger, body))
-            await this.rescreen.run(tx, new Date(), 'saved_passenger', 'identity_change', passengerId)
+            await this.rescreen.run(tx, this.clock.now(), 'saved_passenger', 'identity_change', passengerId)
           return savedView(updated)
         },
         { isolationLevel: 'Serializable' },

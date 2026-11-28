@@ -42,7 +42,7 @@ List responses expose `passportLast4` and `passportMasked`, never the full passp
 
 ## Time and integrations
 
-`WatchlistClock` is the injection point for business time. `SystemWatchlistClock` currently returns real UTC time for listed, cleared, and audit occurrence timestamps. Replace its module binding when the shared simulation clock becomes available. Database record timestamps continue using real time.
+`WatchlistClock` is the injection point for business time. The module binds it to the shared `SimulationClock` (from `AuditModule`), which gives the listed, cleared, and audit occurrence timestamps. Database record timestamps continue using real time.
 
 Upcoming-flight re-screening triggers are wired transactionally through ScreeningModule. The F3b booking adapter is still a stub returning no pairs. With the stub, create and update responses explicitly return `screeningStatus: "not_connected"`; they must not be presented as confirmation that flights were re-screened. The authenticated staff page at `/security-screening/watchlist` calls these APIs through the shared authentication provider.
 

@@ -9,6 +9,7 @@ import request from 'supertest'
 import { JwtAuthGuard } from '@backend/auth/guards/jwt-auth.guard'
 import { APP_ORIGINS, getRefreshCookieName } from '@backend/auth/auth.constants'
 import { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { CustomerProfilesController } from './customer-profiles.controller'
 import { PassengerProfilesController } from './passenger-profiles.controller'
 import { PassengerProfilesService } from './passenger-profiles.service'
@@ -200,6 +201,7 @@ beforeAll(async () => {
     controllers: [StaffAccessController, PassengerProfilesController, CustomerProfilesController],
     providers: [
       { provide: ScreeningRescreenService, useValue: { run: jest.fn() } },
+      SimulationClock,
       PassengerProfilesService,
       StaffProfilesGuard,
       { provide: DbService, useValue: db },

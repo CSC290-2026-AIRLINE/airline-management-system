@@ -11,6 +11,9 @@ import { PassengerProfilesService } from './passenger-profiles.service'
 // `DbService` is only a constructor param type, but `emitDecoratorMetadata` makes it a runtime
 // reference, so the real class has to be replaced before the service module is imported.
 const rescreen = { run: jest.fn().mockResolvedValue({ runs: 0, bookingSource: 'stub' }) }
+// The shared SimulationClock, fixed well away from the machine's time.
+const SIM_NOW = new Date('2030-01-15T08:00:00.000Z')
+const clock = { now: () => SIM_NOW }
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
@@ -112,7 +115,7 @@ beforeEach(() => {
     // needs the cast matches nothing through it — which is what an empty result set means.
     $queryRawUnsafe: jest.fn().mockResolvedValue([]),
   }
-  service = new PassengerProfilesService(db as never, rescreen as unknown as ScreeningRescreenService)
+  service = new PassengerProfilesService(db as never, rescreen as unknown as ScreeningRescreenService, clock as never)
 })
 
 // `passenger.update` writes column names, not the camelCase the DTO uses. A correction
@@ -300,7 +303,8 @@ describe('Customer Search — the order of the list', () => {
 
     const { sql, values } = rawSqlAt()
     expect(sql).toContain('WHERE f.dep_at >= $1')
-    expect(values[0]).toBeInstanceOf(Date)
+    // "Has it left?" is asked of the simulation clock, not the machine clock.
+    expect(values[0]).toEqual(SIM_NOW)
   })
 
   it('leaves out the flights that are not being flown', async () => {
@@ -1977,12 +1981,13 @@ describe('PassengerProfilesService.correctIdentity', () => {
 
     expect(db.$transaction).toHaveBeenCalledTimes(1)
     expect(db.$transaction.mock.calls[0][0]).toEqual(expect.any(Function))
-    expect(rescreen.run).toHaveBeenCalledWith(db, expect.any(Date), 'staff_identity', 'identity_change', travellerRow().id)
+    expect(rescreen.run).toHaveBeenCalledWith(db, SIM_NOW, 'staff_identity', 'identity_change', travellerRow().id)
     expect(db.passenger.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: travellerRow().id } }))
     expect(result).toMatchObject({ lastName: 'Petrov', type: 'traveller' })
 
     expect(db.audit_log.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
+        occurred_at: SIM_NOW,
         actor_type: 'staff',
         actor_id: ACTOR.id,
         source_feature: 'passenger-profiles',

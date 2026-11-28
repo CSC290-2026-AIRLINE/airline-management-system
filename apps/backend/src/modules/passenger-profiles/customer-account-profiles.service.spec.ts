@@ -11,6 +11,9 @@ import type { DbService } from '@backend/db/db.service'
 import { CustomerAccountProfilesService } from './customer-account-profiles.service'
 
 const rescreen = { run: jest.fn().mockResolvedValue({ runs: 0, bookingSource: 'stub' }) }
+// The shared SimulationClock, fixed well away from the machine's time.
+const SIM_NOW = new Date('2030-01-15T08:00:00.000Z')
+const clock = { now: () => SIM_NOW }
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
@@ -68,21 +71,25 @@ describe('CustomerAccountProfilesService', () => {
     rescreen.run.mockClear()
     db = makeDatabase()
     db.$transaction.mockImplementation((operation: (tx: ReturnType<typeof makeDatabase>) => Promise<unknown>) => operation(db))
-    service = new CustomerAccountProfilesService(db as unknown as DbService, rescreen as unknown as ScreeningRescreenService)
+    service = new CustomerAccountProfilesService(
+      db as unknown as DbService,
+      rescreen as unknown as ScreeningRescreenService,
+      clock as never,
+    )
   })
 
   it.each([{ firstName: 'Changed' }, { lastName: 'Changed' }, { passportNumber: 'AB12345' }])(
     're-screens profile identity edits %j',
     async (body) => {
       await service.updateProfile('user-1', body)
-      expect(rescreen.run).toHaveBeenCalledWith(db, expect.any(Date), 'customer_profile', 'identity_change', identity.id)
+      expect(rescreen.run).toHaveBeenCalledWith(db, SIM_NOW, 'customer_profile', 'identity_change', identity.id)
     },
   )
   it.each([{ firstName: 'Changed' }, { lastName: 'Changed' }, { passportNumber: 'AB12345' }])(
     're-screens saved passenger identity edits %j',
     async (body) => {
       await service.updatePassenger('user-1', 'saved-1', body)
-      expect(rescreen.run).toHaveBeenCalledWith(db, expect.any(Date), 'saved_passenger', 'identity_change', 'saved-1')
+      expect(rescreen.run).toHaveBeenCalledWith(db, SIM_NOW, 'saved_passenger', 'identity_change', 'saved-1')
     },
   )
   it('does not re-screen contact-only changes', async () => {
@@ -192,7 +199,7 @@ describe('CustomerAccountProfilesService', () => {
     expect(db.audit_log.createMany).toHaveBeenCalledWith({
       data: [
         {
-          occurred_at: expect.any(Date),
+          occurred_at: SIM_NOW,
           actor_type: 'customer',
           actor_id: 'user-1',
           source_feature: '7',

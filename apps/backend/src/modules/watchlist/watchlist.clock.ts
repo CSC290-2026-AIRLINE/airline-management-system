@@ -1,12 +1,4 @@
-// Feature-local port: bind the team's simulation clock here when available.
+// Feature-local port for business time; the module binds it to the shared SimulationClock.
 export abstract class WatchlistClock {
   abstract now(): Date
-}
-import { Injectable } from '@nestjs/common'
-
-@Injectable()
-export class SystemWatchlistClock extends WatchlistClock {
-  now(): Date {
-    return new Date()
-  }
 }

@@ -3,6 +3,7 @@ import { Injectable, Logger, NotFoundException, UnauthorizedException } from '@n
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { DbService } from '@backend/db/db.service'
 import type { Prisma } from '@backend/db/generated/prisma/client'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type { CorrectIdentityDto } from './dto/correct-identity.dto'
 import type { CreatePassengerDto } from './dto/create-passenger.dto'
 import type { SearchCustomersDto } from './dto/search-customers.dto'
@@ -727,6 +728,7 @@ export class PassengerProfilesService {
   constructor(
     private readonly db: DbService,
     private readonly rescreen: ScreeningRescreenService,
+    private readonly clock: SimulationClock,
   ) {}
 
   async search(dto: SearchPassengersDto, fullPassport = false): Promise<PassengerSearchResult> {
@@ -865,7 +867,7 @@ SELECT e.passenger_id AS id, e.service_date, e.flight_number
 
     // One instant for both reads, so a flight cannot cross the "has it departed?" line between
     // the two queries and leave the same person in both halves of the list.
-    const now = new Date()
+    const now = this.clock.now()
 
     // The people who have a flight to check in for, in the order the list shows them.
     const upcoming = await this.upcomingFlights(now)
@@ -1073,7 +1075,7 @@ SELECT e.passenger_id AS id, e.service_date, e.flight_number
 
       await this.db.audit_log.create({
         data: {
-          occurred_at: new Date(),
+          occurred_at: this.clock.now(),
           actor_type: actorUser.type,
           actor_id: actor.id,
           source_feature: SOURCE_FEATURE,
@@ -1129,7 +1131,7 @@ SELECT e.passenger_id AS id, e.service_date, e.flight_number
         })
         await tx.audit_log.create({
           data: {
-            occurred_at: new Date(),
+            occurred_at: this.clock.now(),
             actor_type: actorUser.type,
             actor_id: actor.id,
             source_feature: SOURCE_FEATURE,
@@ -1145,7 +1147,7 @@ SELECT e.passenger_id AS id, e.service_date, e.flight_number
             is_sensitive: true,
           },
         })
-        await this.rescreen.run(tx, new Date(), 'staff_identity', 'identity_change', id)
+        await this.rescreen.run(tx, this.clock.now(), 'staff_identity', 'identity_change', id)
         return updated
       },
       { isolationLevel: 'Serializable' },

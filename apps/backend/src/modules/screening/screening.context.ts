@@ -20,14 +20,9 @@ export interface ScreeningActor {
 export interface SystemScreeningActor {
   source: string
 }
+/** Business time for screening decisions; the module binds it to the shared SimulationClock. */
 export abstract class ScreeningClock {
   abstract now(): Date
-}
-@Injectable()
-export class SystemScreeningClock extends ScreeningClock {
-  now() {
-    return new Date()
-  }
 }
 
 @Injectable()

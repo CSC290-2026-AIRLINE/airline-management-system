@@ -97,7 +97,7 @@ Passport acknowledgement is stored as a boolean in the review's transactional au
 
 ## Boundaries and mocks
 
-- `ScreeningClock` currently uses real UTC time and can be rebound when a shared simulation clock exists. It does not use the frontend's fixed fixture date.
+- `ScreeningClock` is bound to the shared `SimulationClock` (from `AuditModule`). It does not use the frontend's fixed fixture date.
 - `ScreeningCheckService` is exported through `ScreeningModule`. F3b/F6 call `checkSystem(source, request)` internally through this module, with a non-empty caller source (for example `booking_pnr` or `checkin_boarding`). It accepts `booking`, `check_in`, `identity_change`, `entry_change` and the existing `new_entry` trigger. System runs audit `actor_type: system`, `actor_id: null` and source metadata. This method cannot submit reviews or decisions. HTTP methods still require Security staff.
 - HTTP errors are never clearance. Check-in callers must stop if matching fails and must not treat `not_screened` as clear. A status lookup alone is not a fresh check against the current watchlist; the check-in flow must call `check` with `check_in` before proceeding. `checkSystem` fails safe for `check_in` (returns `{ skipped: true, outcome: 'held' }`) and `booking` (`{ skipped: true, outcome: 'clear' }`) when screening cannot run, and records a `screening_skipped` audit row; caller mistakes (4xx) still throw.
 - Feature 3b uses `ScreeningBookingPort`. Three explicit demo PNR UUIDs ending in 1/2/3 (prefix `70000000-0000-4000-8000-`) return the frontend's Somsak/Arthit/Maya booking examples with `source: mock`. Unknown IDs return null fields with `source: not_connected`; no fake booking is written to the database.
