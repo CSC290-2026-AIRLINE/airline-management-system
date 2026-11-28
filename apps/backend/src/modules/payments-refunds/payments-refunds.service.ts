@@ -11,8 +11,13 @@ import {
 } from '@nestjs/common'
 import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
+import type {
+  CompensationOutcome,
+  CompensationPayout,
+  CompensationPayoutResult,
+} from '@backend/modules/customer-service/compensation-payer'
 import type { RefundSettlement } from '@backend/modules/payments-checkout/card-refund.types'
-import { PaymentErrorCode, paymentFailure } from '@backend/modules/payments-crew-pay/payments.errors'
+import { isUniqueViolation, PaymentErrorCode, paymentFailure } from '@backend/modules/payments-crew-pay/payments.errors'
 import type { RefundReason } from './refund-status'
 import { CARD_REFUND_PORT } from './card-refund.port'
 import type { CardRefundPort } from './card-refund.port'
@@ -104,6 +109,8 @@ function matches(search: string | undefined, ...values: (string | null | undefin
 @Injectable()
 export class PaymentsRefundsService {
   private readonly logger = new Logger(PaymentsRefundsService.name)
+  /** Feature 13, told how a compensation decision's card refund ended once the provider answers (registered by the module). */
+  private compensationSettled: ((caseCompensationId: string, outcome: CompensationOutcome) => Promise<unknown>) | null = null
 
   constructor(
     @Inject(REFUND_REPOSITORY) private readonly repo: RefundRepository,
@@ -350,6 +357,7 @@ export class PaymentsRefundsService {
       before: { status: before },
       after: { status: refund.status, provider_refund_id: refund.provider_refund_id, credit_note: refund.context.credit_note_number },
     })
+    if (refund.case_compensation_id) await this.reportCompensation(refund)
   }
 
   /**
@@ -914,17 +922,7 @@ export class PaymentsRefundsService {
 
     /* Money back to the card can never be more than the payment still holds. A voucher is store credit, so it is not capped. */
     if (dto.kind === 'card_refund') {
-      const counted = (await this.repo.listRefunds())
-        .filter(
-          (refund) =>
-            refund.payment_id === booking.payment_id &&
-            refund.status !== 'rejected' &&
-            refund.status !== 'failed' &&
-            /* A voucher given as goodwill is not money taken back out of the payment. */
-            !(refund.reason === 'staff_adjustment' && refund.method === 'voucher'),
-        )
-        .reduce((sum, refund) => sum + refund.amount, 0)
-      const left = Math.max(0, booking.total - counted)
+      const left = await this.cardRefundableOf(booking)
       if (dto.amount > left) {
         throw new UnprocessableEntityException(
           paymentFailure(
@@ -1018,6 +1016,166 @@ export class PaymentsRefundsService {
       after: { kind: dto.kind, amount: dto.amount, booking_reference: booking.reference },
     })
     return entry
+  }
+
+  /** What a payment still holds for a card refund: its total less the refunds that count against it. */
+  private async cardRefundableOf(booking: BookingInfo): Promise<number> {
+    const counted = (await this.repo.listRefunds())
+      .filter(
+        (refund) =>
+          refund.payment_id === booking.payment_id &&
+          refund.status !== 'rejected' &&
+          refund.status !== 'failed' &&
+          /* A voucher given as goodwill is not money taken back out of the payment. */
+          !(refund.reason === 'staff_adjustment' && refund.method === 'voucher'),
+      )
+      .reduce((sum, refund) => sum + refund.amount, 0)
+    return Math.max(0, booking.total - counted)
+  }
+
+  /* ---- Feature 13: paying a compensation decision ---------------------------------------------------------- */
+
+  /** Feature 13 hears here how a decision's card refund ended when the provider answers after `payCaseCompensation` returned. */
+  onCaseCompensationSettled(listener: (caseCompensationId: string, outcome: CompensationOutcome) => Promise<unknown>): void {
+    this.compensationSettled = listener
+  }
+
+  /**
+   * Pays one Feature 13 compensation decision. The decision id is the idempotency key: the voucher or the refund carries it
+   * (`case_compensation_id`, unique on both), so asking again answers with what was paid the first time.
+   *
+   * - **Voucher.** A single-use voucher for the complainant's own customer account, tied to the decision instead of a refund.
+   *   A case with no customer account cannot get one (`NO_CUSTOMER_ACCOUNT`).
+   * - **Refund.** Money back to the card of the case's booking, as a `compensation` refund, capped at what the payment still
+   *   holds (`REFUND_EXCEEDS_PAID`, so the supervisor decides on a voucher instead). While the provider works it is `pending`,
+   *   and the end is reported through `onCaseCompensationSettled`.
+   */
+  async payCaseCompensation(payout: CompensationPayout): Promise<CompensationPayoutResult> {
+    const paid = await this.compensationOf(payout.caseCompensationId)
+    if (paid) return paid
+    try {
+      return payout.type === 'voucher' ? await this.payCompensationVoucher(payout) : await this.payCompensationRefund(payout)
+    } catch (error) {
+      // A second call for the same decision won the race to the unique index: answer with what that one paid.
+      const raced = isUniqueViolation(error) ? await this.compensationOf(payout.caseCompensationId) : null
+      if (raced) return raced
+      throw error
+    }
+  }
+
+  private async compensationOf(caseCompensationId: string): Promise<CompensationPayoutResult | null> {
+    const voucher = (await this.repo.listVouchers()).find((row) => row.case_compensation_id === caseCompensationId)
+    if (voucher) return { status: 'paid', payoutRef: voucher.code }
+    const refund = (await this.repo.listRefunds()).find((row) => row.case_compensation_id === caseCompensationId)
+    return refund ? this.compensationResultOf(refund) : null
+  }
+
+  private compensationResultOf(refund: RefundRecord): CompensationPayoutResult {
+    if (refund.status === 'succeeded') return { status: 'paid', payoutRef: referenceOf(refund) }
+    if (refund.status === 'failed' || refund.status === 'rejected') {
+      return { status: 'failed', failureReason: refund.failure_reason ?? refund.decision_note ?? 'refund_failed' }
+    }
+    return { status: 'pending' }
+  }
+
+  private async payCompensationVoucher(payout: CompensationPayout): Promise<CompensationPayoutResult> {
+    if (!payout.customerId) return { status: 'failed', failureReason: 'NO_CUSTOMER_ACCOUNT' }
+    const booking = payout.bookingReference ? await this.repo.findBooking(payout.bookingReference) : undefined
+    const voucher = await this.repo.insertVoucher(
+      await this.newVoucher({
+        customerId: payout.customerId,
+        amount: payout.amount,
+        currency: booking?.currency ?? CURRENCY,
+        booking: booking?.reference ?? '—',
+        refundId: null,
+        caseCompensationId: payout.caseCompensationId,
+        note: payout.reason,
+        description: 'Compensation for your complaint',
+      }),
+    )
+    await this.writeAudit(payout.decidedByUserId, {
+      action: 'create',
+      entityType: 'compensation_voucher',
+      entityId: voucher.id,
+      summary: `Voucher ${voucher.code} for ${payout.amount.toFixed(2)} ${voucher.currency} pays compensation decision ${payout.caseCompensationId}`,
+      reason: payout.reason,
+    })
+    return { status: 'paid', payoutRef: voucher.code }
+  }
+
+  private async payCompensationRefund(payout: CompensationPayout): Promise<CompensationPayoutResult> {
+    const booking = payout.bookingReference ? await this.repo.findBooking(payout.bookingReference) : undefined
+    if (!booking) return { status: 'failed', failureReason: 'NO_PAYMENT_TO_REFUND' }
+    if (payout.amount > (await this.cardRefundableOf(booking)))
+      return { status: 'failed', failureReason: PaymentErrorCode.REFUND_EXCEEDS_PAID }
+
+    const now = this.clock.now()
+    const id = crypto.randomUUID()
+    const refund: RefundRecord = {
+      id,
+      reference: '',
+      payment_id: booking.payment_id,
+      payment_line_id: null,
+      source_key: `compensation:${payout.caseCompensationId}`,
+      reason: 'compensation',
+      method: 'original',
+      status: 'processing',
+      amount: payout.amount,
+      voucher_amount: 0,
+      fee_withheld: 0,
+      provider_refund_id: null,
+      requested_by_user_id: payout.decidedByUserId,
+      case_compensation_id: payout.caseCompensationId,
+      audit_log_id: null,
+      decision_note: payout.reason,
+      failure_reason: null,
+      requested_at: now,
+      completed_at: null,
+      created_at: now,
+      updated_at: now,
+      context: {
+        customer_id: booking.customer_id,
+        booking_reference: booking.reference,
+        item: payout.reason,
+        customer_reason: null,
+        fare_rule: 'inside',
+        fare_rule_label: 'Feature 13 decision',
+        fare_rule_note: 'Compensation decided on a customer service case.',
+        paid_by: this.paidBy(booking),
+        card_brand: booking.card_brand,
+        card_last4: booking.card_last4,
+        credit_note_number: null,
+        voucher_code: null,
+        decided_at: now,
+        decided_by: payout.decidedByUserId,
+        override: false,
+        older: false,
+      },
+    }
+    const saved = await this.repo.insertRefund(refund)
+    await this.writeAudit(payout.decidedByUserId, {
+      action: 'create',
+      entityType: 'refund',
+      entityId: saved.id,
+      summary: `Card refund ${referenceOf(saved)} for ${payout.amount.toFixed(2)} ${booking.currency} pays compensation decision ${payout.caseCompensationId}`,
+      reason: payout.reason,
+    })
+    if (this.cardRefunds) {
+      await this.payToCard(saved, payout.decidedByUserId)
+    } else {
+      saved.provider_refund_id = providerRefundOf(saved)
+      await this.repo.updateRefund(saved)
+    }
+    return this.compensationResultOf(saved)
+  }
+
+  /** Tells Feature 13 how a decision's card refund ended. It never fails the refund: Feature 13 can read it again later. */
+  private async reportCompensation(refund: RefundRecord): Promise<void> {
+    const result = this.compensationResultOf(refund)
+    if (result.status === 'pending' || !refund.case_compensation_id || !this.compensationSettled) return
+    await this.compensationSettled(refund.case_compensation_id, result).catch((error: unknown) =>
+      this.logger.error(`Reporting compensation ${refund.case_compensation_id} to Feature 13 failed: ${String(error)}`),
+    )
   }
 
   /**
@@ -1229,7 +1387,9 @@ export class PaymentsRefundsService {
     amount: number
     currency: string
     booking: string
-    refundId: string
+    /** The refund whose share it returns, or null for a voucher that pays a Feature 13 decision (`caseCompensationId`). */
+    refundId: string | null
+    caseCompensationId?: string
     note: string
     description: string
   }): Promise<VoucherRecord> {
@@ -1243,7 +1403,7 @@ export class PaymentsRefundsService {
       amount: input.amount,
       currency: input.currency,
       status: 'active',
-      case_compensation_id: null,
+      case_compensation_id: input.caseCompensationId ?? null,
       refund_id: input.refundId,
       issued_at: now,
       expires_at: expires,

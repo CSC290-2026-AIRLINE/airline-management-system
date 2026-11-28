@@ -4,6 +4,7 @@ import { SimulationClock } from '../admin-console/simulation-clock'
 import { AuditService } from '../admin-console/audit/audit.service'
 import { FLIGHT_ISSUES, FOOD_ISSUES, type CaseStatus } from './customer-service.constants'
 import { CASE_DETAIL_INCLUDE, CASE_INCLUDE, toComplaintDetail, toComplaintView, type ComplaintView } from './complaint.view'
+import type { CompensationOutcome, CompensationPayer } from './compensation-payer'
 import type { CreateComplaintDto } from './dto/create-complaint.dto'
 import type { DecideCompensationDto, UpdateNotificationTemplateDto } from './dto/staff-actions.dto'
 import { clockTime, dayMonth } from './display-time'
@@ -192,6 +193,13 @@ export class CustomerServiceService {
     @Optional() private readonly audit?: AuditService,
     @Optional() private readonly notificationService?: NotificationService,
   ) {}
+
+  /** Feature 5b pays the compensation decisions. Its module registers it at startup; until then a decision stays `pending`. */
+  private compensationPayer: CompensationPayer | null = null
+
+  registerCompensationPayer(payer: CompensationPayer): void {
+    this.compensationPayer = payer
+  }
 
   /**
    * Sends the notification for a change that is already committed. A failure here is logged, not thrown, so the
@@ -818,13 +826,26 @@ export class CustomerServiceService {
     return this.staffDetail(id)
   }
 
+  /**
+   * Saves the supervisor's decision as `pending` and hands it to Feature 5b, which pays it as a voucher or a refund to the card
+   * and answers. The answer is recorded on the decision (`recordCompensationResult`); a card refund still with the provider is
+   * reported by Feature 5b when it ends. Each decision's id is 5b's idempotency key, so a failed one can be decided again.
+   */
   async decideCompensation(userId: string, id: string, dto: DecideCompensationDto): Promise<ComplaintView> {
     const staffId = await this.staffIdFor(userId)
-    const current = await this.db.complaint_case.findUnique({ where: { id }, select: { id: true, case_number: true } })
+    const current = await this.db.complaint_case.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        case_number: true,
+        customer_id: true,
+        booking_passenger: { select: { booking: { select: { booking_reference: true } } } },
+      },
+    })
     if (!current) throw new NotFoundException(`Case ${id} not found`)
 
     const now = this.clock.now()
-    await this.db
+    const decision = await this.db
       .$transaction(async (tx) => {
         const existingComp = await tx.case_compensation.findFirst({
           where: { case_id: id, status: { not: 'failed' } },
@@ -871,6 +892,7 @@ export class CustomerServiceService {
             tx,
           )
         }
+        return comp
       })
       .catch((e: unknown) => {
         // Two decisions at once both pass the findFirst check; case_compensation_live_uq stops the second at insert.
@@ -878,7 +900,62 @@ export class CustomerServiceService {
         throw e
       })
 
+    if (this.compensationPayer) {
+      try {
+        const result = await this.compensationPayer({
+          caseCompensationId: decision.id,
+          type: dto.type,
+          amount: dto.amount,
+          reason: dto.reason,
+          customerId: current.customer_id,
+          bookingReference: current.booking_passenger?.booking.booking_reference ?? null,
+          decidedByUserId: userId,
+        })
+        if (result.status !== 'pending') await this.recordCompensationResult(decision.id, result)
+      } catch (error) {
+        // The decision is saved and stays pending: a payout 5b did make is still reported to recordCompensationResult.
+        this.logger.error(`Feature 5b could not pay compensation ${decision.id} of case ${current.case_number}: ${String(error)}`)
+      }
+    }
+
     return this.staffDetail(id)
+  }
+
+  /**
+   * Feature 5b's word on a decision it paid: `paid` with the payout reference, or `failed` with the reason (the supervisor may then
+   * decide again). Only a `pending` decision changes, so a repeat of the same answer does nothing. Returns whether it changed.
+   */
+  async recordCompensationResult(caseCompensationId: string, outcome: CompensationOutcome): Promise<boolean> {
+    const now = this.clock.now()
+    return this.db.$transaction(async (tx) => {
+      const comp = await tx.case_compensation.findUnique({ where: { id: caseCompensationId }, select: { case_id: true, status: true } })
+      if (!comp || comp.status !== 'pending') return false
+      const paid = outcome.status === 'paid'
+      await tx.case_compensation.update({
+        where: { id: caseCompensationId },
+        data: {
+          status: outcome.status,
+          payout_ref: paid ? outcome.payoutRef : null,
+          failure_reason: paid ? null : outcome.failureReason,
+          result_at: now,
+          updated_at: new Date(),
+        },
+      })
+      await tx.case_event.create({
+        data: {
+          case_id: comp.case_id,
+          event_type: 'compensation_result',
+          actor_type: 'system',
+          to_value: outcome.status,
+          note: paid ? outcome.payoutRef : outcome.failureReason,
+          // The complainant sees that it was paid; why a payout failed is for the supervisor.
+          is_internal: !paid,
+          occurred_at: now,
+        },
+      })
+      await tx.complaint_case.update({ where: { id: comp.case_id }, data: { updated_at: new Date() } })
+      return true
+    })
   }
 
   // ── Analytics, Delivery Log, Templates ─────────────────────────────────────
@@ -924,7 +1001,8 @@ export class CustomerServiceService {
       for (const comp of c.case_compensation) {
         compensationDecisions++
         if (comp.status === 'failed') compensationFailed++
-        else compensationTotalThb += Number(comp.amount) || 0
+        // Only what Feature 5b paid counts as compensation; a pending decision is not money yet.
+        else if (comp.status === 'paid') compensationTotalThb += Number(comp.amount) || 0
       }
     }
 

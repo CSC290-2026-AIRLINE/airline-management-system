@@ -98,7 +98,7 @@ describe('CustomerServiceService', () => {
     flight_complaint: { create: jest.fn() },
     food_complaint: { create: jest.fn() },
     case_event: { create: jest.fn() },
-    case_compensation: { findFirst: jest.fn(), create: jest.fn() },
+    case_compensation: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
     passenger: { findUnique: jest.fn() },
     notification: { findUnique: jest.fn(), update: jest.fn() },
     notification_template: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
@@ -680,9 +680,107 @@ describe('CustomerServiceService', () => {
 
       await expect(service.decideCompensation(USER_ID, CASE_ID, dto)).rejects.toThrow('connection lost')
     })
+
+    const COMP_ID = 'comp-1'
+    function decided() {
+      // The case the decision is on, then the detail the call answers with.
+      db.complaint_case.findUnique
+        .mockResolvedValueOnce({
+          id: CASE_ID,
+          case_number: 'CS-2026-000001',
+          customer_id: 'cust-1',
+          booking_passenger: { booking: { booking_reference: 'K7QF2M' } },
+        })
+        .mockResolvedValue(caseRow())
+      tx.case_compensation.findFirst.mockResolvedValue(null)
+      tx.case_compensation.create.mockResolvedValue({ id: COMP_ID })
+      tx.case_compensation.findUnique.mockResolvedValue({ case_id: CASE_ID, status: 'pending' })
+    }
+
+    it('saves the decision as pending and hands it to Feature 5b with the case customer and booking', async () => {
+      decided()
+      const payer = jest.fn().mockResolvedValue({ status: 'pending' })
+      service.registerCompensationPayer(payer)
+
+      await service.decideCompensation(USER_ID, CASE_ID, dto)
+
+      expect(tx.case_compensation.create).toHaveBeenCalledWith({ data: expect.objectContaining({ status: 'pending' }) })
+      expect(payer).toHaveBeenCalledWith({
+        caseCompensationId: COMP_ID,
+        type: 'voucher',
+        amount: 1000,
+        reason: 'Missing meal',
+        customerId: 'cust-1',
+        bookingReference: 'K7QF2M',
+        decidedByUserId: USER_ID,
+      })
+      // A card refund still with the provider stays pending until 5b reports it.
+      expect(tx.case_compensation.update).not.toHaveBeenCalled()
+    })
+
+    it('records what Feature 5b paid on the decision, with its payout reference', async () => {
+      decided()
+      service.registerCompensationPayer(jest.fn().mockResolvedValue({ status: 'paid', payoutRef: 'VCH-ABCDE-FGHJK' }))
+
+      await service.decideCompensation(USER_ID, CASE_ID, dto)
+
+      expect(tx.case_compensation.update).toHaveBeenCalledWith({
+        where: { id: COMP_ID },
+        data: expect.objectContaining({ status: 'paid', payout_ref: 'VCH-ABCDE-FGHJK', failure_reason: null, result_at: NOW }),
+      })
+      expect(tx.case_event.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ event_type: 'compensation_result', actor_type: 'system', to_value: 'paid', is_internal: false }),
+      })
+    })
+
+    it('keeps the decision pending when Feature 5b cannot be reached, and still answers with the case', async () => {
+      decided()
+      service.registerCompensationPayer(jest.fn().mockRejectedValue(new Error('5b down')))
+
+      await expect(service.decideCompensation(USER_ID, CASE_ID, dto)).resolves.toBeDefined()
+      expect(tx.case_compensation.update).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('recordCompensationResult', () => {
+    it('marks a pending decision failed with Feature 5b’s reason, so the supervisor can decide again', async () => {
+      tx.case_compensation.findUnique.mockResolvedValue({ case_id: CASE_ID, status: 'pending' })
+
+      await expect(service.recordCompensationResult('comp-1', { status: 'failed', failureReason: 'REFUND_EXCEEDS_PAID' })).resolves.toBe(
+        true,
+      )
+
+      expect(tx.case_compensation.update).toHaveBeenCalledWith({
+        where: { id: 'comp-1' },
+        data: expect.objectContaining({ status: 'failed', payout_ref: null, failure_reason: 'REFUND_EXCEEDS_PAID', result_at: NOW }),
+      })
+      expect(tx.case_event.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ event_type: 'compensation_result', to_value: 'failed', is_internal: true }),
+      })
+    })
+
+    it('leaves a decision that already has its result alone', async () => {
+      tx.case_compensation.findUnique.mockResolvedValue({ case_id: CASE_ID, status: 'paid' })
+
+      await expect(service.recordCompensationResult('comp-1', { status: 'paid', payoutRef: 'REF-1' })).resolves.toBe(false)
+      expect(tx.case_compensation.update).not.toHaveBeenCalled()
+      expect(tx.case_event.create).not.toHaveBeenCalled()
+    })
   })
 
   describe('getChartsForStaff', () => {
+    it('counts only the compensation Feature 5b paid in the total', async () => {
+      const comp = (status: string, amount: number) => ({ status, amount })
+      db.complaint_case.findMany.mockResolvedValue([
+        { ...caseRow(), case_compensation: [comp('paid', 1000), comp('failed', 500)] },
+        { ...caseRow(), case_compensation: [comp('pending', 700)] },
+      ])
+      const charts = await service.getChartsForStaff(USER_ID)
+      expect(charts.compensationTotalThb).toBe(1000)
+      expect(charts.compensationDecisions).toBe(3)
+      expect(charts.compensationFailed).toBe(1)
+    })
+
     it('reports real values only: no average, flights or weekly counts when there are no cases', async () => {
       db.complaint_case.findMany.mockResolvedValue([])
       const charts = await service.getChartsForStaff(USER_ID)
