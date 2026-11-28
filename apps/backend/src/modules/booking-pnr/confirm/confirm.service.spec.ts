@@ -153,6 +153,7 @@ describe('ConfirmService.confirmBooking', () => {
       where: { customer_id: 'customer-1', passenger_id: { in: ['p1', 'p2', 'p3'] } },
       data: { last_booked_at: NOW, updated_at: expect.any(Date) },
     })
+    expect(h.screening.screen).toHaveBeenCalledWith({ bookingId: 'booking-1', passengerIds: ['p1', 'p2', 'p3'], flightIds: ['f2', 'f1'] })
     expect(result).toMatchObject({ bookingId: 'booking-1', reference: 'ABC123', status: 'confirmed', total: 297, confirmedAt: NOW })
   })
 

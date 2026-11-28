@@ -204,7 +204,9 @@ export interface RefundPort {
 }
 
 export interface ScreeningRequest {
+  bookingId: string
   passengerIds: string[]
+  flightIds: string[]
 }
 
 export interface ScreeningResult {
