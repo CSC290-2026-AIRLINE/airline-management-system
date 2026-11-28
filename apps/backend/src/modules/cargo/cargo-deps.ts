@@ -2,9 +2,8 @@ import { HttpException, HttpStatus } from '@nestjs/common'
 import type { DbService } from '@backend/db/db.service'
 import { computeCapacity } from '@backend/modules/aircraft-management/seat-map'
 import type { SeatLayout } from '@backend/modules/aircraft-management/dto/layout.dto'
-import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
 
-type PrismaLike = Pick<DbService, 'aircraft' | 'flight_setting' | 'refund' | 'seat_inventory'>
+type PrismaLike = Pick<DbService, 'aircraft' | 'flight_setting' | 'seat_inventory'>
 
 export interface AircraftCapacity {
   holdLimitKg: number
@@ -61,7 +60,7 @@ export function refundFailed(what: 'cancellation' | 'rejection', cause: unknown)
   )
 }
 
-/** Feature 5's refund method for cargo. When it is registered, a cancel or rejection refunds the card for real. */
+/** Feature 5's refund method for cargo. A cancel or rejection refunds the card through it. */
 export type CargoRefundPort = (request: {
   bookingRef: string
   paymentId: string
@@ -71,59 +70,20 @@ export type CargoRefundPort = (request: {
 
 let cargoRefundPort: CargoRefundPort | undefined
 
-/** Registered once at startup by `CargoModule`. Without it (unit tests) `refundFull` falls back to the recorded-only mock below. */
+/** Registered once at startup by `CargoModule`. Tests register a mocked port. */
 export function setCargoRefundPort(port: CargoRefundPort | undefined): void {
   cargoRefundPort = port
 }
 
-// Fallback only: used when Feature 5's refund port is not registered
-const REFUND_REASON_MAP: Record<string, string> = {
-  cancel: 'cargo_cancel',
-  rejected: 'cargo_rejected',
-  flight: 'flight_cancelled',
-}
-
 export async function refundFull(
-  db: PrismaLike,
   bookingRef: string,
   paymentId: string,
   amount: number,
   reason: 'cancel' | 'rejected' | 'flight',
 ): Promise<{ refundId: string | undefined }> {
-  if (cargoRefundPort) {
-    const refund = await cargoRefundPort({ bookingRef, paymentId, amount, reason })
-    return { refundId: refund?.id }
-  }
-  const dbReason = REFUND_REASON_MAP[reason]
-  const sourceKey = `cargo:${bookingRef}:${reason}`
-
-  const existing = await db.refund.findFirst({ where: { source_key: sourceKey } })
-  if (existing) return { refundId: existing.id }
-
-  const now = simNow()
-  try {
-    const refund = await db.refund.create({
-      data: {
-        payment_id: paymentId,
-        source_key: sourceKey,
-        reason: dbReason,
-        method: 'original',
-        status: 'succeeded',
-        amount,
-        voucher_amount: 0,
-        fee_withheld: 0,
-        requested_at: now,
-        completed_at: now,
-      },
-    })
-    return { refundId: refund.id }
-  } catch (err: unknown) {
-    if (typeof err === 'object' && err !== null && 'code' in err && (err as { code: string }).code === 'P2002') {
-      const dup = await db.refund.findFirst({ where: { source_key: sourceKey } })
-      if (dup) return { refundId: dup.id }
-    }
-    throw err
-  }
+  if (!cargoRefundPort) throw new Error('Feature 5 cargo refund port is not registered')
+  const refund = await cargoRefundPort({ bookingRef, paymentId, amount, reason })
+  return { refundId: refund?.id }
 }
 
 // Requirements say to fall back to the reserve when baggage weight is unknown

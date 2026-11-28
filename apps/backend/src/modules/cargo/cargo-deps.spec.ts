@@ -1,9 +1,4 @@
-const NOW = new Date('2026-11-10T12:00:00Z')
-
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
-jest.mock('@backend/modules/pricing/fare-quote/sim-clock', () => ({
-  simNow: () => NOW,
-}))
 
 import { getAircraftCapacity, refundFull, seatsTakenOnFlight, setCargoRefundPort } from './cargo-deps'
 
@@ -12,82 +7,8 @@ function makeDb() {
     aircraft: { findUnique: jest.fn() },
     seat_inventory: { aggregate: jest.fn() },
     flight_setting: { findFirst: jest.fn() },
-    refund: {
-      create: jest.fn(),
-      findFirst: jest.fn(),
-    },
   }
 }
-
-describe('refundFull', () => {
-  it('maps cancel reason to cargo_cancel and status to succeeded', async () => {
-    const db = makeDb()
-    db.refund.findFirst.mockResolvedValue(null)
-    db.refund.create.mockResolvedValue({ id: 'r-1' })
-
-    await refundFull(db as never, 'CB-000001', 'pay-1', 100, 'cancel')
-    expect(db.refund.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        reason: 'cargo_cancel',
-        status: 'succeeded',
-        source_key: 'cargo:CB-000001:cancel',
-        completed_at: NOW,
-      }),
-    })
-  })
-
-  it('maps rejected reason to cargo_rejected', async () => {
-    const db = makeDb()
-    db.refund.findFirst.mockResolvedValue(null)
-    db.refund.create.mockResolvedValue({ id: 'r-2' })
-
-    await refundFull(db as never, 'CB-000002', 'pay-2', 200, 'rejected')
-    expect(db.refund.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ reason: 'cargo_rejected' }),
-    })
-  })
-
-  it('maps flight reason to flight_cancelled', async () => {
-    const db = makeDb()
-    db.refund.findFirst.mockResolvedValue(null)
-    db.refund.create.mockResolvedValue({ id: 'r-3' })
-
-    await refundFull(db as never, 'CB-000003', 'pay-3', 300, 'flight')
-    expect(db.refund.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ reason: 'flight_cancelled' }),
-    })
-  })
-
-  it('returns existing refund by source_key (idempotent)', async () => {
-    const db = makeDb()
-    db.refund.findFirst.mockResolvedValue({ id: 'existing-r' })
-
-    const result = await refundFull(db as never, 'CB-000001', 'pay-1', 100, 'cancel')
-    expect(result).toEqual({ refundId: 'existing-r' })
-    expect(db.refund.create).not.toHaveBeenCalled()
-  })
-
-  it('catches P2002 unique violation and returns existing row', async () => {
-    const db = makeDb()
-    db.refund.findFirst.mockResolvedValueOnce(null)
-    db.refund.create.mockRejectedValue({ code: 'P2002' })
-    db.refund.findFirst.mockResolvedValueOnce({ id: 'race-r' })
-
-    const result = await refundFull(db as never, 'CB-000001', 'pay-1', 100, 'cancel')
-    expect(result).toEqual({ refundId: 'race-r' })
-  })
-
-  it('uses a stable source_key without Date.now()', async () => {
-    const db = makeDb()
-    db.refund.findFirst.mockResolvedValue(null)
-    db.refund.create.mockResolvedValue({ id: 'r-x' })
-
-    await refundFull(db as never, 'CB-000001', 'pay-1', 100, 'cancel')
-    const call = db.refund.create.mock.calls[0][0].data
-    expect(call.source_key).toBe('cargo:CB-000001:cancel')
-    expect(call.source_key).not.toMatch(/\d{13}/)
-  })
-})
 
 describe('seatsTakenOnFlight', () => {
   it('adds the held and sold seats over every cabin', async () => {
@@ -130,23 +51,30 @@ describe('getAircraftCapacity', () => {
   })
 })
 
-describe('refundFull with Feature 5 registered', () => {
+describe('refundFull', () => {
   afterEach(() => setCargoRefundPort(undefined))
 
-  it('asks Feature 5 for the refund and writes no row of its own', async () => {
-    const db = makeDb()
+  it('asks Feature 5 for the refund', async () => {
     const port = jest.fn().mockResolvedValue({ id: 'r-real' })
     setCargoRefundPort(port)
 
-    const result = await refundFull(db as never, 'CB-000004', 'pay-4', 150, 'cancel')
+    const result = await refundFull('CB-000004', 'pay-4', 150, 'cancel')
 
     expect(result).toEqual({ refundId: 'r-real' })
     expect(port).toHaveBeenCalledWith({ bookingRef: 'CB-000004', paymentId: 'pay-4', amount: 150, reason: 'cancel' })
-    expect(db.refund.create).not.toHaveBeenCalled()
   })
 
   it('answers no refund id when the payment was only authorised and got voided', async () => {
     setCargoRefundPort(jest.fn().mockResolvedValue(undefined))
-    expect(await refundFull(makeDb() as never, 'CB-000005', 'pay-5', 10, 'rejected')).toEqual({ refundId: undefined })
+    expect(await refundFull('CB-000005', 'pay-5', 10, 'rejected')).toEqual({ refundId: undefined })
+  })
+
+  it('passes a Feature 5 failure on to the caller', async () => {
+    setCargoRefundPort(jest.fn().mockRejectedValue(new Error('provider down')))
+    await expect(refundFull('CB-000006', 'pay-6', 10, 'flight')).rejects.toThrow('provider down')
+  })
+
+  it('refuses to refund when Feature 5 is not registered, instead of recording a refund itself', async () => {
+    await expect(refundFull('CB-000007', 'pay-7', 10, 'cancel')).rejects.toThrow('not registered')
   })
 })

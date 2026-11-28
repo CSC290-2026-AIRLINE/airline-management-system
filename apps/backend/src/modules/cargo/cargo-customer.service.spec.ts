@@ -145,7 +145,7 @@ describe('CargoCustomerService.cancelMyBooking', () => {
     refundFull.mockClear()
 
     await service.cancelMyBooking('cust-1', 'b1')
-    expect(refundFull).toHaveBeenCalledWith(tx, 'CB-000001', 'pay-1', 100, 'cancel')
+    expect(refundFull).toHaveBeenCalledWith('CB-000001', 'pay-1', 100, 'cancel')
   })
 
   it('returns 404 when booking not found', async () => {

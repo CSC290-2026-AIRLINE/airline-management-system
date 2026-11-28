@@ -392,7 +392,7 @@ export class CargoDeskService {
 
       let refundResult: { refundId: string | undefined }
       try {
-        refundResult = await refundFull(tx, booking.booking_ref, paymentId, Number(booking.quoted_charge), 'rejected')
+        refundResult = await refundFull(booking.booking_ref, paymentId, Number(booking.quoted_charge), 'rejected')
       } catch (e) {
         throw refundFailed('rejection', e)
       }
@@ -458,7 +458,7 @@ export class CargoDeskService {
         const refundReason = status === 'rebook_required' && (cause === 'flight_cancelled' || cause === 'diverted') ? 'flight' : 'cancel'
         let refundResult: { refundId: string | undefined }
         try {
-          refundResult = await refundFull(tx, booking.booking_ref, paymentId, Number(booking.quoted_charge), refundReason)
+          refundResult = await refundFull(booking.booking_ref, paymentId, Number(booking.quoted_charge), refundReason)
         } catch (e) {
           throw refundFailed('cancellation', e)
         }

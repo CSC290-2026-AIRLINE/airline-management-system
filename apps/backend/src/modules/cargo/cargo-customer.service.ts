@@ -546,7 +546,7 @@ export class CargoCustomerService {
       if (status === 'booked' && booking.payment_id) {
         let refundResult: { refundId: string | undefined }
         try {
-          refundResult = await refundFull(tx, booking.booking_ref, booking.payment_id, Number(booking.quoted_charge), 'cancel')
+          refundResult = await refundFull(booking.booking_ref, booking.payment_id, Number(booking.quoted_charge), 'cancel')
         } catch (e) {
           throw refundFailed('cancellation', e)
         }

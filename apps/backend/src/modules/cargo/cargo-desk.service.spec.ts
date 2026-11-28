@@ -259,7 +259,7 @@ describe('CargoDeskService', () => {
       })
 
       await service.postEvent('b1', 'cancelled', 'Flight cancelled', 'user-1')
-      expect(refundFull).toHaveBeenCalledWith(expect.anything(), 'CB-000001', 'pay-1', 100, 'flight')
+      expect(refundFull).toHaveBeenCalledWith('CB-000001', 'pay-1', 100, 'flight')
     })
 
     it('refunds a staff cancel of an offloaded booking as an ordinary cancel', async () => {
@@ -279,7 +279,7 @@ describe('CargoDeskService', () => {
       })
 
       await service.postEvent('b1', 'cancelled', 'Missed the flight', 'user-1')
-      expect(refundFull).toHaveBeenCalledWith(expect.anything(), 'CB-000001', 'pay-1', 100, 'cancel')
+      expect(refundFull).toHaveBeenCalledWith('CB-000001', 'pay-1', 100, 'cancel')
     })
 
     it('refuses to cancel an unpaid held booking with 409 and starts no refund', async () => {
