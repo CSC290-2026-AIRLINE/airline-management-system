@@ -57,7 +57,7 @@ import { SchedulerModule } from './scheduler/scheduler.module'
     SalesModule,
     FlightReportModule,
     RoutesModule,
-    FlightsModule,
+    FlightsModule.register(),
     WarehouseStockModule,
     ProductOrdersModule,
     CatalogModule,

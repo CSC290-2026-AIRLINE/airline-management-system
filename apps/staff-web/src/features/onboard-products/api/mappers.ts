@@ -622,6 +622,7 @@ interface WireCateringOrderLine {
 }
 
 interface WireCateringOrder {
+  simulationAvailable?: boolean
   id: string
   flightId: string
   flightNumber: string
@@ -634,7 +635,7 @@ interface WireCateringOrder {
   cutoffAt: string
   generatedAt: string
   loadedAt: string | null
-  warehouseId: string
+  warehouseId: string | null
   aircraftId: string
   cabin?: string
   lines: WireCateringOrderLine[]
@@ -657,6 +658,7 @@ export function mapCateringOrderLine(wire: WireCateringOrderLine): CateringOrder
 
 export function mapCateringOrder(wire: WireCateringOrder): CateringOrder {
   return {
+    simulationAvailable: wire.simulationAvailable === true,
     id: required('GET /api/staff/flights/:flightId/catering-order', 'id', wire.id),
     flightId: required('GET /api/staff/flights/:flightId/catering-order', 'flightId', wire.flightId),
     flightNumber: required('GET /api/staff/flights/:flightId/catering-order', 'flightNumber', wire.flightNumber),
@@ -692,7 +694,7 @@ interface WireFlight {
   status?: string
   cabin?: string
   cutoffAt?: string
-  warehouseId?: string
+  warehouseId?: string | null
   isCancelled?: boolean
   departureTimeZone?: string | null
   orderingOpen?: boolean

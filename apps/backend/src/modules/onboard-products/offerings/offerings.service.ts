@@ -10,7 +10,7 @@ import type { Prisma } from '../../../db/generated/prisma/client'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
 import { resolveOfferings } from '../common/menu'
-import type { F12Cabin } from '../common/mapping'
+import { F12_CABINS, type F12Cabin } from '../common/mapping'
 
 export interface OfferingDto {
   id: string
@@ -70,9 +70,10 @@ export class OfferingsService {
       if (!input.allRouteCabins) return this.saveOffering(tx, input)
 
       const isMeal = product.category === 'meal'
-      const economy = await this.saveOffering(tx, { ...input, cabin: 'economy', copyInheritedMenu: true }, isMeal)
-      const business = await this.saveOffering(tx, { ...input, cabin: 'business', copyInheritedMenu: true }, isMeal)
-      return input.cabin === 'business' ? business : economy
+      for (const cabin of F12_CABINS) {
+        if (cabin !== input.cabin) await this.saveOffering(tx, { ...input, cabin, copyInheritedMenu: true }, isMeal)
+      }
+      return this.saveOffering(tx, { ...input, copyInheritedMenu: true }, isMeal)
     })
   }
 

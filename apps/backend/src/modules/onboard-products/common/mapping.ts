@@ -139,7 +139,7 @@ function pickFirst(rows: Array<CabinSettingRow | null | undefined>): ResolvedCab
     if (!row) continue
     for (const f of fields) {
       if (set.has(f)) continue
-      const v = f === 'snacksComplimentary' ? (row.snacksComplimentary ?? (row.snacksEnabled == null ? null : false)) : row[f]
+      const v = row[f]
       if (v != null) {
         ;(out as unknown as Record<string, unknown>)[f] = v
         set.add(f)
@@ -173,7 +173,7 @@ export function resolveCabinSettingWithSources(rows: CabinSettingRow[]): Resolve
     if (!row) continue
     for (const field of fields) {
       if (set.has(field)) continue
-      const value = field === 'snacksComplimentary' ? (row.snacksComplimentary ?? (row.snacksEnabled == null ? null : false)) : row[field]
+      const value = row[field]
       if (value != null) {
         ;(values as unknown as Record<string, unknown>)[field] = value
         sources[field] = row.scope

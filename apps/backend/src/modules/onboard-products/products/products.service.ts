@@ -129,43 +129,41 @@ export class ProductsService {
       if (!match) throw new ApiErrorException('IMAGE_INVALID', 'photo.dataUrl is malformed.', 400)
       imageKey = await storage.storeImage(patch.photo.fileName, Buffer.from(match[1], 'base64'))
     }
-    const updated = await this.db.$transaction(
-      async (tx) => {
-        const current = await tx.product.findFirst({ where: { id, deleted_at: null }, select: { category: true } })
-        if (!current) throw new ApiErrorException('NOT_FOUND', 'Product not found.', 404)
-        const category = patch.category ?? current.category
-        validateCategoryFields(category, patch)
-        const typeCode = category === 'meal' ? patch.typeCode : 'STD'
-        const isPremium = category === 'meal' ? patch.isPremium : false
-        const dietary = category === 'duty_free' ? [] : patch.dietaryAttributes
-        const shelfLifeDays = category === 'duty_free' ? null : patch.shelfLifeDays
-        await tx.product.update({
-          where: { id },
-          data: {
-            ...(patch.name !== undefined ? { name: patch.name } : {}),
-            ...(patch.sku !== undefined ? { sku: patch.sku } : {}),
-            ...(patch.category !== undefined ? { category: patch.category } : {}),
-            ...(typeCode !== undefined ? { type_code: typeCode } : {}),
-            ...(patch.priceAmount !== undefined ? { price_amount: patch.priceAmount } : {}),
-            ...(patch.purchaseCostAmount !== undefined ? { purchase_cost_amount: patch.purchaseCostAmount } : {}),
-            ...(shelfLifeDays !== undefined ? { shelf_life_days: shelfLifeDays } : {}),
-            ...(isPremium !== undefined ? { is_premium: isPremium } : {}),
-            ...(patch.isActive !== undefined ? { is_active: patch.isActive } : {}),
-            ...(imageKey !== undefined ? { image_key: imageKey, image_updated_at: imageKey ? new Date() : null } : {}),
-          },
-        })
-        if (dietary !== undefined) {
-          await tx.product_dietary.deleteMany({ where: { product_id: id } })
-          if (dietary.length > 0) {
-            await tx.product_dietary.createMany({
-              data: dietary.map((attribute) => ({ product_id: id, attribute })),
-            })
-          }
+    const updated = await this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM product WHERE id = ${id}::uuid FOR UPDATE`
+      const current = await tx.product.findFirst({ where: { id, deleted_at: null }, select: { category: true } })
+      if (!current) throw new ApiErrorException('NOT_FOUND', 'Product not found.', 404)
+      const category = patch.category ?? current.category
+      validateCategoryFields(category, patch)
+      const typeCode = category === 'meal' ? patch.typeCode : 'STD'
+      const isPremium = category === 'meal' ? patch.isPremium : false
+      const dietary = category === 'duty_free' ? [] : patch.dietaryAttributes
+      const shelfLifeDays = category === 'duty_free' ? null : patch.shelfLifeDays
+      await tx.product.update({
+        where: { id },
+        data: {
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.sku !== undefined ? { sku: patch.sku } : {}),
+          ...(patch.category !== undefined ? { category: patch.category } : {}),
+          ...(typeCode !== undefined ? { type_code: typeCode } : {}),
+          ...(patch.priceAmount !== undefined ? { price_amount: patch.priceAmount } : {}),
+          ...(patch.purchaseCostAmount !== undefined ? { purchase_cost_amount: patch.purchaseCostAmount } : {}),
+          ...(shelfLifeDays !== undefined ? { shelf_life_days: shelfLifeDays } : {}),
+          ...(isPremium !== undefined ? { is_premium: isPremium } : {}),
+          ...(patch.isActive !== undefined ? { is_active: patch.isActive } : {}),
+          ...(imageKey !== undefined ? { image_key: imageKey, image_updated_at: imageKey ? new Date() : null } : {}),
+        },
+      })
+      if (dietary !== undefined) {
+        await tx.product_dietary.deleteMany({ where: { product_id: id } })
+        if (dietary.length > 0) {
+          await tx.product_dietary.createMany({
+            data: dietary.map((attribute) => ({ product_id: id, attribute })),
+          })
         }
-        return tx.product.findUniqueOrThrow({ where: { id }, include: { product_dietary: true } })
-      },
-      { isolationLevel: 'Serializable' },
-    )
+      }
+      return tx.product.findUniqueOrThrow({ where: { id }, include: { product_dietary: true } })
+    })
     return { product: await this.toDto(updated) }
   }
 

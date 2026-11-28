@@ -265,7 +265,7 @@ export class CabinSettingsService {
     else if (input.scope === 'network') data.premium_meals_allowed = existing.premium_meals_allowed ?? false
     if (input.snacksEnabled !== undefined) data.snacks_enabled = input.snacksEnabled
     else if (input.scope === 'network') data.snacks_enabled = existing.snacks_enabled ?? true
-    if (input.snacksComplimentary !== undefined || input.snacksEnabled !== undefined) {
+    if (input.snacksComplimentary !== undefined) {
       data.snacks_complimentary = input.snacksComplimentary ?? null
     }
     if (input.dutyFreeEnabled !== undefined) data.duty_free_enabled = input.dutyFreeEnabled

@@ -78,11 +78,13 @@ describe('PaymentsCheckoutService.startOnboardCheckout', () => {
       checkout_url: 'https://pay.test/c/cs_test_1',
     })
     expect(gateway.createCheckout).toHaveBeenCalledTimes(1)
-    expect(gateway.createCheckout).toHaveBeenCalledWith(expect.objectContaining({
-      description: 'Onboard products',
-      success_url: result + '&outcome=paid',
-      cancel_url: result + '&outcome=cancelled',
-    }))
+    expect(gateway.createCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: 'Onboard products',
+        success_url: result + '&outcome=paid',
+        cancel_url: result + '&outcome=cancelled',
+      }),
+    )
   })
 })
 

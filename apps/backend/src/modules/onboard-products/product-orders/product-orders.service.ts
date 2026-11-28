@@ -38,9 +38,6 @@ import {
   type ProductOrderStatus,
 } from './dto/product-order.dto'
 
-// F12 customer catalog prices are entered in USD by catering staff.
-const CUSTOMER_ORDER_CURRENCY = 'USD'
-
 interface ProductRow {
   id: string
   sku: string
@@ -170,7 +167,7 @@ export class ProductOrdersService {
       catalogTime: now.toISOString(),
       cutoffAt: cutoff.toISOString(),
       orderWindowOpen: isOrderWindowOpen(now, cutoff),
-      currency: CUSTOMER_ORDER_CURRENCY,
+      currency: await this.cateringSettings.baseCurrency(),
       products: products.map((p) => {
         const available = availableByProduct.get(p.id) ?? 0
         return {
@@ -251,7 +248,7 @@ export class ProductOrdersService {
 
     const warehouse = await this.flightContext.warehouseForFlight(input.flightId)
     const holdMinutes = await this.cateringSettings.paymentHoldMinutes()
-    const currency = CUSTOMER_ORDER_CURRENCY
+    const currency = await this.cateringSettings.baseCurrency()
     const expiresAt = orderExpiresAt(now, holdMinutes, cutoff)
 
     // One reservation per product, for the whole order.

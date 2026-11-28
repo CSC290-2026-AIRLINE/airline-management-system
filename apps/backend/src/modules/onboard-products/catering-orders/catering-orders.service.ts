@@ -59,7 +59,7 @@ export interface CateringOrderDto {
   cutoffAt: string
   generatedAt: string
   loadedAt: string | null
-  warehouseId: string
+  warehouseId: string | null
   aircraftId: string
   cabin: string
   lines: CateringOrderLineDto[]
@@ -190,7 +190,7 @@ export class CateringOrdersService {
       if (!order || (order.status === 'generated' && this.clock.now().getTime() < cutoff.getTime())) {
         return {
           ...this.openOrder(flight, summary?.passengers ?? 0, cutoff, flight.flight_report != null),
-          warehouseId: order?.warehouse_id ?? '',
+          warehouseId: order?.warehouse_id ?? null,
         }
       }
       return {
@@ -308,9 +308,21 @@ export class CateringOrdersService {
     }
   }
 
+  async canSimulateClose(staffId: string): Promise<boolean> {
+    if (process.env.NODE_ENV !== 'development' || process.env.F12_DEMO_ENABLED !== 'true') return false
+    const admin = await this.db.staff.findFirst({
+      where: { id: staffId, deleted_at: null, user: { disabled_at: null, deleted_at: null }, role: { is_admin: true } },
+      select: { id: true },
+    })
+    return admin != null
+  }
+
   async simulateClose(flightId: string, staffId: string): Promise<CateringOrderDto> {
-    if (process.env.NODE_ENV !== 'development') {
+    if (process.env.NODE_ENV !== 'development' || process.env.F12_DEMO_ENABLED !== 'true') {
       throw new ApiErrorException('NOT_FOUND', 'Ordering simulation is only available in development.', 404)
+    }
+    if (!(await this.canSimulateClose(staffId))) {
+      throw new ApiErrorException('FORBIDDEN', 'Only administrators can simulate ordering closure.', 403)
     }
     const order = await this.db.catering_order.findUnique({ where: { flight_id: flightId } })
     if (order?.simulated_cutoff_at) return this.get(flightId)
@@ -515,7 +527,7 @@ export class CateringOrdersService {
       cutoffAt: cutoffAt.toISOString(),
       generatedAt: '',
       loadedAt: null,
-      warehouseId: '',
+      warehouseId: null,
       aircraftId: flight.aircraft_id,
       cabin: 'economy',
       lines: [],

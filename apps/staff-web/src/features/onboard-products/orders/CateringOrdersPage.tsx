@@ -634,7 +634,7 @@ export function CateringOrdersPage() {
                 </CardTitle>
                 <CardDescription>Catering order for this flight</CardDescription>
                 <CardAction className="flex flex-wrap items-center justify-end gap-2">
-                  {import.meta.env.DEV && selectedStatus === 'ordering_open' && (
+                  {selectedOrder?.simulationAvailable && selectedStatus === 'ordering_open' && (
                     <Button type="button" variant="outline" onClick={() => setPendingAction('simulate-close')} disabled={busy}>
                       Simulate ordering close
                     </Button>

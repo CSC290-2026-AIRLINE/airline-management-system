@@ -97,8 +97,9 @@ export class FlightsController {
   // The catering order of this flight: required, available and short
   // quantities per line.
   @Get('catering-order')
-  async getCateringOrder(@Param('flightId') flightId: string) {
-    return this.cateringOrders.get(flightId)
+  async getCateringOrder(@Param('flightId') flightId: string, @CurrentStaff() staff: StaffContext) {
+    const order = await this.cateringOrders.get(flightId)
+    return { ...order, simulationAvailable: order.status === 'open' && (await this.cateringOrders.canSimulateClose(staff.id)) }
   }
 
   // Refresh the order against the current stock. The order is
@@ -107,11 +108,6 @@ export class FlightsController {
   @Post('catering-order')
   async refreshCateringOrder(@Param('flightId') flightId: string, @CurrentStaff() staff: StaffContext) {
     return this.cateringOrders.refresh(flightId, staff.id)
-  }
-
-  @Post('catering-order/simulate-close')
-  async simulateOrderingClose(@Param('flightId') flightId: string, @CurrentStaff() staff: StaffContext) {
-    return this.cateringOrders.simulateClose(flightId, staff.id)
   }
 
   // Mark the order loaded, after the stock transfer.

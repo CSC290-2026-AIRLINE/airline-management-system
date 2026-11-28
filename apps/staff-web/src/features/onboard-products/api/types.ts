@@ -160,6 +160,7 @@ export interface CateringOrderLine {
 }
 
 export interface CateringOrder {
+  simulationAvailable?: boolean
   id: string
   flightId: string
   flightNumber: string

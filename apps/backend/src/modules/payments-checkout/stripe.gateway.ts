@@ -115,7 +115,10 @@ export class StripePaymentGateway implements PaymentGateway {
         product_data: {
           name: item.name,
           ...(request.lines?.length && item.quantity > 1
-            ? { description: new Intl.NumberFormat('en', { style: 'currency', currency: request.currency }).format(item.unitAmount) + ' each' }
+            ? {
+                description:
+                  new Intl.NumberFormat('en', { style: 'currency', currency: request.currency }).format(item.unitAmount) + ' each',
+              }
             : {}),
         },
       },

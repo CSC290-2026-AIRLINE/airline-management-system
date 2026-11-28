@@ -30,6 +30,7 @@ export interface EnvConfig {
   // time so the seed data (relative to "now") is deterministic across
   // runs. The /api/staff routes read this via SystemClock.
   SIMULATION_NOW_ISO?: string
+  F12_DEMO_ENABLED: boolean
   // Optional. The F12 scheduled job (catering order generation, order
   // expiry, batch write-off). Set F12_SCHEDULER_ENABLED to "false" to
   // switch it off; the interval is in seconds.
@@ -119,6 +120,7 @@ export function validateEnv(rawConfig: Record<string, string | undefined>): EnvC
         }
       : {}),
     SIMULATION_NOW_ISO: rawConfig.SIMULATION_NOW_ISO ? String(rawConfig.SIMULATION_NOW_ISO) : undefined,
+    F12_DEMO_ENABLED: parseBoolean(rawConfig.F12_DEMO_ENABLED) ?? false,
     F12_SCHEDULER_ENABLED: parseBoolean(rawConfig.F12_SCHEDULER_ENABLED),
     F12_SCHEDULER_INTERVAL_SECONDS: parsePositiveNumber(rawConfig.F12_SCHEDULER_INTERVAL_SECONDS),
   }
