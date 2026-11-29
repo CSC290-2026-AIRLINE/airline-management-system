@@ -196,10 +196,12 @@ export class CargoTestToolsController {
           },
         })
 
-        const confirmed = await this.bookings.confirmCargoBooking(booking.booking_ref, payment.id, charge)
+        // As Feature 5a does: confirm at authorisation, then issue the Air Waybill at capture (this payment is captured already).
+        await this.bookings.confirmCargoBooking(booking.booking_ref, payment.id, charge)
+        const issued = await this.bookings.issueAirWaybill(booking.booking_ref, payment.id)
 
-        created.push({ ref: booking.booking_ref, awb: confirmed.awbNumber })
-        this.logger.log(`TEST: created booking ${booking.booking_ref} → AWB ${confirmed.awbNumber ?? 'none'}`)
+        created.push({ ref: booking.booking_ref, awb: issued.awbNumber })
+        this.logger.log(`TEST: created booking ${booking.booking_ref} → AWB ${issued.awbNumber}`)
       } catch (e) {
         const reason = e instanceof Error ? e.message : String(e)
         this.logger.warn(`TEST: booking ${i + 1} failed — ${reason}`)

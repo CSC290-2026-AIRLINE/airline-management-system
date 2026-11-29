@@ -19,6 +19,18 @@ export interface AppendEventInput {
   flightEventId?: string
   /** Picks the row when the transition table has two for the same move (flight_changed: booked or accepted). */
   statusAfter?: string
+  /** Leaves the shipper's notice for later: `confirmed` gets it when the Air Waybill is issued at capture (`writeNotice`). */
+  withoutNotice?: boolean
+}
+
+interface NoticeBooking {
+  booking_ref: string
+  quoted_charge: string
+  currency: string
+  awb_number: string | null
+  flight_number: string
+  dep_at: Date
+  origin_timezone: string
 }
 
 interface NoticeContext {
@@ -126,35 +138,65 @@ export class CargoEventsService {
     }
   }
 
-  async appendEvent(tx: Prisma.TransactionClient, input: AppendEventInput) {
-    const now = simNow()
-
-    const rows = await tx.$queryRaw<
-      {
-        id: string
-        booking_ref: string
-        flight_id: string
-        quoted_charge: string
-        currency: string
-        awb_number: string | null
-        flight_number: string
-        dep_at: Date
-        origin_timezone: string
-      }[]
-    >`
+  /** The booking row a notice is written from, locked for the rest of `tx`. */
+  private async noticeBooking(tx: Prisma.TransactionClient, bookingId: string): Promise<NoticeBooking & { id: string; flight_id: string }> {
+    const rows = await tx.$queryRaw<(NoticeBooking & { id: string; flight_id: string })[]>`
       SELECT b.id, b.booking_ref, b.flight_id, b.quoted_charge::text AS quoted_charge, b.currency, b.awb_number,
              f.flight_number, f.dep_at, a.timezone AS origin_timezone
       FROM cargo_booking b
       JOIN flight f ON f.id = b.flight_id
       JOIN route r ON r.id = b.route_id
       JOIN airport a ON a.iata_code = r.origin
-      WHERE b.id = ${input.bookingId}::uuid
+      WHERE b.id = ${bookingId}::uuid
       FOR UPDATE OF b
     `
     if (rows.length === 0) {
       throw new NotFoundException({ error: { code: 'NOT_FOUND', message: 'Booking not found' } })
     }
-    const booking = rows[0]
+    return rows[0]
+  }
+
+  /**
+   * Writes the shipper's notice of an event that was appended without one (`withoutNotice`), from the booking as it is now: the
+   * `confirmed` notice is written when the Air Waybill is issued, so it can show the number. Once per event (the table's unique
+   * index); a repeat writes nothing.
+   */
+  async writeNotice(tx: Prisma.TransactionClient, bookingId: string, event: { id: string; event_type: string }): Promise<void> {
+    const existing = await tx.cargo_notice.findFirst({ where: { cargo_shipment_event_id: event.id }, select: { id: true } })
+    if (existing) return
+    await this.createNotice(tx, await this.noticeBooking(tx, bookingId), event.id, { bookingId, eventType: event.event_type }, simNow())
+  }
+
+  private async createNotice(
+    tx: Prisma.TransactionClient,
+    booking: NoticeBooking,
+    eventId: string,
+    input: Pick<AppendEventInput, 'bookingId' | 'eventType' | 'refundId' | 'airportCode'>,
+    now: Date,
+  ): Promise<void> {
+    const template = NOTICE_TEMPLATES[input.eventType]
+    if (!template) return
+    await tx.cargo_notice.create({
+      data: {
+        cargo_booking_id: input.bookingId,
+        cargo_shipment_event_id: eventId,
+        title: template.title,
+        message: template.message({
+          ref: booking.booking_ref,
+          refund: input.refundId ? `${booking.currency} ${Number(booking.quoted_charge).toFixed(2)}` : undefined,
+          airport: input.airportCode,
+          awb: formatAwb(booking.awb_number),
+          flightNumber: booking.flight_number,
+          departure: booking.dep_at && booking.origin_timezone ? localDeparture(booking.dep_at, booking.origin_timezone) : undefined,
+        }),
+        notified_at: now,
+      },
+    })
+  }
+
+  async appendEvent(tx: Prisma.TransactionClient, input: AppendEventInput) {
+    const now = simNow()
+    const booking = await this.noticeBooking(tx, input.bookingId)
 
     const latestEvent = await tx.cargo_shipment_event.findFirst({
       where: { cargo_booking_id: input.bookingId },
@@ -210,25 +252,7 @@ export class CargoEventsService {
         },
       })
 
-      const template = NOTICE_TEMPLATES[input.eventType]
-      if (template) {
-        await tx.cargo_notice.create({
-          data: {
-            cargo_booking_id: input.bookingId,
-            cargo_shipment_event_id: event.id,
-            title: template.title,
-            message: template.message({
-              ref: booking.booking_ref,
-              refund: input.refundId ? `${booking.currency} ${Number(booking.quoted_charge).toFixed(2)}` : undefined,
-              airport: input.airportCode,
-              awb: formatAwb(booking.awb_number),
-              flightNumber: booking.flight_number,
-              departure: booking.dep_at && booking.origin_timezone ? localDeparture(booking.dep_at, booking.origin_timezone) : undefined,
-            }),
-            notified_at: now,
-          },
-        })
-      }
+      if (!input.withoutNotice) await this.createNotice(tx, booking, event.id, input, now)
 
       return event
     } catch (err: unknown) {

@@ -36,6 +36,9 @@ const ACTION_ERRORS: Record<string, string> = {
   INVALID_STATUS: 'This case is already resolved or closed, so its owner can no longer be changed.',
   NOT_CASE_OWNER: 'Only the case owner or the supervisor can do this.',
   COMPENSATION_EXISTS: 'This case already has a compensation decision.',
+  COMPENSATION_NOT_PENDING: 'This compensation is no longer waiting for payment.',
+  PAYMENT_RETRY_FAILED: 'The payments team could not take the compensation yet. Try again later.',
+  PAYMENTS_UNAVAILABLE: 'Payments are not available right now. Try again later.',
 }
 
 function actionErrorText(message: string): string {
@@ -281,6 +284,11 @@ export function ComplaintsDashboard() {
       await api.sendCompensation(selected.id, { type: compTypeDraft, amount, reason: compReasonDraft.trim() })
       setCompReasonDraft('')
     })
+  }
+
+  async function handleRetryComp() {
+    if (!selected) return
+    await runAction(() => api.retryCompensation(selected.id))
   }
 
   async function handleCloseCase() {
@@ -581,6 +589,21 @@ export function ComplaintsDashboard() {
                       <span className="text-danger">Reason it failed: {selected.compensation.failureReason}</span>
                     )}
                     <span className="text-foreground">“{selected.compensation.reason}”</span>
+                    {selected.compensation.status === 'pending' && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || !supervisor}
+                          title={!supervisor ? 'Supervisor only' : undefined}
+                          onClick={() => void handleRetryComp()}
+                        >
+                          Retry payment
+                        </Button>
+                        <span className="text-xs text-muted-foreground">Sends it to the payments team again. It is never paid twice.</span>
+                      </div>
+                    )}
                     <span className="text-xs text-muted-foreground">A case has one compensation decision.</span>
                   </div>
                 ) : (

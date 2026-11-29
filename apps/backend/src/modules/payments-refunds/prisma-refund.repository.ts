@@ -158,37 +158,47 @@ export class PrismaRefundRepository implements RefundRepository {
     await this.db.$transaction(async (tx) => {
       if (mode === 'insert') await this.createRefund(tx, refund)
       else await this.changeRefund(tx, refund)
-      await tx.compensation_voucher.create({
-        data: {
-          id: voucher.id,
-          code: storedCode(voucher.code),
-          customer_id: voucher.customer_id,
-          amount: voucher.amount,
-          currency: voucher.currency,
-          status: voucher.status,
-          refund_id: voucher.refund_id,
-          case_compensation_id: voucher.case_compensation_id,
-          issued_at: voucher.issued_at,
-          expires_at: voucher.expires_at,
-          created_at: voucher.created_at,
-          updated_at: voucher.updated_at,
-        },
-      })
-      await writePostings(tx, [voucherIssuedPosting(voucher)])
-      await queueCustomerMessage(tx, {
-        type: 'voucher_issued',
-        sourceId: voucher.id,
-        customerId: voucher.customer_id,
-        at: voucher.issued_at,
-        placeholders: {
-          voucher_code: voucher.code,
-          amount: messageAmount(voucher.amount, voucher.currency),
-          expires_on: messageDate(voucher.expires_at),
-        },
-      })
+      await this.createVoucher(tx, voucher)
     })
     refund.reference = referenceOf(refund.id)
     return { refund, voucher }
+  }
+
+  async insertVoucher(voucher: VoucherRecord): Promise<VoucherRecord> {
+    await this.db.$transaction((tx) => this.createVoucher(tx, voucher))
+    return voucher
+  }
+
+  /** Writes a new voucher, its `voucher_issued` journal row and the customer's message, in the caller's transaction. */
+  private async createVoucher(tx: Prisma.TransactionClient, voucher: VoucherRecord): Promise<void> {
+    await tx.compensation_voucher.create({
+      data: {
+        id: voucher.id,
+        code: storedCode(voucher.code),
+        customer_id: voucher.customer_id,
+        amount: voucher.amount,
+        currency: voucher.currency,
+        status: voucher.status,
+        refund_id: voucher.refund_id,
+        case_compensation_id: voucher.case_compensation_id,
+        issued_at: voucher.issued_at,
+        expires_at: voucher.expires_at,
+        created_at: voucher.created_at,
+        updated_at: voucher.updated_at,
+      },
+    })
+    await writePostings(tx, [voucherIssuedPosting(voucher)])
+    await queueCustomerMessage(tx, {
+      type: 'voucher_issued',
+      sourceId: voucher.id,
+      customerId: voucher.customer_id,
+      at: voucher.issued_at,
+      placeholders: {
+        voucher_code: voucher.code,
+        amount: messageAmount(voucher.amount, voucher.currency),
+        expires_on: messageDate(voucher.expires_at),
+      },
+    })
   }
 
   /** Writes a new refund, and the `refund_line` and the line's `refunded_amount` that go with it. */
@@ -470,6 +480,22 @@ export class PrismaRefundRepository implements RefundRepository {
   async listVouchers(): Promise<VoucherRecord[]> {
     const rows = await this.db.compensation_voucher.findMany({ orderBy: { issued_at: 'desc' }, take: LIST_LIMIT, include: VOUCHER_INCLUDE })
     return rows.map((row) => this.toVoucher(row))
+  }
+
+  async findRefundByCaseCompensation(caseCompensationId: string): Promise<RefundRecord | undefined> {
+    if (!UUID.test(caseCompensationId)) return undefined
+    const row = await this.db.refund.findUnique({ where: { case_compensation_id: caseCompensationId }, include: REFUND_INCLUDE })
+    if (!row) return undefined
+    return this.toRecord(row, (await this.auditFor([row.id])).get(row.id) ?? [])
+  }
+
+  async findVoucherByCaseCompensation(caseCompensationId: string): Promise<VoucherRecord | undefined> {
+    if (!UUID.test(caseCompensationId)) return undefined
+    const row = await this.db.compensation_voucher.findUnique({
+      where: { case_compensation_id: caseCompensationId },
+      include: VOUCHER_INCLUDE,
+    })
+    return row ? this.toVoucher(row) : undefined
   }
 
   async findVoucherById(id: string): Promise<VoucherRecord | undefined> {

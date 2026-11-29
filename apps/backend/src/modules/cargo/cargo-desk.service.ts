@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { availableKg, chargeableKg, exceedsTolerance, formatAwb } from './cargo-calc'
-import { getAircraftCapacity, loadedBaggageKg, refundFailed, refundFull, seatsTakenOnFlight } from './cargo-deps'
+import { getAircraftCapacity, loadedBaggageKg, refundFailed, refundFull, releaseLivePayment, seatsTakenOnFlight } from './cargo-deps'
 import { CargoEventsService } from './cargo-events.service'
 import {
   BOOKING_WEIGHT_SELECT,
@@ -451,14 +451,24 @@ export class CargoDeskService {
           })
         }
         await this.events.assertTransition(tx, status, 'cancelled', 'staff')
-        const paymentId = requirePayment(booking.payment_id, status)
+        // A booked booking confirmed but not yet captured has no payment_id (the waybill comes at capture); any other cancel needs it.
+        const beforeWaybill = status === 'booked' && !booking.payment_id
+        const paymentId = beforeWaybill ? null : requirePayment(booking.payment_id, status)
         // A booking left needing a new flight because its flight was cancelled or diverted is refunded as a flight refund (5b's
         // `:flight` key); any other staff cancel, an offloaded booking included, is an ordinary cancel.
         const cause = booking.cargo_shipment_event[0]?.event_type
         const refundReason = status === 'rebook_required' && (cause === 'flight_cancelled' || cause === 'diverted') ? 'flight' : 'cancel'
         let refundResult: { refundId: string | undefined }
         try {
-          refundResult = await refundFull(tx, booking.booking_ref, paymentId, Number(booking.quoted_charge), refundReason)
+          // Before the waybill, Feature 5 voids the card (or refunds it if the capture landed meanwhile), found by the booking.
+          refundResult = paymentId
+            ? await refundFull(tx, booking.booking_ref, paymentId, Number(booking.quoted_charge), refundReason)
+            : await releaseLivePayment({
+                cargoBookingId: id,
+                bookingRef: booking.booking_ref,
+                amount: Number(booking.quoted_charge),
+                reason: 'cancel',
+              })
         } catch (e) {
           throw refundFailed('cancellation', e)
         }
