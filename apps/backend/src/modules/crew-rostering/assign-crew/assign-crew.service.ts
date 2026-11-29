@@ -539,8 +539,9 @@ export class AssignCrewService {
    * Picks the people for one pairing, seat by seat.
    *
    * A candidate must hold the seat's role, a licence valid through the last flight date,
-   * the fleet of every leg (police travel as passengers and are exempt), a current type
-   * rating if a pilot, enough rest either side of the pairing and room under the 28-day
+   * and, if a pilot, the fleet and a current type rating of every leg (cabin crew are trained
+   * on every type the airline flies, and police travel as passengers, so the aircraft does not
+   * matter for them), enough rest either side of the pairing and room under the 28-day
    * cap. Among those, a person is picked at random, a local-language speaker first for the
    * cabin when one is legal and free, and the police complement is always filled. With nobody
    * legal a seat stays empty, which is a real `NO_LEGAL_CREW` shortage. Only with `demoBreaks`
@@ -567,7 +568,7 @@ export class AssignCrewService {
     const eligible = (member: CrewDbRow, seat: SeatRole, strict = true): boolean => {
       if (member.role !== seat || chosen.has(member.id)) return false
       if (isoDate(member.licence_expires_on) < lastDate) return false
-      if (seat !== 'police' && models.some((model) => member.fleet_aircraft_type !== model)) return false
+      if (isPilot(seat) && models.some((model) => member.fleet_aircraft_type !== model)) return false
       if (isPilot(seat) && models.some((model) => !this.rated(member, model, lastDate))) return false
       // Not strict means everything but rest and hours: the dice may pick such a person, and the check then reports the break.
       if (!strict) return true
@@ -801,7 +802,8 @@ export class AssignCrewService {
           if (isoDate(member.licence_expires_on) < leg.serviceDate) {
             raise({ ...person, rule: 'LICENCE_EXPIRED', detail: `${name}'s licence expired on ${isoDate(member.licence_expires_on)}.` })
           }
-          if (row.role !== 'police' && member.fleet_aircraft_type !== leg.aircraftType) {
+          // Only pilots are tied to an aircraft type; cabin crew and police work on any of them.
+          if (isPilot(row.role) && member.fleet_aircraft_type !== leg.aircraftType) {
             raise({
               ...person,
               rule: 'WRONG_FLEET',
@@ -1035,10 +1037,10 @@ export class AssignCrewService {
 
   /* ── reads ──────────────────────────────────────────────────────────────── */
 
-  /** The aircraft models the pilots and cabin crew based at `base` fly (police are exempt from fleet). */
+  /** The aircraft models the pilots based at `base` fly (cabin crew and police work on any type). */
   private async fleetsAt(base: string, client: Prisma.TransactionClient = this.db): Promise<Set<string>> {
     const rows = await client.crew.findMany({
-      where: { deleted_at: null, base_airport: base, role: { not: 'police' } },
+      where: { deleted_at: null, base_airport: base, role: { in: ['captain', 'first_officer'] } },
       select: { fleet_aircraft_type: true },
       distinct: ['fleet_aircraft_type'],
     })

@@ -356,6 +356,46 @@ describe('AssignCrewService.evaluate police seats', () => {
   })
 })
 
+describe('AssignCrewService aircraft type', () => {
+  const RATED = new Date('2030-01-01T00:00:00Z')
+  const onA333 = (id: string, role: string) => ({
+    ...crew(id, role),
+    fleet_aircraft_type: 'A333',
+    crew_certification: [{ aircraft_type: 'A333', expires_on: RATED }],
+  })
+  const a333 = pairing([leg('1', '2026-09-15T01:00:00Z', '2026-09-15T07:00:00Z', { aircraftType: 'A333' })])
+
+  it('ties only pilots to the aircraft type: cabin crew and police on the A320 still crew an A333', () => {
+    const pool = [
+      crew('captain-320', 'captain'),
+      onA333('captain-333', 'captain'),
+      onA333('fo-333', 'first_officer'),
+      ...['1', '2', '3', '4'].map((id) => crew(`cabin-${id}`, 'cabin_crew')),
+      crew('police-1', 'police'),
+      crew('police-2', 'police'),
+    ]
+
+    const plan = internals(service()).planPairing(a333, pool, new Map(), { random: () => 0 })
+
+    expect(plan.captain.map((member) => member.id)).toEqual(['captain-333'])
+    expect(plan.first_officer.map((member) => member.id)).toEqual(['fo-333'])
+    expect(plan.cabin_crew).toHaveLength(4)
+    expect(plan.police).toHaveLength(2)
+  })
+
+  it('raises WRONG_FLEET for a pilot on another type, never for cabin crew', () => {
+    const evaluate = (...args: unknown[]) =>
+      (service() as unknown as { evaluate: (...a: unknown[]) => { rule: string; crewId: string | null }[] }).evaluate(...args)
+    const context = { defaults: LIMITS, countryRules: new Map(), airportCountry: new Map(), countryLanguages: new Map(), timeZone: 'UTC' }
+    const seat = (id: string, role: string) => ({ pairing_leg_id: '1', pairing_id: 'p-1', crew_id: id, role, crew: crew(id, role) })
+
+    const found = evaluate([a333], [seat('captain-320', 'captain'), seat('cabin-320', 'cabin_crew')], new Map(), context)
+    const wrongFleet = found.filter((item) => item.rule === 'WRONG_FLEET').map((item) => item.crewId)
+
+    expect(wrongFleet).toEqual(['captain-320'])
+  })
+})
+
 describe('AssignCrewService.check reads police seats from Feature 3', () => {
   it('asks only for international legs that have police on them', async () => {
     const asked: string[] = []

@@ -1351,7 +1351,8 @@ export class FixPublishService {
       eligible = `${shortName(member)} came off this seat and cannot cover it.`
     } else if (isoDate(member.licence_expires_on) < lastDate) {
       eligible = `Licence expires ${isoDate(member.licence_expires_on)}, before ${lastDate}.`
-    } else if (role !== 'police' && scope.some((leg) => leg.aircraftType !== member.fleet_aircraft_type)) {
+    } else if (isPilot && scope.some((leg) => leg.aircraftType !== member.fleet_aircraft_type)) {
+      // Only pilots are tied to an aircraft type; cabin crew and police work on any of them.
       eligible = `Flies the ${member.fleet_aircraft_type}, but this flight is a ${model}.`
     } else if (
       isPilot &&
