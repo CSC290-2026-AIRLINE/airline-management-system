@@ -729,7 +729,13 @@ describe('CustomerServiceService', () => {
         data: expect.objectContaining({ status: 'paid', payout_ref: 'VCH-ABCDE-FGHJK', failure_reason: null, result_at: NOW }),
       })
       expect(tx.case_event.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ event_type: 'compensation_result', actor_type: 'system', to_value: 'paid', is_internal: false }),
+        data: expect.objectContaining({
+          event_type: 'compensation_result',
+          actor_type: 'system',
+          to_value: 'paid',
+          note: 'Compensation paid (VCH-ABCDE-FGHJK)',
+          is_internal: false,
+        }),
       })
     })
 
@@ -810,7 +816,12 @@ describe('CustomerServiceService', () => {
         data: expect.objectContaining({ status: 'failed', payout_ref: null, failure_reason: 'REFUND_EXCEEDS_PAID', result_at: NOW }),
       })
       expect(tx.case_event.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ event_type: 'compensation_result', to_value: 'failed', is_internal: true }),
+        data: expect.objectContaining({
+          event_type: 'compensation_result',
+          to_value: 'failed',
+          note: 'Compensation payment failed: REFUND_EXCEEDS_PAID',
+          is_internal: true,
+        }),
       })
     })
 

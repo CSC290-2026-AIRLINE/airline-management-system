@@ -1015,7 +1015,7 @@ export class CustomerServiceService {
           event_type: 'compensation_result',
           actor_type: 'system',
           to_value: outcome.status,
-          note: paid ? outcome.payoutRef : outcome.failureReason,
+          note: paid ? `Compensation paid (${outcome.payoutRef})` : `Compensation payment failed: ${outcome.failureReason}`,
           // The complainant sees that it was paid; why a payout failed is for the supervisor.
           is_internal: !paid,
           occurred_at: now,
