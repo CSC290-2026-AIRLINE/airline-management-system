@@ -233,12 +233,13 @@ describe('FixPublishService cover rules', () => {
       fakeClock() as unknown as SimulationClock,
       noAuditLog as unknown as AdminConsoleService,
     )
-    const seoul = { ...leg, international: true, localLanguages: ['ko'] }
+    const seoul = { ...leg, international: true, destinationCountry: 'kr', localLanguages: ['ko'] }
+    const home = { ...leg, id: 'leg-home', international: true, destinationCountry: 'th', localLanguages: ['th'] }
     const officer = (id: string, languages: string[]) =>
       member({ id, first_name: id, role: 'police', languages, fleet_aircraft_type: 'A333', crew_certification: [] })
     const world = {
       pairings: [],
-      context: { defaults: limits, timeZone: 'Asia/Bangkok' },
+      context: { defaults: limits, timeZone: 'Asia/Bangkok', airportCountry: new Map([['BKK', 'th']]) },
       busy: new Map(),
       assignments: [],
       removed: new Map(),
@@ -251,11 +252,15 @@ describe('FixPublishService cover rules', () => {
     }
     internals.seatsToFill = () => 1
 
-    const set = internals.replacementSet({ mode: 'add', role: 'police', scope: [seoul], languages: [] }, world)
+    // Both legs of the round trip: the flight home lands in Thailand, whose language every officer at BKK speaks.
+    const set = internals.replacementSet({ mode: 'add', role: 'police', scope: [seoul, home], languages: [] }, world)
 
     expect(set.candidates.map((candidate) => candidate.member.id)).toEqual(['Mina', 'Anan', 'Boon'])
     expect(set.allowedCount).toBe(3)
     expect(set.instruction).toContain('Officers who speak KO are listed first.')
+
+    const homeOnly = internals.replacementSet({ mode: 'add', role: 'police', scope: [home], languages: [] }, world)
+    expect(homeOnly.instruction).not.toContain('listed first')
   })
 
   it('allows a free, rated captain', () => {

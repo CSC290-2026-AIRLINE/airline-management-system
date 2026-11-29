@@ -9,7 +9,7 @@ import { lockDraftRun } from '@backend/modules/crew-rostering/run-lock'
 import { cabinCrewFor, DEFAULT_SEATS_PER_CABIN_CREW, MIN_CABIN_CREW } from '@backend/modules/crew-rostering/cabin-crew'
 import { LOCAL_MISS_RATE, POLICE_SHORT_RATE, pickOne } from './random-pick'
 import { POLICE_SEATS, type PoliceSeatSource } from './police-seats'
-import { isoDate, isRestBetween, shortName } from '@backend/modules/crew-rostering/crew-format'
+import { abroadLanguages, isoDate, isRestBetween, shortName } from '@backend/modules/crew-rostering/crew-format'
 
 /**
  * Feature 8 · Step 3 — assign crew.
@@ -632,8 +632,9 @@ export class AssignCrewService {
     const policeWanted =
       demoBreaks && random() < POLICE_SHORT_RATE ? Math.max(0, limits.minPoliceInternational - 1) : limits.minPoliceInternational
     // Police fly as passengers, so the aircraft does not matter: a free officer who speaks a language of the destination goes
-    // first, and anyone free fills the rest. Speaking it is a preference, never a requirement.
-    const destinationLanguages = [...new Set(pairing.legs.filter((leg) => leg.international).flatMap((leg) => leg.localLanguages))]
+    // first, and anyone free fills the rest. Speaking it is a preference, never a requirement. The flight home is left out: a
+    // pairing ends at its base, so the country the last leg lands in is home, and everyone based there speaks its language.
+    const destinationLanguages = abroadLanguages(pairing.legs, last.destination === first.origin ? last.destinationCountry : undefined)
     const policeSpeakers = international ? pick('police', policeWanted, (member) => speaks(member.languages, destinationLanguages)) : []
     const police = international ? [...policeSpeakers, ...pick('police', policeWanted - policeSpeakers.length)] : []
 

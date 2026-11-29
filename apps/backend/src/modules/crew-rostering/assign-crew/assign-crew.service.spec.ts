@@ -155,6 +155,34 @@ describe('AssignCrewService auto-assign picks', () => {
     expect(plan.police[0].id).toBe('police-ja')
   })
 
+  it('does not count the flight home: on BKK-ICN-BKK the officer who speaks KO goes first, not everyone who speaks TH', () => {
+    const seoulAndBack = pairing([
+      leg('1', '2026-09-15T01:00:00Z', '2026-09-15T08:15:00Z', { destination: 'ICN', destinationCountry: 'kr', localLanguages: ['ko'] }),
+      leg('2', '2026-09-16T03:00:00Z', '2026-09-16T05:45:00Z', {
+        origin: 'ICN',
+        destination: 'BKK',
+        destinationCountry: 'th',
+        localLanguages: ['th'],
+      }),
+    ])
+    const officers = [
+      crew('police-a', 'police', ['th', 'en']),
+      crew('police-b', 'police', ['th', 'en']),
+      crew('police-ko', 'police', ['ko']),
+    ]
+    const plan = internals(service()).planPairing(
+      seoulAndBack,
+      [...pool.filter((member) => member.role !== 'police'), ...officers],
+      busy(),
+      {
+        random: always,
+      },
+    )
+
+    expect(plan.police).toHaveLength(2)
+    expect(plan.police[0].id).toBe('police-ko')
+  })
+
   it('still fills the police seats when nobody speaks the language', () => {
     const korea = pairing([leg('1', '2026-09-15T01:00:00Z', '2026-09-15T07:00:00Z', { localLanguages: ['ko'] })])
     const plan = internals(service()).planPairing(korea, pool, busy(), { random: always })

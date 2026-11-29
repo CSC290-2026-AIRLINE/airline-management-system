@@ -16,7 +16,7 @@ import {
   type RunPairing,
   type SeatRole,
 } from '@backend/modules/crew-rostering/assign-crew/assign-crew.service'
-import { isRestBetween, isoDate, shortName } from '@backend/modules/crew-rostering/crew-format'
+import { abroadLanguages, isRestBetween, isoDate, shortName } from '@backend/modules/crew-rostering/crew-format'
 import { RosteringErrorCode, rosteringError } from '@backend/modules/crew-rostering/rostering-error'
 import { lockDraftRun } from '@backend/modules/crew-rostering/run-lock'
 
@@ -1284,9 +1284,9 @@ export class FixPublishService {
     const scopeIds = new Set(plan.scope.map((leg) => leg.id))
     const taken = new Set(world.assignments.filter((item) => scopeIds.has(item.legId)).map((item) => item.crewId))
     // Police fly as passengers, so the aircraft does not matter, but one who speaks a language of the destination is offered
-    // first (and so picked by default). A preference, never a requirement: the others stay allowed.
-    const preferred =
-      role === 'police' ? [...new Set(plan.scope.filter((leg) => leg.international).flatMap((leg) => leg.localLanguages))] : []
+    // first (and so picked by default). A preference, never a requirement: the others stay allowed. A leg flying home to the
+    // base's country does not count, since every officer based there speaks its language.
+    const preferred = role === 'police' ? abroadLanguages(plan.scope, world.context.airportCountry.get(world.base)) : []
     const speaksPreferred = (candidate: ReplacementCandidateRow) =>
       preferred.some((language) => candidate.member.languages.includes(language))
     const candidates = world.pool
