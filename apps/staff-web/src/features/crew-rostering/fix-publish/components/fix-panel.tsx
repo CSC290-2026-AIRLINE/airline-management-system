@@ -397,6 +397,8 @@ function PairingFix({
   compact: boolean
 }) {
   const moved = changes.find((change) => change.pairingCode === item.pairingCode && change.type !== 'cancelled')
+  // Nothing moved by Feature 2 (a stricter rule did it, say): any flight of the duty can be moved, so each one opens.
+  const duty = moved ? [] : (item.flights ?? [])
   return (
     <div className="mt-5 rounded-xl border border-blue-200 bg-info-bg px-4 py-3.5">
       <p className="text-sm leading-relaxed text-blue-800">
@@ -412,6 +414,18 @@ function PairingFix({
             Reschedule {moved.flightNumber}
           </Button>
         )}
+        {onOpenFlight &&
+          duty.map((flight) => (
+            <Button
+              key={flight.flightId}
+              variant="outline"
+              className={`h-11 ${compact ? 'w-full' : 'px-6'}`}
+              disabled={isBusy}
+              onClick={() => onOpenFlight(flight.flightId)}
+            >
+              Open {flight.flightNumber}
+            </Button>
+          ))}
       </div>
     </div>
   )

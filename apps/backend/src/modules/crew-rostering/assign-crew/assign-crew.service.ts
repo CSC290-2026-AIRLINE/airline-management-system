@@ -630,7 +630,11 @@ export class AssignCrewService {
     const international = pairing.legs.some((leg) => leg.international)
     const policeWanted =
       demoBreaks && random() < POLICE_SHORT_RATE ? Math.max(0, limits.minPoliceInternational - 1) : limits.minPoliceInternational
-    const police = international ? pick('police', policeWanted) : []
+    // Police fly as passengers, so the aircraft does not matter: a free officer who speaks a language of the destination goes
+    // first, and anyone free fills the rest. Speaking it is a preference, never a requirement.
+    const destinationLanguages = [...new Set(pairing.legs.filter((leg) => leg.international).flatMap((leg) => leg.localLanguages))]
+    const policeSpeakers = international ? pick('police', policeWanted, (member) => speaks(member.languages, destinationLanguages)) : []
+    const police = international ? [...policeSpeakers, ...pick('police', policeWanted - policeSpeakers.length)] : []
 
     const plan: Record<SeatRole, CrewDbRow[]> = { captain, first_officer: firstOfficer, cabin_crew: cabin, police }
     for (const member of Object.values(plan).flat()) {

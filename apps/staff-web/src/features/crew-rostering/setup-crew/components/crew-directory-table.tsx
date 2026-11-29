@@ -3,12 +3,12 @@ import { formatHours, formatHoursCompact, formatLanguages, fullName, licenceWarn
 import type { CrewMember } from '../types/types'
 import { EmptyFaceIcon, RoleBadge } from '../../shared/ui'
 
-const COLUMNS = ['Name', 'Employee no.', 'Role', 'Base', 'Fleet', 'Languages', 'Hours (28 days)'] as const
+const COLUMNS = ['Name', 'Employee no.', 'Role', 'Base', 'Languages', 'Hours (28 days)'] as const
 
 /**
  * The crew directory.
  *
- * A real `<table>` from `lg`, where seven columns fit beside the sidebar. Below that it is a stack of
+ * A real `<table>` from `lg`, where six columns fit beside the sidebar. Below that it is a stack of
  * compact rows: a horizontally scrolling table on a phone hides data behind a swipe, and the name,
  * role and hours are what matter there. The table's header row stays when nobody matches, with the
  * empty state under it, so the page does not jump when a search finds nothing.
@@ -89,7 +89,6 @@ function CrewTableRow({ crew, onSelect }: { crew: CrewMember; onSelect: (crewId:
         <RoleBadge role={crew.role} />
       </td>
       <td className="px-4 py-4 whitespace-nowrap text-primary-text/80">{crew.base}</td>
-      <td className="px-4 py-4 whitespace-nowrap text-primary-text/80">{crew.fleet}</td>
       <td className="px-4 py-4 whitespace-nowrap text-primary-text/80">{formatLanguages(crew.languages)}</td>
       <td className={`px-4 py-4 whitespace-nowrap ${warning ? 'text-invalid' : 'text-primary-text/80'}`}>
         {formatHours(crew)}
@@ -116,7 +115,7 @@ function CrewListCard({ crew, onSelect }: { crew: CrewMember; onSelect: (crewId:
           {fullName(crew)} · {crew.employeeNo}
         </span>
         <span className={`text-xs leading-relaxed ${warning ? 'text-invalid' : 'text-primary-text/60'}`}>
-          {crew.role} · {crew.base} · {crew.fleet} · {formatLanguages(crew.languages)} · {formatHoursCompact(crew)}
+          {crew.role} · {crew.base} · {formatLanguages(crew.languages)} · {formatHoursCompact(crew)}
           {warning && ` · ${warning}`}
         </span>
       </button>

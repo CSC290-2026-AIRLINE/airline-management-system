@@ -19,7 +19,9 @@ import { parseWindowSearch } from '../../shared/window-search'
 import { draftRunWindow } from '../../shared/run-window'
 import type { NotCrewedPairing } from '../../shared/not-crewed-note'
 import { createFixPublishApi } from './api'
+import { covers } from './labels'
 import type {
+  Cancellation,
   FixBreak,
   FixOutcome,
   FixPublishData,
@@ -89,6 +91,8 @@ export interface FixPublishState {
   notCrewed: readonly NotCrewedPairing[]
   /** What Feature 2 changed on this roster's flights since they were paired, newest first. */
   flightChanges: readonly FlightChange[]
+  /** Cancelled flights taken off this roster's pairings, newest first. */
+  cancellations: readonly Cancellation[]
   /** The URL asked to open straight in the fix workspace. */
   startInFix: boolean
 }
@@ -127,6 +131,20 @@ export function useFixPublish(): FixPublishState {
   const [isBusy, setIsBusy] = useState(false)
   const [fixNotice, setFixNotice] = useState<string | null>(null)
   const [updateNote, setUpdateNote] = useState<string | null>(null)
+  // Rescheduling a flight or adding a crew profile happens in another tab. Coming back to this one re-checks the roster, so the
+  // new times and the new person are in the list without a reload. Never in the middle of an edit, which reloads by itself.
+  const [returnedAt, setReturnedAt] = useState(0)
+  const busyRef = useRef(false)
+  useEffect(() => {
+    busyRef.current = isBusy
+  }, [isBusy])
+  useEffect(() => {
+    const onShow = () => {
+      if (document.visibilityState === 'visible' && !busyRef.current) setReturnedAt(Date.now())
+    }
+    document.addEventListener('visibilitychange', onShow)
+    return () => document.removeEventListener('visibilitychange', onShow)
+  }, [])
 
   useEffect(() => {
     if (!signedIn || windowReady) return
@@ -162,7 +180,7 @@ export function useFixPublish(): FixPublishState {
     return () => {
       cancelled = true
     }
-  }, [getApi, signedIn, windowReady, params, runId])
+  }, [getApi, signedIn, windowReady, params, runId, returnedAt])
 
   const breaks = useMemo(() => [...(data?.breaks ?? [])].sort((a, b) => a.position - b.position), [data])
   const openBreaks = useMemo(() => breaks.filter((item) => item.resolution === undefined), [breaks])
@@ -270,7 +288,7 @@ export function useFixPublish(): FixPublishState {
         if (!answer || !('state' in answer)) return
         setFixNotice(null)
         setUpdateNote(null)
-        setSelectedId(answer.state.breaks.find((item) => item.legId === legId && item.resolution === undefined)?.id ?? null)
+        setSelectedId(answer.state.breaks.find((item) => covers(item, legId) && item.resolution === undefined)?.id ?? null)
       })
     },
     [data, edit, getApi, isBusy],
@@ -290,7 +308,7 @@ export function useFixPublish(): FixPublishState {
 
   const coverLeg = useCallback(
     (legId: string) => {
-      const item = openBreaks.find((open) => open.legId === legId)
+      const item = openBreaks.find((open) => covers(open, legId))
       if (item) setSelectedId(item.id)
     },
     [openBreaks],
@@ -383,6 +401,7 @@ export function useFixPublish(): FixPublishState {
     remainingPairings: data?.remainingPairings ?? 0,
     notCrewed: data?.notCrewed ?? [],
     flightChanges: data?.flightChanges ?? [],
+    cancellations: data?.cancellations ?? [],
     startInFix,
   }
 }

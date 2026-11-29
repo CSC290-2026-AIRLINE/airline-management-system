@@ -111,7 +111,12 @@ export interface FixBreak {
   pairingCode: string
   /** `pairing_leg.id`, which `LegAssignment.leg.legId` matches. */
   legId: string
+  /** Every leg the item covers: one, or each short leg of a pairing for an empty seat (one crew flies the whole pairing). */
+  legIds: readonly string[]
+  /** The flight, or `XX748 + XX758` for an item over several legs. */
   flightNumber: string
+  /** The flights to open in Flight Scheduling: the item's legs, or every flight of a duty that runs too long. */
+  flights?: readonly { flightId: string; flightNumber: string }[]
   /** `P-102 · FD511 BKK ➔ ICN` */
   context: string
   /** The red box: why the roster is not legal yet. */
@@ -174,6 +179,17 @@ export interface FixPublishData {
   notCrewed: NotCrewedPairing[]
   /** What Flight Scheduling (Feature 2) changed on this roster's flights after they were paired, newest first. */
   flightChanges: FlightChange[]
+  /** Flights Feature 2 cancelled that came off this roster's pairings, newest first. */
+  cancellations?: Cancellation[]
+}
+
+/** A cancelled flight taken off a pairing of the roster, as the system logged it. */
+export interface Cancellation {
+  occurredAt: string
+  /** `XX791 cancelled by Flight Scheduling, so pairing P-188 could no longer return to base and was taken out …` */
+  summary: string
+  /** The pairing was taken out: its other flights wait in Build pairings to be paired and crewed again. */
+  pairingRemoved: boolean
 }
 
 /** One Feature 2 change to a flight of the roster. A break on the same leg may be its result. */

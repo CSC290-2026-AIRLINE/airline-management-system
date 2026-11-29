@@ -92,6 +92,12 @@ export class CrewProfileDto implements CrewProfileInput {
   @IsOptional()
   @IsString({ message: 'phone must be a string' })
   phone: string | null = null
+
+  /** Create only, pilots only: the expiry of the type rating for the fleet, added with the profile. */
+  @BlankToNull()
+  @IsOptional()
+  @IsCalendarDate()
+  typeRatingExpiresOn: string | null = null
 }
 
 /** A type rating or mandatory certification on a crew profile. */

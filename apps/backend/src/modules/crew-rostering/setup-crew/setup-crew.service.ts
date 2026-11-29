@@ -117,6 +117,11 @@ export interface CrewProfileInput {
   dateOfBirth: string | null
   email: string | null
   phone: string | null
+  /**
+   * Create only, pilots only: when set, the profile is created with a type rating for its fleet that expires on this date.
+   * A pilot cannot be rostered without one, so a new pilot is usable the moment the profile exists. Ignored on an edit.
+   */
+  typeRatingExpiresOn?: string | null
 }
 
 export interface CertificationInput {
@@ -370,7 +375,28 @@ export class SetupCrewService {
         },
         tx,
       )
-      return row
+      const ratingExpiresOn = input.typeRatingExpiresOn ?? null
+      if (!PILOT_ROLES.includes(input.role) || ratingExpiresOn === null) return row
+
+      // A pilot is rostered only with a current type rating for the fleet, so it is added with the profile, in the same
+      // write, the same as Add certification would add it afterwards.
+      const rating = await tx.crew_certification.create({
+        data: { crew_id: row.id, name: `${fleet} type rating`, aircraft_type: fleet, expires_on: new Date(ratingExpiresOn) },
+        select: { id: true, name: true, aircraft_type: true, expires_on: true },
+      })
+      await writeRosteringAudit(
+        this.audit,
+        actorUserId,
+        {
+          action: 'create',
+          entityType: 'crew_certification',
+          entityId: rating.id,
+          summary: `Certification ${rating.name} added to crew ${row.id}`,
+          after: { name: rating.name, aircraftType: rating.aircraft_type, expiresOn: ratingExpiresOn },
+        },
+        tx,
+      )
+      return { ...row, crew_certification: [...row.crew_certification, rating] }
     })
 
     return (await this.memberRows([created]))[0]

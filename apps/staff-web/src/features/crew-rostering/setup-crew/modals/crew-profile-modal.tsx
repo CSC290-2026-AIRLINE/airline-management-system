@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { EMPTY_CREW_FORM, hasErrors, toCrewForm, validateCrewForm } from '../types/crew-form'
+import { EMPTY_CREW_FORM, hasErrors, isPilotRole, toCrewForm, validateCrewForm } from '../types/crew-form'
 import type { CrewFormErrors, CrewMember, CrewProfileInput } from '../types/types'
 import { ALL_ROLES } from '../types/types'
 import { BaseModalOverlay, Button, CloseIcon, DateField, InputField, MultiSelect, SelectDropdown } from '../../shared/ui'
@@ -10,6 +10,21 @@ import { BaseModalOverlay, Button, CloseIcon, DateField, InputField, MultiSelect
  * and the click would save the profile a second time.
  */
 const FORM_ID = 'crew-profile-form'
+
+/** `value` when it is one of `options`, otherwise the first option: what a select with that value shows. */
+function oneOf(value: string, options: readonly string[]): string {
+  return options.includes(value) ? value : (options[0] ?? value)
+}
+
+/** The type a new cabin crew member or police officer is held against, without a field for it: the A320, the main type. */
+function defaultAircraftType(types: readonly string[]): string {
+  return (
+    types.find((type) => type === EMPTY_CREW_FORM.fleet) ??
+    types.find((type) => type.startsWith('A320')) ??
+    types[0] ??
+    EMPTY_CREW_FORM.fleet
+  )
+}
 
 /** Small caps above each field, as the mockups draw the form. */
 const LABEL = 'text-[11px] font-semibold tracking-wider text-label uppercase'
@@ -30,6 +45,7 @@ export function CrewProfileModal({
   languages,
   suggestedEmployeeNo,
   takenNumbers,
+  saveError = null,
   onCancel,
   onSubmit,
 }: {
@@ -40,6 +56,8 @@ export function CrewProfileModal({
   languages: readonly { code: string; label: string }[]
   suggestedEmployeeNo: string
   takenNumbers: readonly string[]
+  /** Why the backend refused the last save. Shown beside the button, because the page notice is hidden behind the modal. */
+  saveError?: string | null
   onCancel: () => void
   onSubmit: (input: CrewProfileInput) => void | Promise<void>
 }) {
@@ -52,10 +70,20 @@ export function CrewProfileModal({
     setForm((current) => ({ ...current, [key]: value }))
   }
 
+  // A select whose value is not one of its options shows the first option but keeps the old value, so the form would send
+  // something the operator never saw (the seeded `A320-200` where this database calls the model `A320`). The value sent is
+  // the one on screen.
+  // The aircraft type is not shown as a "fleet": a new pilot picks it as the type rating they hold, anyone else new gets the
+  // default type, and an edit keeps what the profile has.
+  const fleet = mode === 'create' && !isPilotRole(form.role) ? defaultAircraftType(fleets) : oneOf(form.fleet, fleets)
+  const shown: CrewProfileInput = { ...form, base: oneOf(form.base, bases), fleet }
+  // A new pilot gets the type rating for the fleet with the profile; anyone else, or an edit, sends none.
+  const asksTypeRating = mode === 'create' && isPilotRole(shown.role)
+
   function handleSubmit() {
-    const found = validateCrewForm(form, takenNumbers)
+    const found = validateCrewForm(shown, takenNumbers, { requireTypeRating: mode === 'create' })
     setErrors(found)
-    if (!hasErrors(found)) onSubmit(form)
+    if (!hasErrors(found)) onSubmit(asksTypeRating ? shown : { ...shown, typeRatingExpiresOn: null })
   }
 
   return (
@@ -75,9 +103,16 @@ export function CrewProfileModal({
         </button>
       }
       footer={
-        <Button variant="primary" type="submit" form={FORM_ID} className="h-11 px-6">
-          {mode === 'create' ? 'Create profile' : 'Save changes'}
-        </Button>
+        <div className="flex w-full flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-end">
+          {saveError && (
+            <p role="alert" className="rounded-lg border border-invalid/30 bg-invalid/5 px-3.5 py-2.5 text-sm text-invalid sm:mr-auto">
+              Could not save · {saveError}
+            </p>
+          )}
+          <Button variant="primary" type="submit" form={FORM_ID} className="h-11 shrink-0 px-6">
+            {mode === 'create' ? 'Create profile' : 'Save changes'}
+          </Button>
+        </div>
       }
     >
       <p className="text-sm leading-relaxed text-primary-text/60">
@@ -137,17 +172,9 @@ export function CrewProfileModal({
           label="Base airport"
           labelClassName={LABEL}
           className="max-sm:order-5 max-sm:col-span-2"
-          value={form.base}
+          value={shown.base}
           options={bases.map((base) => ({ value: base, label: base }))}
           onChange={(event) => set('base', event.target.value)}
-        />
-        <SelectDropdown
-          label="Fleet (aircraft type)"
-          labelClassName={LABEL}
-          className="max-sm:order-7 max-sm:col-span-2"
-          value={form.fleet}
-          options={fleets.map((fleet) => ({ value: fleet, label: fleet }))}
-          onChange={(event) => set('fleet', event.target.value)}
         />
 
         <MultiSelect
@@ -178,6 +205,26 @@ export function CrewProfileModal({
           error={errors.licenceExpiresOn}
           onChange={(event) => set('licenceExpiresOn', event.target.value)}
         />
+        {asksTypeRating && (
+          <>
+            <SelectDropdown
+              label="Type rating aircraft"
+              labelClassName={LABEL}
+              className="max-sm:order-9"
+              value={shown.fleet}
+              options={fleets.map((type) => ({ value: type, label: type }))}
+              onChange={(event) => set('fleet', event.target.value)}
+            />
+            <DateField
+              label="Type rating expiry"
+              labelClassName={LABEL}
+              className="max-sm:order-9"
+              value={form.typeRatingExpiresOn ?? ''}
+              error={errors.typeRatingExpiresOn}
+              onChange={(event) => set('typeRatingExpiresOn', event.target.value || null)}
+            />
+          </>
+        )}
         <DateField
           label="Date of birth (optional)"
           labelClassName={LABEL}

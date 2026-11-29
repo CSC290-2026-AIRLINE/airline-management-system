@@ -145,6 +145,23 @@ describe('AssignCrewService auto-assign picks', () => {
     expect(plan.cabin_crew.map((member) => member.id)).toContain('cabin-5')
   })
 
+  it('puts police who speak a language of the destination on first, and fills up with anyone free', () => {
+    const officers = [crew('police-th', 'police', ['th']), crew('police-ja', 'police', ['ja', 'th']), crew('police-en', 'police', ['en'])]
+    const plan = internals(service()).planPairing(flight, [...pool.filter((member) => member.role !== 'police'), ...officers], busy(), {
+      random: always,
+    })
+
+    expect(plan.police).toHaveLength(2)
+    expect(plan.police[0].id).toBe('police-ja')
+  })
+
+  it('still fills the police seats when nobody speaks the language', () => {
+    const korea = pairing([leg('1', '2026-09-15T01:00:00Z', '2026-09-15T07:00:00Z', { localLanguages: ['ko'] })])
+    const plan = internals(service()).planPairing(korea, pool, busy(), { random: always })
+
+    expect(plan.police).toHaveLength(2)
+  })
+
   it('plants breaks only in demo mode', () => {
     const plan = internals(service()).planPairing(flight, pool, busy(), { demoBreaks: true, random: always })
 

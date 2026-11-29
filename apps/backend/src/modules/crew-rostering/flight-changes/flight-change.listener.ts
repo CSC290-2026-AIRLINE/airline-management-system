@@ -1,12 +1,13 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { AssignCrewService } from '@backend/modules/crew-rostering/assign-crew/assign-crew.service'
+import { BuildPairingService } from '@backend/modules/crew-rostering/build-pairing/build-pairing.service'
 import { FlightEventBus, type FlightStatusEvent } from '@backend/modules/flight-scheduling/operations/flight-event-bus'
 
 /**
  * The Feature 2 changes that can break a crewed roster: a new time (delay, reschedule), another aircraft (WRONG_FLEET), another
- * destination, or the flight gone. The rule check reads the flight's current times and aircraft, so re-checking is all that is needed.
- * A cancelled flight raises nothing yet: `rule_break.rule` has no code for it, and the schema belongs to the Database Team.
+ * destination, or the flight gone. The rule check reads the flight's current times and aircraft, so re-checking is all that is needed,
+ * except for a cancellation: the flight comes off its pairing first (`BuildPairingService.releaseCancelledFlights`).
  */
 export const RECHECK_EVENTS: ReadonlySet<string> = new Set([
   'flight.delayed',
@@ -33,6 +34,7 @@ export class FlightChangeListener implements OnModuleInit, OnModuleDestroy {
     private readonly bus: FlightEventBus,
     private readonly db: DbService,
     private readonly assignCrew: AssignCrewService,
+    private readonly buildPairing: BuildPairingService,
   ) {}
 
   onModuleInit(): void {
@@ -50,15 +52,23 @@ export class FlightChangeListener implements OnModuleInit, OnModuleDestroy {
       where: { flight_id: event.flight_id },
       select: { pairing: { select: { code: true, roster_run_pairing: { select: { roster_run_id: true } } } } },
     })
-    const runId = leg?.pairing.roster_run_pairing?.roster_run_id
-    if (!runId) return
+    if (!leg) return
+    // A cancelled flight is no longer work: it comes off its pairing (or takes the pairing out) before the run is judged again.
+    const release = async (): Promise<void> => {
+      if (event.type === 'flight.cancelled') await this.buildPairing.releaseCancelledFlights({ flightId: event.flight_id })
+    }
+    const runId = leg.pairing.roster_run_pairing?.roster_run_id
+    if (!runId) return release()
 
     const previous = this.running.get(runId) ?? Promise.resolve()
-    const next = previous.catch(() => undefined).then(() => this.assignCrew.check(runId))
+    const next = previous
+      .catch(() => undefined)
+      .then(release)
+      .then(() => this.assignCrew.check(runId))
     this.running.set(runId, next)
     try {
       await next
-      this.logger.log(`${event.type} on ${event.flight_number} (${leg?.pairing.code}): roster run ${runId} re-checked`)
+      this.logger.log(`${event.type} on ${event.flight_number} (${leg.pairing.code}): roster run ${runId} re-checked`)
     } finally {
       if (this.running.get(runId) === next) this.running.delete(runId)
     }

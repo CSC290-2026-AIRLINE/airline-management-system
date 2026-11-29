@@ -14,7 +14,7 @@ import type { ReactNode } from 'react'
 import { Button } from '../../shared/ui'
 import { useSimNow } from '../../shared/use-sim-now'
 import { formatTime } from '../../build-pairings/types/format'
-import { countryTag, dayMonth } from '../types/labels'
+import { countryTag, covers, dayMonth } from '../types/labels'
 import type { CrewMember, FixBreak, LegAssignment } from '../types/types'
 
 interface RosterTableProps {
@@ -33,7 +33,7 @@ interface RosterTableProps {
 type LegState = { kind: 'ok' } | { kind: 'uncovered' } | { kind: 'break'; label: string; subjectId?: string }
 
 function legState(legId: string, openBreaks: readonly FixBreak[]): LegState {
-  const open = openBreaks.filter((item) => item.legId === legId)
+  const open = openBreaks.filter((item) => covers(item, legId))
   if (open.length === 0) return { kind: 'ok' }
   if (open.some((item) => item.code === 'NO_LEGAL_CREW' || item.removed)) return { kind: 'uncovered' }
   const first = open[0]

@@ -171,6 +171,25 @@ export interface DeletePairingResult {
   releasedFlightNumbers: string[]
 }
 
+/**
+ * What happened to a pairing when Feature 2 cancelled one of its flights:
+ *  · `leg-removed`: the flights left still make a legal pairing, so it keeps its crew without the cancelled leg;
+ *  · `pairing-removed`: what is left cannot return to base (or breaks another pairing rule), so the pairing is taken out of
+ *    its roster run and its other flights go back to Build pairings, unpaired;
+ *  · `kept-flown`: what is left is not a legal pairing, but a leg has already flown, so the crew's work stays on record and
+ *    the pairing keeps its other legs. Ops arranges the crew's way home.
+ */
+export type CancelledLegResult = 'leg-removed' | 'pairing-removed' | 'kept-flown'
+
+export interface CancelledLegOutcome {
+  pairingCode: string
+  rosterRunId: string | null
+  result: CancelledLegResult
+  cancelledFlightNumbers: string[]
+  /** The pairing's other flights, unpaired again; only for `pairing-removed`. */
+  releasedFlightNumbers: string[]
+}
+
 /** A pairing in the window that was committed earlier, so Generate does not offer its flights again. */
 export interface CommittedPairingRow {
   code: string
@@ -212,6 +231,9 @@ const MIN_CONNECTION_MINUTES = 60
 
 /** Flights that will not be flown, or already have been, are never offered or paired. */
 const UNPAIRABLE_FLIGHT_STATUSES = ['cancelled', 'departed', 'arrived']
+
+/** Flights the crew already flew (or are flying): their work stays on the roster whatever happens to the rest of the pairing. */
+const FLOWN_FLIGHT_STATUSES = ['departed', 'arrived']
 
 /** Fallbacks for a missing `crew_setting` row; the migration seeds the same values. */
 const DEFAULT_LIMITS: PairingLimitsRow = {
@@ -587,6 +609,113 @@ export class BuildPairingService {
       releasedFlightIds: legs.map((leg) => leg.flight.id),
       releasedFlightNumbers: legs.map((leg) => leg.flight.flight_number),
     }
+  }
+
+  /**
+   * Takes the flights Feature 2 cancelled off the pairings that hold them: of one flight (the flight-change listener), or of
+   * every pairing in a roster run (Fix & publish, before its check, so a cancellation missed while the server was down is
+   * caught too).
+   *
+   * A cancelled flight is no longer work: no crew sit on it, and no rule is judged on it. The pairing is then judged again
+   * on the flights left, with the same checks commit runs. If they still make a legal pairing, it keeps its crew. If not
+   * (most often the cancelled leg was the way home), the pairing is taken out of its roster run, published or not, and its
+   * other flights go back to Build pairings to be paired and crewed again, unless one of them has already flown: that
+   * work stays on the roster, and Ops arranges the crew's way home. Each pairing changes in its own transaction under its
+   * run's lock, with one audit row by the system.
+   */
+  async releaseCancelledFlights(where: { flightId: string } | { rosterRunId: string }): Promise<CancelledLegOutcome[]> {
+    const legs = await this.db.pairing_leg.findMany({
+      where: {
+        flight: { status: 'cancelled' },
+        ...('flightId' in where
+          ? { flight_id: where.flightId }
+          : { pairing: { roster_run_pairing: { roster_run_id: where.rosterRunId } } }),
+      },
+      select: { pairing_id: true },
+    })
+    const outcomes: CancelledLegOutcome[] = []
+    for (const pairingId of [...new Set(legs.map((leg) => leg.pairing_id))]) {
+      const outcome = await this.releaseCancelledLegs(pairingId)
+      if (outcome) outcomes.push(outcome)
+    }
+    return outcomes
+  }
+
+  private async releaseCancelledLegs(pairingId: string): Promise<CancelledLegOutcome | null> {
+    const found = await this.db.pairing.findUnique({ where: { id: pairingId }, select: { base_airport: true } })
+    if (!found) return null
+    const context = await this.loadContext(found.base_airport)
+
+    return this.db.$transaction(async (tx) => {
+      const link = await tx.roster_run_pairing.findUnique({ where: { pairing_id: pairingId }, select: { roster_run_id: true } })
+      if (link) await tx.$queryRaw`SELECT id FROM roster_run WHERE id = ${link.roster_run_id}::uuid FOR UPDATE`
+      const row = await tx.pairing.findUnique({
+        where: { id: pairingId },
+        select: {
+          ...PAIRING_SELECT,
+          pairing_leg: { select: { id: true, added_by: true, flight: { select: { ...FLIGHT_SELECT, service_date: true, status: true } } } },
+        },
+      })
+      if (!row) return null
+      const sorted = [...row.pairing_leg].sort((a, b) => a.flight.dep_at.getTime() - b.flight.dep_at.getTime())
+      const cancelled = sorted.filter((leg) => leg.flight.status === 'cancelled')
+      if (cancelled.length === 0) return null
+      const rest = sorted.filter((leg) => leg.flight.status !== 'cancelled')
+
+      const restLegs = rest.map((leg): FlightLegRow => ({
+        ...this.toFlightFields(leg.flight),
+        flightId: leg.flight.id,
+        addedManually: leg.added_by === 'ops',
+      }))
+      const legal =
+        restLegs.length > 0 &&
+        this.evaluate(restLegs, row.base_airport, this.limitsFor(restLegs, context), context.timeZone).status === 'passed'
+      const flown = rest.some((leg) => FLOWN_FLIGHT_STATUSES.includes(leg.flight.status))
+      const result: CancelledLegResult = legal ? 'leg-removed' : flown ? 'kept-flown' : 'pairing-removed'
+
+      const cancelledNumbers = cancelled.map((leg) => leg.flight.flight_number)
+      const restNumbers = rest.map((leg) => leg.flight.flight_number)
+      if (result === 'pairing-removed') {
+        await this.withdrawFromRun(tx, pairingId)
+        await tx.pairing.delete({ where: { id: pairingId } })
+      } else {
+        const legIds = cancelled.map((leg) => leg.id)
+        await tx.rule_break.deleteMany({ where: { pairing_leg_id: { in: legIds } } })
+        await tx.pairing_leg_assignment.deleteMany({ where: { pairing_leg_id: { in: legIds } } })
+        await tx.pairing_leg.deleteMany({ where: { id: { in: legIds } } })
+        await tx.pairing.update({ where: { id: pairingId }, data: { updated_at: new Date() } })
+      }
+
+      const cancelledLabel = cancelledNumbers.join(', ')
+      await writeRosteringAudit(
+        this.audit,
+        undefined,
+        {
+          action: result === 'pairing-removed' ? 'delete' : 'update',
+          entityType: 'pairing',
+          entityId: pairingId,
+          summary:
+            result === 'pairing-removed'
+              ? `${cancelledLabel} cancelled by Flight Scheduling, so pairing ${row.code} could no longer return to base and was taken out of its roster run${
+                  restNumbers.length > 0 ? `; ${restNumbers.join(', ')} unpaired again` : ''
+                }`
+              : result === 'leg-removed'
+                ? `${cancelledLabel} cancelled by Flight Scheduling and taken off pairing ${row.code}, which still returns to base`
+                : `${cancelledLabel} cancelled by Flight Scheduling and taken off pairing ${row.code}; a leg had already flown, so the rest stays`,
+          before: { flights: sorted.map((leg) => leg.flight.flight_number), rosterRunId: link?.roster_run_id ?? null },
+          after: result === 'pairing-removed' ? undefined : { flights: restNumbers },
+        },
+        tx,
+      )
+
+      return {
+        pairingCode: row.code,
+        rosterRunId: link?.roster_run_id ?? null,
+        result,
+        cancelledFlightNumbers: cancelledNumbers,
+        releasedFlightNumbers: result === 'pairing-removed' ? restNumbers : [],
+      }
+    })
   }
 
   private async discardDrafts(params: BuildParams): Promise<{ deleted: number; kept: number }> {

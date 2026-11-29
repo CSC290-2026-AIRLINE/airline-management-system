@@ -1,9 +1,11 @@
 import type { DbService } from '@backend/db/db.service'
 import type { AssignCrewService } from '@backend/modules/crew-rostering/assign-crew/assign-crew.service'
+import type { BuildPairingService } from '@backend/modules/crew-rostering/build-pairing/build-pairing.service'
 import { FlightEventBus, type FlightStatusEvent } from '@backend/modules/flight-scheduling/operations/flight-event-bus'
 import { FlightChangeListener } from './flight-change.listener'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
+jest.mock('@backend/db/generated/prisma/client', () => ({ Prisma: { PrismaClientKnownRequestError: class extends Error {} } }))
 
 const event = (type: string, flightId = 'flight-1'): FlightStatusEvent =>
   ({ event_id: `e-${type}`, type, flight_id: flightId, flight_number: 'XX101' }) as FlightStatusEvent
@@ -18,10 +20,16 @@ function setup(options: { runId?: string | null } = {}) {
     },
   }
   const assignCrew = { check: jest.fn().mockResolvedValue(undefined) }
+  const buildPairing = { releaseCancelledFlights: jest.fn().mockResolvedValue([]) }
   const bus = new FlightEventBus()
-  const listener = new FlightChangeListener(bus, db as unknown as DbService, assignCrew as unknown as AssignCrewService)
+  const listener = new FlightChangeListener(
+    bus,
+    db as unknown as DbService,
+    assignCrew as unknown as AssignCrewService,
+    buildPairing as unknown as BuildPairingService,
+  )
   listener.onModuleInit()
-  return { bus, db, assignCrew, listener }
+  return { bus, db, assignCrew, buildPairing, listener }
 }
 
 describe('FlightChangeListener', () => {
@@ -35,6 +43,26 @@ describe('FlightChangeListener', () => {
       expect(assignCrew.check).toHaveBeenCalledWith('run-1')
     },
   )
+
+  it('takes a cancelled flight off its pairing before the run is re-checked', async () => {
+    const { bus, assignCrew, buildPairing } = setup()
+    const order: string[] = []
+    buildPairing.releaseCancelledFlights.mockImplementation(() => Promise.resolve(order.push('release')))
+    assignCrew.check.mockImplementation(() => Promise.resolve(order.push('check')))
+
+    await bus.publish(event('flight.cancelled'))
+
+    expect(buildPairing.releaseCancelledFlights).toHaveBeenCalledWith({ flightId: 'flight-1' })
+    expect(order).toEqual(['release', 'check'])
+  })
+
+  it('releases nothing for a delay, which only moves times', async () => {
+    const { bus, buildPairing } = setup()
+
+    await bus.publish(event('flight.delayed'))
+
+    expect(buildPairing.releaseCancelledFlights).not.toHaveBeenCalled()
+  })
 
   it('ignores events that cannot change a roster', async () => {
     const { bus, db, assignCrew } = setup()
