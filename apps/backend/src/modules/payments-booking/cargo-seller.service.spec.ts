@@ -10,10 +10,19 @@ jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 const payment = { id: 'pay-1', cargo_booking_id: 'cb-1', amount_total: 348.4, purchase_ref: 'cargo_booking:cb-1' } as PaymentRecord
 
 function setup() {
-  const payments = { registerSellerConfirmation: jest.fn(), registerSellerRelease: jest.fn(), registerSellerCaptured: jest.fn() }
-  const db = { cargo_booking: { findUnique: jest.fn().mockResolvedValue({ booking_ref: 'CG-7K3M9Q' }) } }
+  const payments = {
+    registerSellerConfirmation: jest.fn(),
+    registerSellerRelease: jest.fn(),
+    registerSellerCaptured: jest.fn(),
+    registerMaintenanceTask: jest.fn(),
+  }
+  const db = {
+    cargo_booking: { findUnique: jest.fn().mockResolvedValue({ booking_ref: 'CG-7K3M9Q' }) },
+    payment: { findMany: jest.fn().mockResolvedValue([]) },
+  }
   const cargo = {
-    confirmCargoBooking: jest.fn().mockResolvedValue({ bookingId: 'cb-1', awbNumber: '99900000420', idempotent: false }),
+    confirmCargoBooking: jest.fn().mockResolvedValue({ bookingId: 'cb-1', idempotent: false }),
+    issueAirWaybill: jest.fn().mockResolvedValue({ bookingId: 'cb-1', awbNumber: '99900000420', idempotent: false }),
     releaseCargoBooking: jest.fn().mockResolvedValue(true),
   }
   const seller = new CargoSellerService(
@@ -25,11 +34,37 @@ function setup() {
 }
 
 describe('CargoSellerService', () => {
-  it('registers itself as the seller of source feature 17 and leaves the Air Waybill to feature 17', () => {
+  it('registers itself as the seller of source feature 17, with the capture hook that issues the Air Waybill', () => {
     const { payments } = setup()
     expect(payments.registerSellerConfirmation).toHaveBeenCalledWith(17, expect.any(Function))
+    expect(payments.registerSellerCaptured).toHaveBeenCalledWith(17, expect.any(Function))
     expect(payments.registerSellerRelease).toHaveBeenCalledWith(17, expect.any(Function))
-    expect(payments.registerSellerCaptured).not.toHaveBeenCalled()
+    expect(payments.registerMaintenanceTask).toHaveBeenCalledWith(expect.any(Function))
+  })
+
+  it("asks feature 17 to issue the Air Waybill once the booking's own payment is captured", async () => {
+    const { seller, cargo } = setup()
+    await seller.issueAirWaybill({ ...payment, status: 'captured' })
+    expect(cargo.issueAirWaybill).toHaveBeenCalledWith('CG-7K3M9Q', 'pay-1')
+  })
+
+  it('issues no waybill for a payment that is not captured, or is not the booking payment', async () => {
+    const { seller, cargo } = setup()
+    await seller.issueAirWaybill({ ...payment, status: 'authorised' })
+    await seller.issueAirWaybill({ ...payment, status: 'captured', purchase_ref: 'cargo_extra:cb-1' })
+    expect(cargo.issueAirWaybill).not.toHaveBeenCalled()
+  })
+
+  it('the maintenance pass issues the waybills a captured payment is still missing, through feature 17', async () => {
+    const { seller, db, cargo } = setup()
+    db.payment.findMany.mockResolvedValue([
+      { id: 'pay-1', cargo_booking_payment_cargo_booking_idTocargo_booking: { booking_ref: 'CG-7K3M9Q' } },
+      { id: 'pay-2', cargo_booking_payment_cargo_booking_idTocargo_booking: { booking_ref: 'CG-NOTYET' } },
+    ])
+    cargo.issueAirWaybill.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('locked'))
+    await expect(seller.issueMissingAirWaybills()).resolves.toBe(1)
+    expect(cargo.issueAirWaybill).toHaveBeenCalledWith('CG-7K3M9Q', 'pay-1')
+    expect(cargo.issueAirWaybill).toHaveBeenCalledWith('CG-NOTYET', 'pay-2')
   })
 
   it("confirms through feature 17's confirmCargoBooking with the payment id and its total", async () => {

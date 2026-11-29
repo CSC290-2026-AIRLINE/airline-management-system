@@ -18,9 +18,11 @@ function statusOf(error: unknown): number | null {
  * Waybill; Feature 5 owns the money. They talk in process, through 17's `CargoBookingService`:
  *
  * - **Confirm.** Once the card is authorised, 5a calls `confirmCargoBooking(ref, paymentId, amount)`. In one transaction 17
- *   checks the hold and the amount, sets `payment_id` with the Air Waybill and appends `confirmed` (the move from `held` to
- *   `booked`, with the shipper's notice). A yes captures the card; a refusal (`HOLD_EXPIRED`, `PAYMENT_MISMATCH`, a booking
- *   that is no longer held) voids it.
+ *   checks the hold and the amount and appends `confirmed` (the move from `held` to `booked`). A yes captures the card; a
+ *   refusal (`HOLD_EXPIRED`, `PAYMENT_MISMATCH`, a booking that is no longer held) voids it.
+ * - **Capture.** The Air Waybill is issued at capture (decision 8): 5a calls `issueAirWaybill(ref, paymentId)`, which sets
+ *   `payment_id`, `awb_number` and `awb_issued_at` together and sends the shipper's "Booking confirmed" notice. It is safe to
+ *   repeat. If it fails the payment stays captured, and the maintenance pass issues the waybill later.
  * - **Release.** A payment that expired unpaid calls `releaseCargoBooking(ref)`, which ends the hold early with an `expired`
  *   event and its notice. A booking that has moved on is left alone.
  *
@@ -36,7 +38,9 @@ export class CargoSellerService {
     private readonly cargo: CargoBookingService,
   ) {
     this.payments.registerSellerConfirmation(17, (payment) => this.confirm(payment))
+    this.payments.registerSellerCaptured(17, (payment) => this.issueAirWaybill(payment))
     this.payments.registerSellerRelease(17, (payment) => this.release(payment))
+    this.payments.registerMaintenanceTask(() => this.issueMissingAirWaybills())
   }
 
   /** Feature 17 confirms the held booking and issues its Air Waybill, or says why not. A repeat for the same payment is a yes. */
@@ -54,6 +58,41 @@ export class CargoSellerService {
       }
       throw error
     }
+  }
+
+  /** Feature 17 issues the Air Waybill of a captured booking payment. A booking that already has it from this payment is left alone. */
+  async issueAirWaybill(payment: PaymentRecord): Promise<void> {
+    // Only the booking's own payment carries the waybill.
+    if (payment.status !== 'captured' || payment.purchase_ref !== `cargo_booking:${payment.cargo_booking_id}`) return
+    const ref = await this.referenceOf(payment)
+    if (ref) await this.cargo.issueAirWaybill(ref, payment.id)
+  }
+
+  /** The maintenance pass: a captured cargo payment whose waybill was not issued (the app stopped between) gets it now. */
+  async issueMissingAirWaybills(): Promise<number> {
+    const missing = await this.db.payment.findMany({
+      where: {
+        source_feature: 17,
+        status: 'captured',
+        purchase_ref: { startsWith: 'cargo_booking:' },
+        cargo_booking_payment_cargo_booking_idTocargo_booking: { awb_number: null },
+      },
+      take: 25,
+      select: { id: true, cargo_booking_payment_cargo_booking_idTocargo_booking: { select: { booking_ref: true } } },
+    })
+    let issued = 0
+    for (const row of missing) {
+      const ref = row.cargo_booking_payment_cargo_booking_idTocargo_booking?.booking_ref
+      if (!ref) continue
+      try {
+        await this.cargo.issueAirWaybill(ref, row.id)
+        issued += 1
+      } catch (error) {
+        this.logger.warn(`Cargo booking ${ref}: the Air Waybill could not be issued yet: ${String(error)}`)
+      }
+    }
+    if (issued > 0) this.logger.log(`Issued ${issued} Air Waybill(s) that were left over`)
+    return issued
   }
 
   /** A payment that expired unpaid: Feature 17 ends the hold early. */

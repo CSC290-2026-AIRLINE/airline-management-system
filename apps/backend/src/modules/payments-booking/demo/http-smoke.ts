@@ -14,6 +14,7 @@ import { LoyaltyAwardService } from '@backend/modules/loyalty/loyalty-award.serv
 import { BookingChargeAdapter } from '@backend/modules/payments-checkout/booking-charge.adapter'
 import { CargoRefundAdapter } from '@backend/modules/payments-refunds/cargo-refund.adapter'
 import { BookingRefundAdapter } from '@backend/modules/payments-refunds/booking-refund.adapter'
+import { CargoSellerService } from '../cargo-seller.service'
 
 /**
  * A smoke test of a flight booking's checkout (Feature 3 to Feature 5) against the real database, through the real routes:
@@ -428,7 +429,7 @@ async function main(): Promise<void> {
     assert.equal(issued.payment_id, cargoPayment.id)
     assert.match(issued.awb_number ?? '', /^999[0-9]{7}[0-6]$/)
     assert.equal(await statusOf(cargo.id), 'booked')
-    // Feature 17 confirmed it through its own method, so the shipper got its notice.
+    // Feature 17 confirmed it and issued the waybill at capture through its own methods, so the shipper got its notice.
     const confirmedNotices = await db.cargo_notice.findMany({ where: { cargo_booking_id: cargo.id }, select: { title: true } })
     assert.ok(confirmedNotices.some((notice) => notice.title === 'Booking confirmed'))
     step(`cargo: the shipper pays ${String(cargo.quoted_charge)}, 17 confirms it (notice sent), waybill ${issued.awb_number}, an invoice`)
@@ -461,6 +462,15 @@ async function main(): Promise<void> {
     )
     assert.equal((await db.payment.findUniqueOrThrow({ where: { id: cargoPayment.id } })).status, 'reversed')
     step('cargo: a re-weigh refunds the difference, the cancel refunds the rest once, and the payment is reversed')
+
+    /* The waybill is issued later when the app stopped between the capture and the waybill. */
+    const lost = await heldCargo()
+    const lostPay = await call(me.user_id, '/checkout', { cargo_booking_id: lost.id }, { 'idempotency-key': `bk-${tag}-g6` })
+    assert.equal(lostPay.body.status, 'captured')
+    await db.$executeRaw`UPDATE cargo_booking SET payment_id = NULL, awb_number = NULL, awb_issued_at = NULL WHERE id = ${lost.id}::uuid`
+    assert.ok((await app.get(CargoSellerService).issueMissingAirWaybills()) >= 1)
+    assert.match((await db.cargo_booking.findUniqueOrThrow({ where: { id: lost.id } })).awb_number ?? '', /^999[0-9]{7}[0-6]$/)
+    step('cargo: a captured payment whose waybill was lost gets it from the maintenance pass, through feature 17')
 
     const tooLate = await heldCargo(2)
     const cargoShort = await call(me.user_id, '/checkout', { cargo_booking_id: tooLate.id }, { 'idempotency-key': `bk-${tag}-g5` })
