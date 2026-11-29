@@ -458,19 +458,21 @@ async function main(): Promise<void> {
   quotesAtStart = quotesBefore
   console.log(`fare_quote rows before the run: ${quotesBefore}`)
 
-  // 1. Search prices every fare class with a quote from Feature 4.
+  // 1. Search prices every fare class through Feature 4's price-only call: it shows a price and saves no quote. The
+  // quote a booking keeps is made by the hold.
   let options: SearchOption[] = []
+  const priced = (fare: SearchFare) => !fare.unavailableReason && fare.pricePerPassenger > 0
   const searchOk = await check('search returns the smoke flights with priced fares', async () => {
     options = await searchSmokeFlights(fixtures)
     const missing = Object.values(fixtures.flights).filter((flight) => !options.some((option) => option.flightId === flight.id))
     assert(missing.length === 0, `${missing.length} smoke flight(s) are not in the search results.`)
-    const priced = options.flatMap((option) => option.cabins).filter((fare) => !fare.unavailableReason && fare.fareQuoteId)
-    assert(priced.length > 0, 'Every fare came back without a price.')
+    const fares = options.flatMap((option) => option.cabins).filter(priced)
+    assert(fares.length > 0, 'Every fare came back without a price.')
     const refused = options
       .flatMap((option) => option.cabins)
       .filter((fare) => fare.unavailableReason)
       .map((fare) => `${fare.fareClassCode} (${fare.unavailableReason})`)
-    return `${options.length} option(s), priced ${priced.map((fare) => fare.fareClassCode).join(', ')}, refused ${refused.join(', ')}`
+    return `${options.length} option(s), priced ${fares.map((fare) => fare.fareClassCode).join(', ')}, refused ${refused.join(', ')}`
   })
 
   if (!searchOk) {
@@ -479,106 +481,31 @@ async function main(): Promise<void> {
   }
 
   const optionFor = (flightId: string): SearchOption | undefined => options.find((option) => option.flightId === flightId)
-  const quoteKey = (flightId: string, code: string) => `${flightId}|${code}`
 
-  const quoteTotals = new Map<string, number>()
-  await check('the price in the search is the total of the fare quote', async () => {
-    const details: string[] = []
-    for (const option of options) {
-      for (const fare of option.cabins.filter((row) => row.fareQuoteId)) {
-        const quote = await prisma.fare_quote.findUnique({
-          where: { id: fare.fareQuoteId! },
-          select: { total_amount: true, currency: true, promo_code_id: true },
-        })
-        assert(Boolean(quote), `The quote ${fare.fareQuoteId} is not in the database.`)
-        const total = Number(quote!.total_amount)
-        assert(
-          Math.round(total * 100) === Math.round(fare.pricePerPassenger * 100),
-          `The search says ${fare.pricePerPassenger} for ${fare.fareClassCode} but the quote says ${total}.`,
-        )
-        assert(quote!.currency === fare.currency, `The currency of ${fare.fareClassCode} differs between the search and the quote.`)
-        quoteTotals.set(quoteKey(option.flightId, fare.fareClassCode), total)
-        details.push(`${fare.fareClassCode} ${money(total)}`)
-      }
-    }
-    return details.join(', ')
-  })
-
-  await check('a second search reuses the same quote', async () => {
+  await check('search saves no fare quote', async () => {
     const before = await prisma.fare_quote.count()
     const again = await searchSmokeFlights(fixtures)
     const after = await prisma.fare_quote.count()
-    const first = new Map(
-      options.flatMap((option) =>
-        option.cabins.filter((fare) => fare.fareQuoteId).map((fare) => [quoteKey(option.flightId, fare.fareClassCode), fare.fareQuoteId]),
-      ),
-    )
-    for (const option of again) {
-      for (const fare of option.cabins.filter((row) => row.fareQuoteId)) {
-        assert(
-          first.get(quoteKey(option.flightId, fare.fareClassCode)) === fare.fareQuoteId,
-          `The second search priced ${fare.fareClassCode} again.`,
-        )
-      }
-    }
-    assert(before === after, `The second search wrote ${after - before} new quote(s).`)
-    return `${after - before} new quote rows, the same quote ids`
+    const withId = [...options, ...again].flatMap((option) => option.cabins).filter((fare) => fare.fareQuoteId)
+    assert(withId.length === 0, `The search answered ${withId.length} fare(s) with a quote id.`)
+    assert(after === quotesAtStart && before === quotesAtStart, `The searches wrote ${after - quotesAtStart} quote row(s).`)
+    return 'two searches, 0 new quote rows'
   })
 
-  const yFare = optionFor(fixtures.flights.y.id)?.cabins.find((fare) => fare.fareClassCode === 'Y' && fare.fareQuoteId)
-  const qFare = optionFor(fixtures.flights.q.id)?.cabins.find((fare) => fare.fareClassCode === 'Q' && fare.fareQuoteId)
-  const businessFare = optionFor(fixtures.flights.business.id)?.cabins.find((fare) => fare.fareClassCode === 'J' && fare.fareQuoteId)
-  const yQuoteTotal = quoteTotals.get(quoteKey(fixtures.flights.y.id, 'Y')) ?? 0
-  const qQuoteTotal = quoteTotals.get(quoteKey(fixtures.flights.q.id, 'Q')) ?? 0
+  const yFare = optionFor(fixtures.flights.y.id)?.cabins.find((fare) => fare.fareClassCode === 'Y' && priced(fare))
+  const qFare = optionFor(fixtures.flights.q.id)?.cabins.find((fare) => fare.fareClassCode === 'Q' && priced(fare))
+  const businessFare = optionFor(fixtures.flights.business.id)?.cabins.find((fare) => fare.fareClassCode === 'J' && priced(fare))
+  const yQuoteTotal = yFare?.pricePerPassenger ?? 0
+  const qQuoteTotal = qFare?.pricePerPassenger ?? 0
   const seated = 2
-
-  await check('the seeded urgency pricing rule is applied to the Y quote', async () => {
-    assert(Boolean(yFare?.fareQuoteId), 'The Y class has no fare quote.')
-    const rule = await prisma.pricing_rule.findUnique({
-      where: { id: SMOKE_PRICING_RULE_ID },
-      select: {
-        rule_group: true,
-        min_days_out: true,
-        max_days_out: true,
-        adjustment_pct: true,
-        is_active: true,
-        deleted_at: true,
-      },
-    })
-    assert(Boolean(rule), `The smoke pricing rule ${SMOKE_PRICING_RULE_ID} is missing. Run npm run db:seed:f03 -w apps/backend.`)
-    assert(
-      rule!.rule_group === 'urgency' && rule!.min_days_out === 10 && rule!.max_days_out === 11,
-      'The smoke pricing rule does not match the 10-11 day urgency window.',
-    )
-    assert(rule!.is_active && rule!.deleted_at === null, 'The smoke pricing rule is inactive or deleted.')
-    const configuredRatePct = Number(rule!.adjustment_pct)
-    assert(configuredRatePct === 5, `The smoke pricing rule is ${configuredRatePct}%, not 5%.`)
-
-    const lines = await prisma.fare_quote_line.findMany({
-      where: { fare_quote_id: yFare!.fareQuoteId! },
-      select: { kind: true, source_id: true, rate_pct: true, amount: true },
-    })
-    const baseLine = lines.find((line) => line.kind === 'base')
-    const ruleLine = lines.find((line) => line.kind === 'rule' && line.source_id === SMOKE_PRICING_RULE_ID)
-    assert(Boolean(baseLine), 'The Y quote has no base-fare line.')
-    assert(Boolean(ruleLine), 'The Y quote has no line for the seeded urgency pricing rule.')
-    const appliedRatePct = Number(ruleLine!.rate_pct)
-    const appliedAmount = Number(ruleLine!.amount)
-    assert(appliedRatePct === 5, `The quote applies ${appliedRatePct}% instead of 5%.`)
-    const expectedAdjustment = Math.round(Number(baseLine!.amount) * 5) / 100
-    assert(
-      Math.round(appliedAmount * 100) === Math.round(expectedAdjustment * 100),
-      `The rule line is ${appliedAmount}, not ${expectedAdjustment}.`,
-    )
-    return `urgency +5% adds ${money(appliedAmount)} to the ${money(Number(baseLine!.amount))} base fare`
-  })
 
   // 2. Hold prices the party and refuses a total that does not match.
   let yReference = ''
-  const holdOk = await check('a hold costs the quote for every seated passenger', async () => {
+  let yHoldQuoteId = ''
+  const holdOk = await check('a hold costs the search price for every seated passenger, with its own quote', async () => {
     assert(Boolean(yFare), 'The Y class was not priced by the search.')
     const response = await api('/bookings', {
-      body: holdBody(fixtures, fixtures.flights.y.id, yFare!.fareClassId, yFare!.fareQuoteId, yQuoteTotal * seated),
+      body: holdBody(fixtures, fixtures.flights.y.id, yFare!.fareClassId, null, yQuoteTotal * seated),
       token: fixtures.token,
       headers: { 'idempotency-key': `smoke-y-${randomUUID()}` },
     })
@@ -600,8 +527,23 @@ async function main(): Promise<void> {
     })
     assert(coupons.length === seated, `The booking has ${coupons.length} coupon(s), not ${seated}.`)
     for (const coupon of coupons) {
-      assert(coupon.fare_quote_id === yFare!.fareQuoteId, 'A coupon carries no fare quote.')
+      assert(Boolean(coupon.fare_quote_id), 'A coupon carries no fare quote.')
+      const quote = await prisma.fare_quote.findUnique({
+        where: { id: coupon.fare_quote_id! },
+        select: { flight_id: true, fare_class_id: true, total_amount: true, currency: true },
+      })
+      assert(Boolean(quote), `The quote ${coupon.fare_quote_id} is not in the database.`)
+      assert(
+        quote!.flight_id === fixtures.flights.y.id && quote!.fare_class_id === yFare!.fareClassId,
+        'A coupon is quoted for another fare.',
+      )
+      assert(
+        Math.round(Number(quote!.total_amount) * 100) === Math.round(yQuoteTotal * 100),
+        'The hold quote differs from the search price.',
+      )
+      assert(quote!.currency === yFare!.currency, 'The hold quote is in another currency than the search.')
       assert(Math.round(Number(coupon.price_total) * 100) === Math.round(yQuoteTotal * 100), 'A coupon is not priced at the quote.')
+      yHoldQuoteId = coupon.fare_quote_id!
     }
     const sum = coupons.reduce((total, coupon) => total + Number(coupon.price_total), 0)
     assert(Math.round(sum * 100) === Math.round(expected * 100), `The coupons add up to ${sum}, not ${expected}.`)
@@ -614,11 +556,52 @@ async function main(): Promise<void> {
     return `reference ${yReference}, ${money(response.body.total)} = ${money(yQuoteTotal)} x ${seated}`
   })
 
+  await check('the seeded urgency pricing rule is applied to the Y quote', async () => {
+    assert(Boolean(yHoldQuoteId), 'The Y hold has no fare quote.')
+    const rule = await prisma.pricing_rule.findUnique({
+      where: { id: SMOKE_PRICING_RULE_ID },
+      select: {
+        rule_group: true,
+        min_days_out: true,
+        max_days_out: true,
+        adjustment_pct: true,
+        is_active: true,
+        deleted_at: true,
+      },
+    })
+    assert(Boolean(rule), `The smoke pricing rule ${SMOKE_PRICING_RULE_ID} is missing. Run npm run db:seed:f03 -w apps/backend.`)
+    assert(
+      rule!.rule_group === 'urgency' && rule!.min_days_out === 10 && rule!.max_days_out === 11,
+      'The smoke pricing rule does not match the 10-11 day urgency window.',
+    )
+    assert(rule!.is_active && rule!.deleted_at === null, 'The smoke pricing rule is inactive or deleted.')
+    const configuredRatePct = Number(rule!.adjustment_pct)
+    assert(configuredRatePct === 5, `The smoke pricing rule is ${configuredRatePct}%, not 5%.`)
+
+    const lines = await prisma.fare_quote_line.findMany({
+      where: { fare_quote_id: yHoldQuoteId },
+      select: { kind: true, source_id: true, rate_pct: true, amount: true },
+    })
+    const baseLine = lines.find((line) => line.kind === 'base')
+    const ruleLine = lines.find((line) => line.kind === 'rule' && line.source_id === SMOKE_PRICING_RULE_ID)
+    assert(Boolean(baseLine), 'The Y quote has no base-fare line.')
+    assert(Boolean(ruleLine), 'The Y quote has no line for the seeded urgency pricing rule.')
+    const appliedRatePct = Number(ruleLine!.rate_pct)
+    const appliedAmount = Number(ruleLine!.amount)
+    assert(appliedRatePct === 5, `The quote applies ${appliedRatePct}% instead of 5%.`)
+    const expectedAdjustment = Math.round(Number(baseLine!.amount) * 5) / 100
+    assert(
+      Math.round(appliedAmount * 100) === Math.round(expectedAdjustment * 100),
+      `The rule line is ${appliedAmount}, not ${expectedAdjustment}.`,
+    )
+    return `urgency +5% adds ${money(appliedAmount)} to the ${money(Number(baseLine!.amount))} base fare`
+  })
+
   await check('a business fare can be quoted, held and given business seats', async () => {
-    assert(Boolean(businessFare?.fareQuoteId), 'The J class was not priced for the business flight.')
+    assert(Boolean(businessFare), 'The J class was not priced for the business flight.')
     const expected = Math.round(businessFare!.pricePerPassenger * seated * 100) / 100
     const response = await api('/bookings', {
-      body: holdBody(fixtures, fixtures.flights.business.id, businessFare!.fareClassId, businessFare!.fareQuoteId, expected, undefined, {
+      body: holdBody(fixtures, fixtures.flights.business.id, businessFare!.fareClassId, null, expected, undefined, {
         cabin: 'business',
         seats: [
           { passengerId: fixtures.adultId, flightId: fixtures.flights.business.id, seatCode: '2A' },
@@ -645,8 +628,7 @@ async function main(): Promise<void> {
     })
     assert(coupons.length === seated, `The business booking has ${coupons.length} coupon(s), not ${seated}.`)
     for (const coupon of coupons) {
-      // A hold prices every passenger's actual seat, so the coupon carries the J quote of the seat it holds. That is a
-      // different row from the seat-less quote of the search, but it is the same class on the same flight.
+      // A hold prices every passenger's actual seat, so the coupon carries the J quote of the seat it holds.
       const quote = coupon.fare_quote_id
         ? await prisma.fare_quote.findUnique({
             where: { id: coupon.fare_quote_id },
@@ -685,7 +667,7 @@ async function main(): Promise<void> {
     const key = `smoke-bad-${randomUUID()}`
     const before = await prisma.booking.count({ where: { customer_id: fixtures.customerId } })
     const response = await api('/bookings', {
-      body: holdBody(fixtures, fixtures.flights.y.id, yFare!.fareClassId, yFare!.fareQuoteId, yQuoteTotal * seated + 1),
+      body: holdBody(fixtures, fixtures.flights.y.id, yFare!.fareClassId, null, yQuoteTotal * seated + 1),
       token: fixtures.token,
       headers: { 'idempotency-key': key },
     })
@@ -821,7 +803,7 @@ async function main(): Promise<void> {
   if (qFare) {
     await check('a non-refundable fare cancels for the whole price', async () => {
       const hold = await api('/bookings', {
-        body: holdBody(fixtures, fixtures.flights.q.id, qFare.fareClassId, qFare.fareQuoteId, qQuoteTotal * seated),
+        body: holdBody(fixtures, fixtures.flights.q.id, qFare.fareClassId, null, qQuoteTotal * seated),
         token: fixtures.token,
         headers: { 'idempotency-key': `smoke-q-${randomUUID()}` },
       })
@@ -848,7 +830,7 @@ async function main(): Promise<void> {
 
   // 5. The seat map prices every seat with the seat fee of its type.
   await check('the seat map prices every seat with its seat fee', async () => {
-    const response = await api(`/flights/${fixtures.flights.y.id}/seat-map`, { token: fixtures.token })
+    const response = await api(`/bookings/flights/${fixtures.flights.y.id}/seat-map`, { token: fixtures.token })
     assert(response.status === 200, `The seat map answered ${response.status}: ${JSON.stringify(response.body)}`)
 
     const seatFees = await prisma.seat_fee.findMany({ where: { deleted_at: null }, select: { cabin: true, seat_type: true, amount: true } })
