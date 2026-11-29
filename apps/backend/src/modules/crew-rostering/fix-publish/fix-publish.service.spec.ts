@@ -80,22 +80,12 @@ function setupPublish(
  * `swap` with the world and plan stubbed, and the transaction recorded. `resolvedUnderLock` is what the break looks like
  * when it is read again under the run lock: closed if another operator got there first.
  */
-function swapSetup(world: unknown, plan: unknown, options: { resolvedUnderLock?: boolean } = {}) {
-  const tx = {
-    $queryRaw: jest.fn().mockResolvedValue([]),
-    rule_break: { findUnique: jest.fn().mockResolvedValue({ resolved_at: options.resolvedUnderLock ? new Date() : null }) },
-    pairing_leg_assignment: { updateMany: jest.fn(), createMany: jest.fn() },
-  }
-  const db = { $transaction: jest.fn((write: (client: typeof tx) => Promise<unknown>) => write(tx)) }
-  const service = new FixPublishService(
-    db as unknown as DbService,
-    {} as AssignCrewService,
-    fakeAudit() as unknown as AuditService,
-    fakeClock() as unknown as SimulationClock,
-    noAuditLog as unknown as AdminConsoleService,
-  )
-  const internals = service as unknown as Record<'readBreak' | 'loadWorld' | 'planFor' | 'candidateFor', unknown>
-  jest.spyOn(internals as { readBreak: () => Promise<unknown> }, 'readBreak').mockResolvedValue({
+function swapSetup(
+  world: unknown,
+  plan: unknown,
+  options: { resolvedUnderLock?: boolean; named?: Record<string, unknown>; openSibling?: Record<string, unknown> } = {},
+) {
+  const named = {
     id: 'brk-1',
     roster_run_id: 'run-1',
     pairing_id: 'p-1',
@@ -105,11 +95,35 @@ function swapSetup(world: unknown, plan: unknown, options: { resolvedUnderLock?:
     crew_id: null,
     detail: 'x',
     resolved_at: null,
-  })
+    ...options.named,
+  }
+  const closedUnderLock = { ...named, resolved_at: options.resolvedUnderLock ? new Date() : named.resolved_at }
+  const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    rule_break: {
+      findUnique: jest.fn().mockResolvedValue(closedUnderLock),
+      findFirst: jest.fn().mockResolvedValue(options.resolvedUnderLock ? null : (options.openSibling ?? null)),
+    },
+    pairing_leg_assignment: { updateMany: jest.fn(), createMany: jest.fn() },
+  }
+  const db = {
+    rule_break: { findUnique: jest.fn().mockResolvedValue(named), findFirst: jest.fn().mockResolvedValue(options.openSibling ?? null) },
+    $transaction: jest.fn((write: (client: typeof tx) => Promise<unknown>) => write(tx)),
+  }
+  const audit = fakeAudit()
+  const service = new FixPublishService(
+    db as unknown as DbService,
+    {} as AssignCrewService,
+    audit as unknown as AuditService,
+    fakeClock() as unknown as SimulationClock,
+    noAuditLog as unknown as AdminConsoleService,
+  )
+  const internals = service as unknown as Record<'readBreak' | 'loadWorld' | 'planFor' | 'candidateFor', unknown>
+  jest.spyOn(internals as { readBreak: () => Promise<unknown> }, 'readBreak').mockResolvedValue(named)
   jest.spyOn(internals as { loadWorld: () => Promise<unknown> }, 'loadWorld').mockResolvedValue(world)
   jest.spyOn(internals as { planFor: () => unknown }, 'planFor').mockReturnValue(plan)
   jest.spyOn(service, 'check').mockResolvedValue({ breaks: [] } as never)
-  return { service, tx }
+  return { service, tx, db, audit }
 }
 
 describe('FixPublishService.publish', () => {
@@ -547,6 +561,7 @@ describe('FixPublishService.raiseSickCall', () => {
       {} as AssignCrewService,
       fakeAudit() as unknown as AuditService,
       { now: () => NOW } as unknown as SimulationClock,
+      noAuditLog as unknown as AdminConsoleService,
     )
     jest.spyOn(service, 'check').mockResolvedValue({} as never)
     return { service, tx }
@@ -615,6 +630,23 @@ describe('FixPublishService.seatsToFill', () => {
       },
     )
     expect(result.mode).toBe('replace-non-speaker')
+  })
+
+  it('offers no swap for too few police seats, since adding an officer needs one more seat', () => {
+    const leg = { id: 'leg-1', pairingId: 'p-1', cabinCrewRequired: 4, flightNumber: 'XX1' }
+    const planFor = (
+      service as unknown as { planFor: (row: unknown, world: unknown) => { mode: string; blockedNote?: string } }
+    ).planFor.bind(service)
+    const result = planFor(
+      { rule: 'POLICE_NO_SEAT', pairing_leg_id: 'leg-1', pairing_id: 'p-1' },
+      {
+        ...world([{ role: 'police' }, { role: 'police' }]),
+        legs: new Map([['leg-1', leg]]),
+        pairingById: new Map([['p-1', { id: 'p-1' }]]),
+      },
+    )
+    expect(result.mode).toBe('none')
+    expect(result.blockedNote).toContain('override')
   })
 
   it('counts the police a leg is short', () => {
@@ -950,6 +982,34 @@ describe('FixPublishService empty seats are per pairing', () => {
       ['brk-cabin_crew-leg-out', 'brk-cabin_crew-leg-back'],
       ['brk-overlap'],
     ])
+  })
+
+  it('sends a later pick on a grouped seat to a leg of it that is still short, once the first leg is full', async () => {
+    const plan = { mode: 'add', role: 'captain', scope: [back], languages: [] }
+    const closedAt = new Date('2027-01-01T00:00:00Z')
+    const { service, tx, audit } = swapSetup(world(), plan, {
+      named: { ...seat('captain', 'leg-out'), resolved_at: closedAt, resolution: 'fixed' },
+      openSibling: seat('captain', 'leg-back'),
+    })
+
+    const outcome = await service.swap('brk-captain-leg-out', 'cap-new', 'user-1')
+
+    expect(tx.pairing_leg_assignment.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ pairing_leg_id: 'leg-back', crew_id: 'cap-new', role: 'captain' })],
+    })
+    expect(audit.write).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'brk-captain-leg-back' }), tx)
+    // The sibling is still open in the stub, so the item is not reported closed and the next pick can follow.
+    expect(outcome.closed).toBe(false)
+  })
+
+  it('still refuses a grouped seat once every leg of it is closed', async () => {
+    const plan = { mode: 'add', role: 'captain', scope: [back], languages: [] }
+    const { service, tx } = swapSetup(world(), plan, {
+      named: { ...seat('captain', 'leg-out'), resolved_at: new Date('2027-01-01T00:00:00Z'), resolution: 'fixed' },
+    })
+
+    await expect(service.swap('brk-captain-leg-out', 'cap-new', 'user-1')).rejects.toThrow('already closed')
+    expect(tx.pairing_leg_assignment.createMany).not.toHaveBeenCalled()
   })
 
   it('puts the person on every short leg in one swap', async () => {

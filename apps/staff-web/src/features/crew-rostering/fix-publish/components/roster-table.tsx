@@ -62,7 +62,7 @@ export function RosterTable({ assignments, openBreaks, updated, onSickCall, onFi
           </h2>
           <p className="mt-1.5 hidden text-sm leading-relaxed text-primary-text/60 lg:block">
             This roster is live. A sick call, a swap, or a delay or aircraft change from Flight Scheduling is re-checked against every rule.
-            A cancelled flight is not flagged yet.
+            A cancelled flight comes off its pairing, and a note on this page names it.
           </p>
           <p className="mt-1 text-xs text-primary-text/55 lg:hidden">Use Sick call on a leg to remove someone from it.</p>
         </>

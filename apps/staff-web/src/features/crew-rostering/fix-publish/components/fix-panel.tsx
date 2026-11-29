@@ -396,7 +396,14 @@ function PairingFix({
   isBusy: boolean
   compact: boolean
 }) {
-  const moved = changes.find((change) => change.pairingCode === item.pairingCode && change.type !== 'cancelled')
+  // Only a change to when a flight of this duty leaves can make the duty longer; an aircraft change or a diversion, or a change
+  // on another day of the pairing, did not, and naming it would send Ops to the wrong flight.
+  const moved = changes.find(
+    (change) =>
+      change.pairingCode === item.pairingCode &&
+      (change.type === 'delayed' || change.type === 'rescheduled') &&
+      (item.flights?.some((flight) => flight.flightId === change.flightId) ?? true),
+  )
   // Nothing moved by Feature 2 (a stricter rule did it, say): any flight of the duty can be moved, so each one opens.
   const duty = moved ? [] : (item.flights ?? [])
   return (

@@ -39,6 +39,13 @@ describe('buildChains', () => {
     expect(ids(buildChains([outbound, onward, icnHome], rules()))).toEqual([['out', 'onward', 'icn-home']])
   })
 
+  it('finds the day trip even when an earlier connection opens more multi-day returns than the search keeps', () => {
+    const toIcn = flight('to-icn', 'NRT', 'ICN', 7, 9)
+    // 30 next-day returns from ICN, all reached through the connection that leaves before the direct return home.
+    const icnReturns = Array.from({ length: 30 }, (_, index) => flight(`icn-${index}`, 'ICN', 'BKK', 30 + index, 35 + index))
+    expect(ids(buildChains([outbound, toIcn, home, ...icnReturns], rules()))[0]).toEqual(['out', 'home'])
+  })
+
   it('still offers a seed that cannot close, as far as its flights go, so it shows as Invalid', () => {
     expect(ids(buildChains([outbound, onward], rules()))).toEqual([['out', 'onward']])
   })

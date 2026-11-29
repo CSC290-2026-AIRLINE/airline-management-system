@@ -44,7 +44,10 @@ export interface ChainRules<F extends ChainFlight> {
 /** Longest chain the search tries: 4 flights a duty for 3 days, with room to spare. */
 const MAX_LEGS = 16
 
-/** Chains kept per seed. Enough to choose from; the search stops looking once it has these. */
+/**
+ * Chains kept per seed. Enough to choose from; the search stops looking once it has these. The search grows the chain that
+ * lands soonest first, so the ones kept are the ones home earliest, not whichever a deep branch reached first.
+ */
 const MAX_OPTIONS = 24
 
 /** Chains visited per seed, so a window with many connections stays quick. */
@@ -75,21 +78,24 @@ export function buildChains<F extends ChainFlight>(free: readonly F[], rules: Ch
     )
   }
 
-  /** The legal chains from `seed` over flights nobody has yet, best first. */
+  /**
+   * The legal chains from `seed` over flights nobody has yet, best first. Best-first by `better`: a chain only lands later as it
+   * grows, so chains are closed in the order they get home, and a day trip is found before the three-day trips behind it.
+   */
   const legalChains = (seed: F, used: ReadonlySet<string>): F[][] => {
     const found: F[][] = []
-    let visited = 0
-    const walk = (chain: F[]): void => {
-      if (found.length >= MAX_OPTIONS || visited >= SEARCH_BUDGET) return
-      visited += 1
+    const open = new ChainQueue<F>()
+    open.push([seed])
+    for (let visited = 0; visited < SEARCH_BUDGET && found.length < MAX_OPTIONS; visited += 1) {
+      const chain = open.pop()
+      if (!chain) break
       if (chain[chain.length - 1].route.destination === rules.base) {
-        if (rules.isLegal(chain)) found.push([...chain])
-        return
+        if (rules.isLegal(chain)) found.push(chain)
+        continue
       }
-      if (chain.length >= MAX_LEGS || !rules.canGrow(chain)) return
-      for (const flight of next(chain, used)) walk([...chain, flight])
+      if (chain.length >= MAX_LEGS || !rules.canGrow(chain)) continue
+      for (const flight of next(chain, used)) open.push([...chain, flight])
     }
-    walk([seed])
     return found.sort(better)
   }
 
@@ -138,7 +144,42 @@ export function buildChains<F extends ChainFlight>(free: readonly F[], rules: Ch
   return chains.sort((a, b) => byTime(a[0], b[0]))
 }
 
-/** Home earliest first, then fewer legs, then the earlier flights. */
+/** A binary min-heap of chains ordered by `better`, for the best-first search. */
+class ChainQueue<F extends ChainFlight> {
+  private readonly items: F[][] = []
+
+  push(chain: F[]): void {
+    const items = this.items
+    items.push(chain)
+    for (let index = items.length - 1; index > 0;) {
+      const parent = (index - 1) >> 1
+      if (better(items[index], items[parent]) >= 0) break
+      ;[items[index], items[parent]] = [items[parent], items[index]]
+      index = parent
+    }
+  }
+
+  pop(): F[] | undefined {
+    const items = this.items
+    const top = items[0]
+    const last = items.pop()
+    if (items.length === 0 || !last) return top
+    items[0] = last
+    for (let index = 0; ;) {
+      const left = index * 2 + 1
+      const right = left + 1
+      let least = index
+      if (left < items.length && better(items[left], items[least]) < 0) least = left
+      if (right < items.length && better(items[right], items[least]) < 0) least = right
+      if (least === index) break
+      ;[items[index], items[least]] = [items[least], items[index]]
+      index = least
+    }
+    return top
+  }
+}
+
+/** Home earliest first, then fewer legs, then the earlier flights. On a chain still growing, "home" is where it last landed. */
 function better(a: readonly ChainFlight[], b: readonly ChainFlight[]): number {
   const home = a[a.length - 1].arr_at.getTime() - b[b.length - 1].arr_at.getTime()
   if (home !== 0) return home

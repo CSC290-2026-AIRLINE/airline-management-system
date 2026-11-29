@@ -74,8 +74,9 @@ export function CrewProfileModal({
   // something the operator never saw (the seeded `A320-200` where this database calls the model `A320`). The value sent is
   // the one on screen.
   // The aircraft type is not shown as a "fleet": a new pilot picks it as the type rating they hold, anyone else new gets the
-  // default type, and an edit keeps what the profile has.
-  const fleet = mode === 'create' && !isPilotRole(form.role) ? defaultAircraftType(fleets) : oneOf(form.fleet, fleets)
+  // default type, and an edit keeps what the profile has. An edit shows no type field, so it sends the stored type unchanged:
+  // swapping in the first option would move a pilot off the type they are rated on without anyone seeing it.
+  const fleet = mode === 'edit' ? form.fleet : isPilotRole(form.role) ? oneOf(form.fleet, fleets) : defaultAircraftType(fleets)
   const shown: CrewProfileInput = { ...form, base: oneOf(form.base, bases), fleet }
   // A new pilot gets the type rating for the fleet with the profile; anyone else, or an edit, sends none.
   const asksTypeRating = mode === 'create' && isPilotRole(shown.role)

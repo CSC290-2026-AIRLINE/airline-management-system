@@ -492,8 +492,9 @@ export class FixPublishService {
    * duties. The break closes only if the re-check says its rule now passes.
    */
   async swap(breakId: string, replacementId: string, actorUserId: string | undefined): Promise<FixOutcome> {
-    const brk = await this.readBreak(breakId)
-    if (brk.resolved_at !== null) throw new ConflictException('This item is already closed')
+    const named = await this.readBreak(breakId)
+    const brk = await this.openBreakFor(this.db, named)
+    if (!brk) throw new ConflictException('This item is already closed')
 
     const world = await this.loadWorld(this.db, brk.roster_run_id)
     const plan = this.planFor(brk, world)
@@ -511,7 +512,11 @@ export class FixPublishService {
     const fullName = `${chosen.first_name} ${chosen.last_name}`
 
     const actor = await this.audit.resolveActor(actorUserId)
-    const { names: outgoing, role } = await this.db
+    const {
+      names: outgoing,
+      role,
+      actedOn,
+    } = await this.db
       .$transaction(async (tx) => {
         // Run first, then crew: publish takes the run lock alone, so the two can never wait on each other in a circle.
         await tx.$queryRaw`SELECT id FROM roster_run WHERE id = ${brk.roster_run_id}::uuid FOR UPDATE`
@@ -519,8 +524,8 @@ export class FixPublishService {
 
         // Everything read before the lock may be stale: another operator can have fixed this break, or filled the seat,
         // while this one was choosing. Read both again now that nobody else can write to the run.
-        const current = await tx.rule_break.findUnique({ where: { id: breakId }, select: { resolved_at: true } })
-        if (!current || current.resolved_at !== null) throw new ConflictException(CLOSED_MEANWHILE)
+        const current = await this.openBreakFor(tx, brk)
+        if (!current) throw new ConflictException(CLOSED_MEANWHILE)
 
         const fresh = await this.loadWorld(tx, brk.roster_run_id)
         const freshPlan = this.planFor(brk, fresh)
@@ -559,12 +564,12 @@ export class FixPublishService {
         await this.writeAudit(tx, actor, {
           action: 'update',
           entityType: 'rule_break',
-          entityId: breakId,
+          entityId: current.id,
           summary,
-          before: { rule: brk.rule, detail: brk.detail, crew: left.map((member) => member.id) },
+          before: { rule: current.rule, detail: current.detail, crew: left.map((member) => member.id) },
           after: { resolution: 'swap', short: CLOSED_VERB[role], crew: chosen.id, role, legs: scopeIds },
         })
-        return { names, role }
+        return { names, role, actedOn: current }
       })
       .catch((error: unknown) => {
         // A seat with a unique index (one captain, one first officer) filled by a write this lock did not cover.
@@ -573,7 +578,8 @@ export class FixPublishService {
       })
 
     const state = await this.check(brk.roster_run_id)
-    const closed = state.breaks.find((item) => item.id === breakId)?.resolution !== undefined
+    // A grouped empty seat is closed only once every leg of it is: until then the item stays open for the next pick.
+    const closed = (await this.openBreakFor(this.db, actedOn)) === null
     const replaced = outgoing.length > 0 ? `replaced ${outgoing.join(', ')}` : 'added'
     return {
       closed,
@@ -1097,8 +1103,9 @@ export class FixPublishService {
   private requiredAction(row: BreakDbRow, plan: Plan, subject: CrewDbRow | undefined, leg: Leg | undefined, seats: number): string {
     switch (row.rule) {
       case 'POLICE_MIN':
-      case 'POLICE_NO_SEAT':
         return `Add ${seats} police ${seats === 1 ? 'officer' : 'officers'}`
+      case 'POLICE_NO_SEAT':
+        return 'Find the police a front aisle seat, then override with a reason'
       case 'NO_LOCAL_CREW':
         return plan.languages.length > 0
           ? `Add 1 cabin crew who speaks ${plan.languages.join(' or ').toUpperCase()}`
@@ -1152,7 +1159,13 @@ export class FixPublishService {
       const short = limits ? pairing.legs.filter((item) => this.seatGap(role, item, limits, world) > 0) : []
       return { mode: 'add', role, scope: short.length > 0 ? short : [leg], languages: [] }
     }
-    if (row.rule === 'POLICE_MIN' || row.rule === 'POLICE_NO_SEAT') return { mode: 'add', role: 'police', scope: [leg], languages: [] }
+    if (row.rule === 'POLICE_MIN') return { mode: 'add', role: 'police', scope: [leg], languages: [] }
+    if (row.rule === 'POLICE_NO_SEAT') {
+      // Adding an officer needs one more seat, and Feature 3 owns the seats, so no swap here can close this.
+      return none(
+        'There are fewer free front aisle seats than police on this flight, and no crew swap frees a seat. Arrange the seats with Seat & Booking, then close this item with an override and say where the police sit. It also closes by itself on re-check once enough seats are free.',
+      )
+    }
 
     if (row.rule === 'NO_LOCAL_CREW') {
       if (leg.localLanguages.length === 0) {
@@ -1564,6 +1577,22 @@ export class FixPublishService {
       trail.set(row.entity_id, { summary: row.summary ?? 'Swapped', short: after.short ?? 'swapped' })
     }
     return trail
+  }
+
+  /**
+   * The open break a swap acts on, or `null` when there is none. A grouped empty-seat item is named by its first leg's break,
+   * which closes as soon as that leg is full while other legs of the pairing can still be short of the same role. A later
+   * swap on the same item then goes to a break of the group that is still open, instead of being refused.
+   */
+  private async openBreakFor(client: Prisma.TransactionClient, row: BreakDbRow): Promise<BreakDbRow | null> {
+    const current = await client.rule_break.findUnique({ where: { id: row.id }, select: BREAK_SELECT })
+    if (current && current.resolved_at === null) return current
+    if (row.rule !== 'NO_LEGAL_CREW' || !row.role) return null
+    return client.rule_break.findFirst({
+      where: { roster_run_id: row.roster_run_id, pairing_id: row.pairing_id, rule: 'NO_LEGAL_CREW', role: row.role, resolved_at: null },
+      select: BREAK_SELECT,
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+    })
   }
 
   private async readBreak(breakId: string): Promise<BreakDbRow> {

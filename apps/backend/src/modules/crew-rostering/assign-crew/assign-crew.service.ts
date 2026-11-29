@@ -667,10 +667,12 @@ export class AssignCrewService {
     const out = new Map<string, number>()
     if (!this.policeSeats) return out
     const withPolice = new Set(assignments.filter((row) => row.role === 'police').map((row) => row.pairing_leg_id))
-    for (const leg of pairings.flatMap((pairing) => pairing.legs)) {
-      if (!leg.international || !withPolice.has(leg.id)) continue
-      const free = await this.policeSeats.freeSeats(leg.flightId)
-      if (free !== null) out.set(leg.id, free)
+    const legs = pairings.flatMap((pairing) => pairing.legs).filter((leg) => leg.international && withPolice.has(leg.id))
+    if (!legs.length) return out
+    const free = await this.policeSeats.freeSeats(legs.map((leg) => leg.flightId))
+    for (const leg of legs) {
+      const seats = free.get(leg.flightId)
+      if (seats !== undefined) out.set(leg.id, seats)
     }
     return out
   }

@@ -432,9 +432,9 @@ describe('AssignCrewService.check reads police seats from Feature 3', () => {
       fakeClock() as unknown as SimulationClock,
       fakeAudit() as unknown as AuditService,
       {
-        freeSeats: (flightId: string) => {
-          asked.push(flightId)
-          return Promise.resolve(4)
+        freeSeats: (flightIds: readonly string[]) => {
+          asked.push(...flightIds)
+          return Promise.resolve(new Map(flightIds.map((id) => [id, 4])))
         },
       },
     )
