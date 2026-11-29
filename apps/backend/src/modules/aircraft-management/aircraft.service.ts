@@ -89,6 +89,9 @@ function dayOfWeek(date: Date | string): number {
   return day === 0 ? 7 : day
 }
 
+// en-CA writes a date as yyyy-mm-dd.
+const BANGKOK_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' })
+
 const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 function toPeriodSummary(period: aircraft_status_period): StatusPeriodSummary {
@@ -131,9 +134,12 @@ export class AircraftService {
     private readonly audit: FleetAuditService,
   ) {}
 
-  /** The simulated calendar date as `yyyy-mm-dd`. */
+  /**
+   * The simulated calendar date in Bangkok as `yyyy-mm-dd`. Every airport of the airline is in Asia/Bangkok, so a
+   * window planned for a day starts at Bangkok midnight; the UTC date would only turn at 07:00.
+   */
   private today(): string {
-    return this.clock.now().toISOString().slice(0, 10)
+    return BANGKOK_DATE.format(this.clock.now())
   }
 
   async findAll(filters: AircraftListQueryDto): Promise<AircraftListItem[]> {

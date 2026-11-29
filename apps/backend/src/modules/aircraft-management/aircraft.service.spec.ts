@@ -7,8 +7,9 @@ import type { FleetAuditService } from './fleet-audit.service'
 // ESM-only dependencies that Jest cannot load here; the service under test never calls into them.
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
+// A date column `offsetDays` from today in Bangkok, the calendar the service uses.
 function dateOnly(offsetDays: number): Date {
-  const today = new Date()
+  const today = new Date(Date.now() + 7 * 3_600_000)
   return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + offsetDays))
 }
 
@@ -742,6 +743,25 @@ describe('AircraftService', () => {
         ['past', 'in_progress'],
         ['future', 'planned'],
         ['done', 'completed'],
+      ])
+    })
+
+    it('starts a window at Bangkok midnight, not at 07:00 when the UTC date turns', async () => {
+      // 06:00 on 10 March in Bangkok is still 9 March in UTC.
+      const clock = new SimulationClock()
+      jest.spyOn(clock, 'now').mockReturnValue(new Date('2026-03-09T23:00:00Z'))
+      service = new AircraftService(db as unknown as DbService, clock, { record: auditRecord } as unknown as FleetAuditService)
+      db.aircraft.findFirst.mockResolvedValue({ id: 'a1' })
+      db.aircraft_maintenance.findMany.mockResolvedValue([
+        window({ id: 'today' }),
+        window({ id: 'tomorrow', planned_start_date: new Date('2026-03-11') }),
+      ])
+
+      const windows = await service.getMaintenanceList('a1')
+
+      expect(windows.map((item) => [item.id, item.status])).toEqual([
+        ['today', 'in_progress'],
+        ['tomorrow', 'planned'],
       ])
     })
   })
