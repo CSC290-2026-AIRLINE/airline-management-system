@@ -1,3 +1,4 @@
+import type { RefundStatus } from './refund-status'
 import type {
   BookingInfo,
   FlightCancellation,
@@ -24,7 +25,16 @@ export const REFUND_REPOSITORY = 'REFUND_REPOSITORY'
  * Every method is asynchronous, because Prisma's are.
  */
 export interface RefundRepository {
+  /** The newest refunds, for the lists people page through. Capped, so never search it for one refund: use the finders below. */
   listRefunds(): Promise<RefundRecord[]>
+  /** The refund made for this `source_key` (unique), which keeps an automatic refund from being made twice. */
+  findRefundBySourceKey(sourceKey: string): Promise<RefundRecord | undefined>
+  /** Every refund in one status, oldest change first (the provider check walks the `processing` ones). */
+  listRefundsInStatus(status: RefundStatus): Promise<RefundRecord[]>
+  /** Every refund on one payment. */
+  listRefundsOnPayment(paymentId: string): Promise<RefundRecord[]>
+  /** Every refund on the payments a reference names: a booking's reference, or the purchase_ref of anything else. */
+  listRefundsForReference(reference: string): Promise<RefundRecord[]>
   findRefundById(id: string): Promise<RefundRecord | undefined>
   /** `REF-0121` (mock) or `REF-3FA9C21B` (stored): the reference staff read out loud. */
   findRefundByReference(reference: string): Promise<RefundRecord | undefined>

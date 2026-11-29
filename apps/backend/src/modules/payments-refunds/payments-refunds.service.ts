@@ -367,9 +367,8 @@ export class PaymentsRefundsService {
   private async leavesNothing(refund: RefundRecord): Promise<boolean> {
     const booking = await this.repo.findBooking(refund.context.booking_reference)
     if (!booking || booking.payment_id !== refund.payment_id) return false
-    const others = (await this.repo.listRefunds()).filter(
+    const others = (await this.repo.listRefundsOnPayment(refund.payment_id)).filter(
       (other) =>
-        other.payment_id === refund.payment_id &&
         other.id !== refund.id &&
         other.status !== 'rejected' &&
         other.status !== 'failed' &&
@@ -428,11 +427,8 @@ export class PaymentsRefundsService {
     const line = payment?.lines.find((candidate) => candidate.description === dto.item)
     if (!payment || !line) throw new NotFoundException(`${dto.item} is not on a payment of booking ${booking.reference}`)
     /* A request for the same line that is already waiting is answered first: it is more useful than "nothing left". */
-    const open = (await this.repo.listRefunds()).find(
-      (refund) =>
-        refund.context.booking_reference === booking.reference &&
-        refund.context.item === dto.item &&
-        (refund.status === 'requested' || refund.status === 'pending_approval'),
+    const open = (await this.repo.listRefundsForReference(booking.reference)).find(
+      (refund) => refund.context.item === dto.item && (refund.status === 'requested' || refund.status === 'pending_approval'),
     )
     if (open) {
       throw new ConflictException(`${referenceOf(open)} already asks for a refund of ${dto.item} on ${booking.reference}`)
@@ -679,7 +675,7 @@ export class PaymentsRefundsService {
     lineTypes?: string[]
   }): Promise<RefundRecord | undefined> {
     const sourceKey = input.sourceKey
-    const existing = (await this.repo.listRefunds()).find((refund) => refund.source_key === sourceKey)
+    const existing = await this.repo.findRefundBySourceKey(sourceKey)
     if (existing) return existing
     const paid = await this.repo.findPaidPayment(input.paymentId, input.lineTypes)
     if (!paid || paid.lines.length === 0) return undefined
@@ -794,8 +790,8 @@ export class PaymentsRefundsService {
     if (!port?.readRefundOutcome) return 0
     const cutoff = this.clock.now().getTime() - 2 * 60 * 1000
     let settled = 0
-    for (const refund of await this.repo.listRefunds()) {
-      if (refund.status !== 'processing' || refund.method !== 'original' || !refund.provider_refund_id) continue
+    for (const refund of await this.repo.listRefundsInStatus('processing')) {
+      if (refund.method !== 'original' || !refund.provider_refund_id) continue
       if (refund.updated_at.getTime() > cutoff) continue
       try {
         const outcome = await port.readRefundOutcome(refund.provider_refund_id)
@@ -1020,10 +1016,9 @@ export class PaymentsRefundsService {
 
   /** What a payment still holds for a card refund: its total less the refunds that count against it. */
   private async cardRefundableOf(booking: BookingInfo): Promise<number> {
-    const counted = (await this.repo.listRefunds())
+    const counted = (await this.repo.listRefundsOnPayment(booking.payment_id))
       .filter(
         (refund) =>
-          refund.payment_id === booking.payment_id &&
           refund.status !== 'rejected' &&
           refund.status !== 'failed' &&
           /* A voucher given as goodwill is not money taken back out of the payment. */

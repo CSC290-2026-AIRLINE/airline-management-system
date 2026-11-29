@@ -1,5 +1,6 @@
 import { DEMO_CUSTOMER_ID, MOCK_BOOKINGS } from './mock-refund-state'
 import { REFUND_REPOSITORY } from './refund-repository.interface'
+import type { RefundStatus } from './refund-status'
 import type { RefundRepository } from './refund-repository.interface'
 import type {
   BookingInfo,
@@ -22,6 +23,26 @@ export class InMemoryRefundRepository implements RefundRepository {
 
   listRefunds(): Promise<RefundRecord[]> {
     return Promise.resolve([...this.refunds.values()])
+  }
+
+  findRefundBySourceKey(sourceKey: string): Promise<RefundRecord | undefined> {
+    return Promise.resolve([...this.refunds.values()].find((refund) => refund.source_key === sourceKey))
+  }
+
+  listRefundsInStatus(status: RefundStatus): Promise<RefundRecord[]> {
+    return Promise.resolve(
+      [...this.refunds.values()]
+        .filter((refund) => refund.status === status)
+        .sort((a, b) => a.updated_at.getTime() - b.updated_at.getTime()),
+    )
+  }
+
+  listRefundsOnPayment(paymentId: string): Promise<RefundRecord[]> {
+    return Promise.resolve([...this.refunds.values()].filter((refund) => refund.payment_id === paymentId))
+  }
+
+  listRefundsForReference(reference: string): Promise<RefundRecord[]> {
+    return Promise.resolve([...this.refunds.values()].filter((refund) => refund.context.booking_reference === reference))
   }
 
   findRefundById(id: string): Promise<RefundRecord | undefined> {

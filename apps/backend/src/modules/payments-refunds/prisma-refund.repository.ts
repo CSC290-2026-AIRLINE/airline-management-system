@@ -127,6 +127,36 @@ export class PrismaRefundRepository implements RefundRepository {
     return rows.map((row) => this.toRecord(row, facts.get(row.id) ?? []))
   }
 
+  async findRefundBySourceKey(sourceKey: string): Promise<RefundRecord | undefined> {
+    const row = await this.db.refund.findUnique({ where: { source_key: sourceKey }, include: REFUND_INCLUDE })
+    if (!row) return undefined
+    return this.toRecord(row, (await this.auditFor([row.id])).get(row.id) ?? [])
+  }
+
+  listRefundsInStatus(status: RefundStatus): Promise<RefundRecord[]> {
+    return this.refundsWhere({ status }, { updated_at: 'asc' })
+  }
+
+  listRefundsOnPayment(paymentId: string): Promise<RefundRecord[]> {
+    return UUID.test(paymentId) ? this.refundsWhere({ payment_id: paymentId }) : Promise.resolve([])
+  }
+
+  listRefundsForReference(reference: string): Promise<RefundRecord[]> {
+    // The same reference refOf gives a refund: the booking's, or the payment's own for anything that is not a booking.
+    return this.refundsWhere({
+      payment: { OR: [{ booking: { booking_reference: reference } }, { booking_id: null, purchase_ref: reference }] },
+    })
+  }
+
+  private async refundsWhere(
+    where: Prisma.refundWhereInput,
+    orderBy: Prisma.refundOrderByWithRelationInput = { requested_at: 'desc' },
+  ): Promise<RefundRecord[]> {
+    const rows = await this.db.refund.findMany({ where, orderBy, include: REFUND_INCLUDE })
+    const facts = await this.auditFor(rows.map((row) => row.id))
+    return rows.map((row) => this.toRecord(row, facts.get(row.id) ?? []))
+  }
+
   async findRefundById(id: string): Promise<RefundRecord | undefined> {
     if (!UUID.test(id)) return undefined
     const row = await this.db.refund.findUnique({ where: { id }, include: REFUND_INCLUDE })
