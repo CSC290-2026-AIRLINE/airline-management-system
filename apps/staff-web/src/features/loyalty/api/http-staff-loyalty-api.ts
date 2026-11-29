@@ -124,7 +124,9 @@ export function createHttpStaffLoyaltyApi(fetchWithAuth: FetchWithAuth): StaffLo
     adjustMiles: async (id, miles, reason) =>
       json<MemberDetail>(await fetchWithAuth(`${base}/members/${encodeURIComponent(id)}/adjustments`, send('POST', { miles, reason }))),
 
-    getAwardFlights: () => get<AwardFlight[]>('/awards'),
+    // Whole days in UTC, the same days the page prints (formatDate).
+    getAwardFlights: (from, to) =>
+      get<AwardFlight[]>(`/awards?from=${encodeURIComponent(`${from}T00:00:00.000Z`)}&to=${encodeURIComponent(`${to}T23:59:59.999Z`)}`),
 
     // Changing a release is a PUT; a cabin with no release yet answers 404 AWARD_NOT_RELEASED, and then the first
     // release is a POST. Both answer the updated flight.

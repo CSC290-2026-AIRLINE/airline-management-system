@@ -124,7 +124,8 @@ export interface StaffLoyaltyApi {
   updateTierBenefits(code: TierCode, benefits: TierBenefits): Promise<TierBenefits>
   setEarnMultiplier(fareClassId: string, multiplier: string): Promise<EarnRuleRow>
   updateSettings(settings: LoyaltySettings): Promise<LoyaltySettings>
-  getAwardFlights(): Promise<AwardFlight[]>
+  /** Flights departing from `from` to `to`, both 'YYYY-MM-DD' and inclusive. */
+  getAwardFlights(from: string, to: string): Promise<AwardFlight[]>
   saveRelease(flightId: string, cabin: CabinCode, released: number, milesCost: number): Promise<AwardFlight>
   searchMembers(query: string): Promise<MemberListItem[]>
   getMember(id: string): Promise<MemberDetail>

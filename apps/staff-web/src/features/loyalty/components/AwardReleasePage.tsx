@@ -1,9 +1,10 @@
 import { Fragment, useCallback, useState } from 'react'
+import { addDays } from 'date-fns'
 import { Minus, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@staff-web/components/ui/badge'
 import { Button } from '@staff-web/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@staff-web/components/ui/card'
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@staff-web/components/ui/card'
 import { DialogFooter } from '@staff-web/components/ui/dialog'
 import { Input } from '@staff-web/components/ui/input'
 import { Label } from '@staff-web/components/ui/label'
@@ -11,11 +12,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@staff-web/lib/utils'
 import type { AwardFlight, CabinCode, FlightStatus, StaffLoyaltyApi } from '../api/types'
 import { useStaffLoyaltyApi } from '../api/use-staff-loyalty-api'
-import { formatDate, formatMiles, parseWhole } from '../format'
+import { formatDate, formatMiles, parseWhole, toDay } from '../format'
 import { CABINS, STATUS_LABEL } from '../labels'
 import { DESKTOP, useMediaQuery } from '../use-media-query'
 import { errorMessage, useLoad } from '../use-load'
-import { Empty, Modal, Segmented, Stat } from './parts'
+import { DatePicker, Empty, Modal, Segmented, Stat } from './parts'
 import { Loaded, StaffLoyaltyLayout } from './StaffLoyaltyLayout'
 
 const STATUS_TONE: Record<FlightStatus, string> = {
@@ -27,12 +28,26 @@ const STATUS_TONE: Record<FlightStatus, string> = {
 
 type Saved = (flight: AwardFlight, firstRelease: boolean, cabinName: string, released: number) => void
 
+// The backend sends at most this many flights for one date range (FLIGHT_LIST_LIMIT in loyalty-award.service.ts).
+const LIST_LIMIT = 200
+// The range the page opens on: today and the 13 days after it.
+const DEFAULT_DAYS = 14
+
+type Range = { from: string; to: string }
+
 // S7–S9 Award Release: choose how many seats on each flight members can buy with miles, and what they cost. The seats
 // come out of feature 3b's normal inventory, so a cash sale and an award booking never take the same last seat.
 export function AwardReleasePage() {
   const api = useStaffLoyaltyApi()
-  const load = useCallback(() => api.getAwardFlights(), [api])
+  const [range, setRange] = useState<Range>(() => ({ from: toDay(new Date()), to: toDay(addDays(new Date(), DEFAULT_DAYS - 1)) }))
+  const load = useCallback(() => api.getAwardFlights(range.from, range.to), [api, range])
   const [state, reload] = useLoad(load)
+
+  // A start after the end (or an end before the start) moves the other date with it, so the range is never empty.
+  const pick = (next: Range) => {
+    setRange(next)
+    reload()
+  }
 
   return (
     <StaffLoyaltyLayout
@@ -40,6 +55,16 @@ export function AwardReleasePage() {
       purpose="Choose how many seats on each flight members can buy with miles, and what they cost."
       info="Released seats come out of the flight’s normal inventory (Feature 3b). Seats left for miles = released minus redeemed."
     >
+      <div className="flex flex-wrap items-end gap-4" role="group" aria-label="Departure dates">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="award-from">Departing from</Label>
+          <DatePicker id="award-from" value={range.from} onChange={(from) => pick({ from, to: from > range.to ? from : range.to })} />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="award-to">To</Label>
+          <DatePicker id="award-to" value={range.to} onChange={(to) => pick({ from: to < range.from ? to : range.from, to })} />
+        </div>
+      </div>
       <Loaded state={state} retry={reload}>
         {(flights) => <AwardFlights api={api} initial={flights} />}
       </Loaded>
@@ -103,10 +128,15 @@ function AwardFlights({ api, initial }: { api: StaffLoyaltyApi; initial: AwardFl
     <Card aria-labelledby="flights">
       <CardHeader>
         <CardTitle id="flights">Flights from Feature 2</CardTitle>
+        {flights.length >= LIST_LIMIT && (
+          <CardDescription role="status">
+            Showing the first {LIST_LIMIT} flights in these dates. Pick a shorter range to see the rest.
+          </CardDescription>
+        )}
       </CardHeader>
       <CardContent>
         {flights.length === 0 ? (
-          <Empty title="No flights open for sale.">Flights appear here once Feature 2 schedules them.</Empty>
+          <Empty title="No flights open for sale on these dates.">Pick other dates, or wait for Feature 2 to schedule flights.</Empty>
         ) : desktop ? (
           <Table>
             <TableHeader>
