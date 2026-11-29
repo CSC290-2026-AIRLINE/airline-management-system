@@ -742,6 +742,61 @@ describe('CustomerServiceService', () => {
     })
   })
 
+  describe('retryCompensation', () => {
+    const caseWith = (status: string | null) => ({
+      id: CASE_ID,
+      case_number: 'CS-2026-000001',
+      customer_id: 'cust-1',
+      booking_passenger: { booking: { booking_reference: 'K7QF2M' } },
+      case_compensation: status ? [{ id: 'comp-1', status, type: 'refund', amount: 500, reason: 'Missed connection' }] : [],
+    })
+
+    it('sends a pending decision to Feature 5b again, audited, and records the answer', async () => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(caseWith('pending')).mockResolvedValue(caseRow())
+      tx.case_compensation.findUnique.mockResolvedValue({ case_id: CASE_ID, status: 'pending' })
+      audit.resolveActor.mockResolvedValue({ type: 'staff', id: 'staff-1' })
+      const payer = jest.fn().mockResolvedValue({ status: 'paid', payoutRef: 'REF-1A2B3C4D' })
+      service.registerCompensationPayer(payer)
+
+      await service.retryCompensation(USER_ID, CASE_ID)
+
+      expect(payer).toHaveBeenCalledWith({
+        caseCompensationId: 'comp-1',
+        type: 'refund',
+        amount: 500,
+        reason: 'Missed connection',
+        customerId: 'cust-1',
+        bookingReference: 'K7QF2M',
+        decidedByUserId: USER_ID,
+      })
+      expect(audit.write).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceFeature: '13', action: 'update', entityType: 'case_compensation', entityId: 'comp-1' }),
+      )
+      expect(tx.case_compensation.update).toHaveBeenCalledWith({
+        where: { id: 'comp-1' },
+        data: expect.objectContaining({ status: 'paid', payout_ref: 'REF-1A2B3C4D' }),
+      })
+    })
+
+    it.each(['paid', 'failed'])('refuses a %s decision with 409 and pays nothing', async (status) => {
+      db.complaint_case.findUnique.mockResolvedValue(caseWith(status))
+      const payer = jest.fn()
+      service.registerCompensationPayer(payer)
+
+      await expect(service.retryCompensation(USER_ID, CASE_ID)).rejects.toThrow(new ConflictException('COMPENSATION_NOT_PENDING'))
+      expect(payer).not.toHaveBeenCalled()
+    })
+
+    it('answers 404 for a case with no decision, and 502 when Feature 5b fails again (the decision stays pending)', async () => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(caseWith(null)).mockResolvedValueOnce(caseWith('pending'))
+      service.registerCompensationPayer(jest.fn().mockRejectedValue(new Error('5b down')))
+
+      await expect(service.retryCompensation(USER_ID, CASE_ID)).rejects.toThrow('NO_COMPENSATION')
+      await expect(service.retryCompensation(USER_ID, CASE_ID)).rejects.toThrow('PAYMENT_RETRY_FAILED')
+      expect(tx.case_compensation.update).not.toHaveBeenCalled()
+    })
+  })
+
   describe('recordCompensationResult', () => {
     it('marks a pending decision failed with Feature 5b’s reason, so the supervisor can decide again', async () => {
       tx.case_compensation.findUnique.mockResolvedValue({ case_id: CASE_ID, status: 'pending' })

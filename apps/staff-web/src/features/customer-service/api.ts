@@ -39,6 +39,8 @@ export function useComplaintsApi() {
     addNote: (id: string, note: string) => request<Complaint>(`/${id}/notes`, { method: 'POST', body: JSON.stringify({ note }) }),
     sendCompensation: (id: string, comp: { type: 'voucher' | 'refund'; amount: number; reason: string }) =>
       request<Complaint>(`/${id}/compensation`, { method: 'POST', body: JSON.stringify(comp) }),
+    /** Sends a decision still waiting for payment to the payments team again. Never pays twice. */
+    retryCompensation: (id: string) => request<Complaint>(`/${id}/compensation/retry`, { method: 'POST' }),
     getCharts: () => request<StaffChartsResponse>('/charts'),
     getDeliveryLog: () => request<StaffDeliveryLogResponse>('/delivery-log'),
     retryNotification: (id: string) =>

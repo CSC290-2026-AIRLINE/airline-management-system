@@ -1,10 +1,20 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common'
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { SimulationClock } from '../admin-console/simulation-clock'
 import { AuditService } from '../admin-console/audit/audit.service'
 import { FLIGHT_ISSUES, FOOD_ISSUES, type CaseStatus } from './customer-service.constants'
 import { CASE_DETAIL_INCLUDE, CASE_INCLUDE, toComplaintDetail, toComplaintView, type ComplaintView } from './complaint.view'
-import type { CompensationOutcome, CompensationPayer } from './compensation-payer'
+import type { CompensationOutcome, CompensationPayer, CompensationPayout } from './compensation-payer'
 import type { CreateComplaintDto } from './dto/create-complaint.dto'
 import type { DecideCompensationDto, UpdateNotificationTemplateDto } from './dto/staff-actions.dto'
 import { clockTime, dayMonth } from './display-time'
@@ -902,7 +912,7 @@ export class CustomerServiceService {
 
     if (this.compensationPayer) {
       try {
-        const result = await this.compensationPayer({
+        await this.sendForPayment({
           caseCompensationId: decision.id,
           type: dto.type,
           amount: dto.amount,
@@ -911,14 +921,72 @@ export class CustomerServiceService {
           bookingReference: current.booking_passenger?.booking.booking_reference ?? null,
           decidedByUserId: userId,
         })
-        if (result.status !== 'pending') await this.recordCompensationResult(decision.id, result)
       } catch (error) {
-        // The decision is saved and stays pending: a payout 5b did make is still reported to recordCompensationResult.
+        // The decision is saved and stays pending; the supervisor can send it again (`retryCompensation`).
         this.logger.error(`Feature 5b could not pay compensation ${decision.id} of case ${current.case_number}: ${String(error)}`)
       }
     }
 
     return this.staffDetail(id)
+  }
+
+  /**
+   * Sends a decision left `pending` (Feature 5b failed unexpectedly the first time) to Feature 5b again. 5b keys the payout on the
+   * decision id, so a decision it already paid answers that payout and nothing is paid twice. A decision that is paid or failed
+   * is not pending any more: 409 `COMPENSATION_NOT_PENDING` (a failed one is decided again instead).
+   */
+  async retryCompensation(userId: string, id: string): Promise<ComplaintView> {
+    await this.staffIdFor(userId)
+    const current = await this.db.complaint_case.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        case_number: true,
+        customer_id: true,
+        booking_passenger: { select: { booking: { select: { booking_reference: true } } } },
+        case_compensation: { orderBy: { decided_at: 'desc' }, take: 1 },
+      },
+    })
+    if (!current) throw new NotFoundException(`Case ${id} not found`)
+    const decision = current.case_compensation[0]
+    if (!decision) throw new NotFoundException('NO_COMPENSATION')
+    if (decision.status !== 'pending') throw new ConflictException('COMPENSATION_NOT_PENDING')
+    if (!this.compensationPayer) throw new ServiceUnavailableException('PAYMENTS_UNAVAILABLE')
+
+    if (this.audit) {
+      const actor = await this.audit.resolveActor(userId)
+      await this.audit.write({
+        actor,
+        sourceFeature: '13',
+        action: 'update',
+        entityType: 'case_compensation',
+        entityId: decision.id,
+        summary: `Sent compensation ${decision.type} ${Number(decision.amount)} for case ${current.case_number} to payment again`,
+      })
+    }
+
+    try {
+      await this.sendForPayment({
+        caseCompensationId: decision.id,
+        type: decision.type === 'refund' ? 'refund' : 'voucher',
+        amount: Number(decision.amount),
+        reason: decision.reason,
+        customerId: current.customer_id,
+        bookingReference: current.booking_passenger?.booking.booking_reference ?? null,
+        decidedByUserId: userId,
+      })
+    } catch (error) {
+      this.logger.error(`Feature 5b could not pay compensation ${decision.id} of case ${current.case_number}: ${String(error)}`)
+      throw new BadGatewayException('PAYMENT_RETRY_FAILED')
+    }
+    return this.staffDetail(id)
+  }
+
+  /** Hands a decision to Feature 5b and records its answer; a card refund still with the provider stays pending. */
+  private async sendForPayment(payout: CompensationPayout): Promise<void> {
+    if (!this.compensationPayer) return
+    const result = await this.compensationPayer(payout)
+    if (result.status !== 'pending') await this.recordCompensationResult(payout.caseCompensationId, result)
   }
 
   /**

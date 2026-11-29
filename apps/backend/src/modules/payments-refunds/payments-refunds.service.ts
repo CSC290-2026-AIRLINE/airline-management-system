@@ -1063,10 +1063,11 @@ export class PaymentsRefundsService {
     }
   }
 
+  /** What a decision was already paid with, read on its unique link (not from a capped list), so a retry never pays twice. */
   private async compensationOf(caseCompensationId: string): Promise<CompensationPayoutResult | null> {
-    const voucher = (await this.repo.listVouchers()).find((row) => row.case_compensation_id === caseCompensationId)
+    const voucher = await this.repo.findVoucherByCaseCompensation(caseCompensationId)
     if (voucher) return { status: 'paid', payoutRef: voucher.code }
-    const refund = (await this.repo.listRefunds()).find((row) => row.case_compensation_id === caseCompensationId)
+    const refund = await this.repo.findRefundByCaseCompensation(caseCompensationId)
     return refund ? this.compensationResultOf(refund) : null
   }
 

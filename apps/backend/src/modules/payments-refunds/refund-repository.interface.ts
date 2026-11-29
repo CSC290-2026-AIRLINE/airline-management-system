@@ -60,6 +60,10 @@ export interface RefundRepository {
   /** Marks every active voucher that ran out by `now` as expired, and posts each to the journal. Returns how many. */
   expireDueVouchers(now: Date): Promise<number>
 
+  /** The refund that pays a Feature 13 decision (`refund.case_compensation_id` is unique), read directly, not from a list. */
+  findRefundByCaseCompensation(caseCompensationId: string): Promise<RefundRecord | undefined>
+  /** The voucher that pays a Feature 13 decision (`compensation_voucher.case_compensation_id` is unique). */
+  findVoucherByCaseCompensation(caseCompensationId: string): Promise<VoucherRecord | undefined>
   /** Saves a voucher issued on its own, for a Feature 13 compensation decision (no refund behind it), with its journal row and message. */
   insertVoucher(voucher: VoucherRecord): Promise<VoucherRecord>
   listVouchers(): Promise<VoucherRecord[]>

@@ -482,6 +482,22 @@ export class PrismaRefundRepository implements RefundRepository {
     return rows.map((row) => this.toVoucher(row))
   }
 
+  async findRefundByCaseCompensation(caseCompensationId: string): Promise<RefundRecord | undefined> {
+    if (!UUID.test(caseCompensationId)) return undefined
+    const row = await this.db.refund.findUnique({ where: { case_compensation_id: caseCompensationId }, include: REFUND_INCLUDE })
+    if (!row) return undefined
+    return this.toRecord(row, (await this.auditFor([row.id])).get(row.id) ?? [])
+  }
+
+  async findVoucherByCaseCompensation(caseCompensationId: string): Promise<VoucherRecord | undefined> {
+    if (!UUID.test(caseCompensationId)) return undefined
+    const row = await this.db.compensation_voucher.findUnique({
+      where: { case_compensation_id: caseCompensationId },
+      include: VOUCHER_INCLUDE,
+    })
+    return row ? this.toVoucher(row) : undefined
+  }
+
   async findVoucherById(id: string): Promise<VoucherRecord | undefined> {
     if (!UUID.test(id)) return undefined
     const row = await this.db.compensation_voucher.findUnique({ where: { id }, include: VOUCHER_INCLUDE })

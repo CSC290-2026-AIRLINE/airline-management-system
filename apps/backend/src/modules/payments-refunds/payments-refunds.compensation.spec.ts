@@ -72,6 +72,31 @@ describe('PaymentsRefundsService — paying a Feature 13 compensation decision',
     expect(await repo.listVouchers()).toHaveLength(1)
   })
 
+  it('a retry of a refund decision finds its refund on the decision link and never pays it to the card twice', async () => {
+    const { svc, repo, port } = setup()
+    port.refundToCard.mockResolvedValue({ status: 'pending', provider_refund_id: 're_1', failure_code: null })
+    await svc.payCaseCompensation(payout({ type: 'refund' }))
+    const list = jest.spyOn(repo, 'listRefunds')
+    const byLink = jest.spyOn(repo, 'findRefundByCaseCompensation')
+
+    await expect(svc.payCaseCompensation(payout({ type: 'refund' }))).resolves.toEqual({ status: 'pending' })
+    expect(byLink).toHaveBeenCalledWith(DECISION)
+    // The look-up is the unique link, not the capped refund list, so a busy table cannot hide the first payout.
+    expect(list).not.toHaveBeenCalled()
+    expect(port.refundToCard).toHaveBeenCalledTimes(1)
+    expect((await repo.listRefunds()).filter((refund) => refund.case_compensation_id === DECISION)).toHaveLength(1)
+  })
+
+  it('a decision raced by a second call answers what the first one paid', async () => {
+    const { svc, repo } = setup()
+    const first = await svc.payCaseCompensation(payout())
+    // The second call misses the voucher on its first look, then hits the unique index on insert.
+    jest.spyOn(repo, 'findVoucherByCaseCompensation').mockResolvedValueOnce(undefined)
+    jest.spyOn(repo, 'insertVoucher').mockRejectedValueOnce(Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }))
+    await expect(svc.payCaseCompensation(payout())).resolves.toEqual(first)
+    expect(await repo.listVouchers()).toHaveLength(1)
+  })
+
   it('cannot give a voucher to a case with no customer account', async () => {
     const { svc, repo } = setup()
     await expect(svc.payCaseCompensation(payout({ customerId: null }))).resolves.toEqual({
