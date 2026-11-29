@@ -556,6 +556,50 @@ describe('FareQuoteService', () => {
     })
   })
 
+  describe('price only', () => {
+    it('gives the same price and lines as create, and saves nothing', async () => {
+      const priced = await service.price({ ...dto, promo_code: 'SAVE10' })
+
+      expect(db.$transaction).not.toHaveBeenCalled()
+      expect(tx.fare_quote.create).not.toHaveBeenCalled()
+      expect(audit.write).not.toHaveBeenCalled()
+
+      const created = await service.create({ ...dto, promo_code: 'SAVE10' })
+      expect(priced.id).toBeNull()
+      expect(priced.total_amount).toBe(121.82)
+      expect(priced.total_amount).toBe(created.total_amount)
+      expect(priced.currency).toBe(created.currency)
+      expect(priced.lines).toEqual(created.lines)
+      expect(priced).not.toHaveProperty('fare_quote_line')
+    })
+
+    it('returns a live shared quote as it is, with its id', async () => {
+      db.fare_quote.findFirst.mockResolvedValue({ id: QUOTE_ID, total_amount: '121.82', fare_quote_line: [{ seq: 1 }] })
+
+      const priced = await service.price(dto)
+
+      expect(priced.id).toBe(QUOTE_ID)
+      expect(priced.total_amount).toBe('121.82')
+      expect(seats.seatsLeftPct).not.toHaveBeenCalled()
+      expect(db.$transaction).not.toHaveBeenCalled()
+    })
+
+    it('refuses what create refuses', async () => {
+      db.flight.findUnique.mockResolvedValue({ ...flight, status: 'cancelled' })
+
+      await expect(service.price(dto)).rejects.toBeInstanceOf(ConflictException)
+      expect(db.$transaction).not.toHaveBeenCalled()
+    })
+
+    it('converts the total into a display currency', async () => {
+      currencyRates.convert.mockResolvedValue(4000)
+
+      const priced = await service.price({ ...dto, display_currency: 'THB' })
+
+      expect(priced.display).toEqual({ currency: 'THB', total_amount: 4000 })
+    })
+  })
+
   describe('reading a quote', () => {
     const stored = {
       id: QUOTE_ID,

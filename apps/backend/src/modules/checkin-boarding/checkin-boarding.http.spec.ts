@@ -12,6 +12,8 @@ import { StaffController } from './staff.controller'
 
 // The generated Prisma client is ESM only and the module never talks to a real database here.
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
+// Feature 5's module (imported for db mode) reads @nestjs/config, which is ESM only too; memory mode never uses it.
+jest.mock('@nestjs/config', () => ({ ConfigService: class ConfigService {} }))
 
 const CUSTOMER = 'user-anna'
 const STAFF = 'staff-demo'

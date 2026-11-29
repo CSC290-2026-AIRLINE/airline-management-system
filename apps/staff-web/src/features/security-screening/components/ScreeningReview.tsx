@@ -33,9 +33,10 @@ function InfoCard({ title, children }: { title?: string; children: ReactNode }) 
 }
 function Facts({ items }: { items: [string, string][] }) {
   return (
-    <dl className="flex flex-col gap-2 text-sm">
+    // Label beside its value only when the card has room; in a narrow card the label sits above it.
+    <dl className="@container flex flex-col gap-2 text-sm">
       {items.map(([label, value]) => (
-        <div key={label} className="grid grid-cols-[8rem_1fr] gap-2">
+        <div key={label} className="grid gap-0.5 @xs:grid-cols-[8rem_1fr] @xs:gap-2">
           <dt className="text-muted-foreground">{label}</dt>
           <dd className="min-w-0 break-words">{value}</dd>
         </div>
@@ -126,7 +127,7 @@ export function ScreeningReview({
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="flex min-w-0 flex-col gap-4">
+        <div className="@container flex min-w-0 flex-col gap-4">
           <InfoCard>
             <Table>
               <TableHeader>
@@ -155,7 +156,8 @@ export function ScreeningReview({
               </TableBody>
             </Table>
           </InfoCard>
-          <div className="grid gap-4 md:grid-cols-2">
+          {/* Side by side by the column's own width: next to the decision panel, the column is narrow even on a wide screen. */}
+          <div className="grid gap-4 @2xl:grid-cols-2">
             <InfoCard title="Booking & flight">
               {record.bookingSource === 'mock' && <p className="text-xs text-muted-foreground">Demo booking details</p>}
               <Facts

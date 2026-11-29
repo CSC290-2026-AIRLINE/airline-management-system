@@ -22,7 +22,8 @@ export interface CabinAvailability {
   fareClassId: string
   // For display, for example "Y".
   fareClassCode: string
-  // Feature 4's quote; null when Feature 4 refused the option (see unavailableReason).
+  // Feature 4's saved quote, when one is live. Search prices without saving, so a priced option can still be null;
+  // a refused option is told by unavailableReason, not by this.
   fareQuoteId: string | null
   // Price per passenger (D2); the trip total is pricePerPassenger x (adults + children).
   pricePerPassenger: number

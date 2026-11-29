@@ -48,7 +48,8 @@ import { InventoryService } from './inventory/inventory.service'
 import { LoyaltyStub } from './stubs/loyalty.stub'
 import { PaymentsRefundsModule } from '@backend/modules/payments-refunds/payments-refunds.module'
 import { BookingRefundAdapter } from '@backend/modules/payments-refunds/booking-refund.adapter'
-import { ScreeningStub } from './stubs/screening.stub'
+import { ScreeningModule } from '@backend/modules/screening/screening.module'
+import { F7ScreeningAdapter } from './providers/screening.adapter'
 import { AircraftSeatMapAdapter } from './providers/aircraft-seat-map.adapter'
 import { SeatService } from './seats/seat.service'
 import { AssistanceService } from './assistance/assistance.service'
@@ -83,8 +84,16 @@ import { BookingInsuranceService } from './insurance/insurance.service'
 @Module({
   // Feature 15's audit writer, for the staff cancellation entry (B7).
   // Feature 4's pricing module, so the pricing port is the real adapter.
-  // Feature 11's loyalty module, for the travel insurance policy.
-  imports: [AuditModule, PricingModule, LoyaltyModule, FlightSchedulingModule, PaymentsRefundsModule, PaymentsCheckoutModule],
+  // Feature 11's loyalty module, for the travel insurance policy. Feature 7's screening module, for screening at booking.
+  imports: [
+    AuditModule,
+    PricingModule,
+    LoyaltyModule,
+    FlightSchedulingModule,
+    PaymentsRefundsModule,
+    PaymentsCheckoutModule,
+    ScreeningModule,
+  ],
   controllers: [
     DevSeatPaymentController,
     DevConfirmController,
@@ -141,7 +150,8 @@ import { BookingInsuranceService } from './insurance/insurance.service'
     { provide: CHECKOUT_PORT, useExisting: BookingChargeAdapter },
     // Feature 5 pays refunds (and voids a payment that was only authorised); the stub only recorded the request.
     { provide: REFUND_PORT, useExisting: BookingRefundAdapter },
-    { provide: SCREENING_PORT, useClass: ScreeningStub },
+    // Feature 7 screens every passenger at booking; a match is flagged for review and never blocks the purchase.
+    { provide: SCREENING_PORT, useClass: F7ScreeningAdapter },
     { provide: SEAT_MAP_PORT, useClass: AircraftSeatMapAdapter },
     { provide: INSURANCE_PORT, useClass: LoyaltyInsuranceAdapter },
     BookingInsuranceService,

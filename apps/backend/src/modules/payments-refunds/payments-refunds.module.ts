@@ -1,6 +1,8 @@
 import { Logger, Module, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common'
 import { AdminConsoleModule } from '@backend/modules/admin-console/admin-console.module'
 import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
+import { CustomerServiceModule } from '@backend/modules/customer-service/customer-service.module'
+import { CustomerServiceService } from '@backend/modules/customer-service/customer-service.service'
 import { PaymentsCheckoutModule } from '@backend/modules/payments-checkout/payments-checkout.module'
 import { PaymentsCheckoutService } from '@backend/modules/payments-checkout/payments-checkout.service'
 import { PaymentsRefundsService } from './payments-refunds.service'
@@ -29,12 +31,16 @@ import { CARD_REFUND_PORT } from './card-refund.port'
  * screens with the admin console's Role access matrix, and `AuditModule` comes with it, which provides the one shared
  * `SimulationClock` and the audit writer. The same import lets `ScreenAccessGuard` ask the admin console whether the
  * caller may open a screen.
+ *
+ * `CustomerServiceModule` (Feature 13) is imported so 5b pays its compensation decisions: Feature 13 hands each decision to
+ * `payCaseCompensation` and 5b reports a card refund that ends later back to `recordCompensationResult`. Feature 13 never
+ * imports this module, so the dependency runs one way.
  */
 /** How often 5b looks for cancelled flights it has not refunded. A real-clock timer: the work is idempotent. */
 const FLIGHT_CANCEL_POLL_MS = 30_000
 
 @Module({
-  imports: [AdminConsoleModule, PaymentsCheckoutModule],
+  imports: [AdminConsoleModule, CustomerServiceModule, PaymentsCheckoutModule],
   controllers: [RefundsController, VouchersController, RefundRequestsController, CustomerRefundsController, StaffRefundsController],
   providers: [
     PaymentsRefundsService,
@@ -61,6 +67,7 @@ export class PaymentsRefundsModule implements OnModuleInit, OnApplicationShutdow
     private readonly admin: AdminConsoleService,
     private readonly checkout: PaymentsCheckoutService,
     private readonly refunds: PaymentsRefundsService,
+    private readonly customerService: CustomerServiceService,
   ) {}
 
   /**
@@ -70,10 +77,13 @@ export class PaymentsRefundsModule implements OnModuleInit, OnApplicationShutdow
    * `feature_no` is the unpadded number, as `screen.feature_no` stores it, and the code convention is
    * `f<feature_no>.<snake_name>`.
    *
-   * It also tells 5a where to hand a refund the provider settles later (Stripe's `refund.*` webhooks).
+   * It also tells 5a where to hand a refund the provider settles later (Stripe's `refund.*` webhooks), and Feature 13 who
+   * pays its compensation decisions.
    */
   async onModuleInit(): Promise<void> {
     this.checkout.registerRefundSettler((settlement) => this.refunds.settleFromProvider(settlement))
+    this.customerService.registerCompensationPayer((payout) => this.refunds.payCaseCompensation(payout))
+    this.refunds.onCaseCompensationSettled((id, outcome) => this.customerService.recordCompensationResult(id, outcome))
     await this.admin.registerSelfScreens(F5_SCREENS)
     /* Catch up on any cancelled flight (resolution `refund`) that has no receipt, in `seq` order, then keep looking. */
     void this.sweepFlightCancellations()

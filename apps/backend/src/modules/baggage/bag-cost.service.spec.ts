@@ -1,6 +1,7 @@
 import { BagCostService } from './bag-cost.service'
 import type { DbService } from '@backend/db/db.service'
 import type { AuditActor, AuditService } from '@backend/modules/admin-console/audit/audit.service'
+import type { ExpenseService } from '@backend/modules/pricing/finance/expense/expense.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 jest.mock('@backend/modules/admin-console/audit/audit.service', () => ({ AuditService: class {} }))
@@ -38,7 +39,6 @@ function makeSvc() {
       findUnique: jest.fn().mockResolvedValue({ id: REPORT_ID, case_number: 'LB-2026-000042', status: 'open' }),
     },
     expense: {
-      create: jest.fn().mockResolvedValue({ id: EXPENSE_ID }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     bag_cost: {
@@ -51,28 +51,35 @@ function makeSvc() {
   db.$transaction.mockImplementation((cb: (tx: typeof db) => unknown) => cb(db))
 
   const audit = { write: jest.fn().mockResolvedValue({ id: 'a-1', seq: '1' }) }
+  // Feature 4 writes the expense.
+  const expenses = { create: jest.fn().mockResolvedValue({ id: EXPENSE_ID }) }
 
-  return { svc: new BagCostService(db as unknown as DbService, audit as unknown as AuditService, { now: () => SIM_NOW }), db, audit }
+  const svc = new BagCostService(
+    db as unknown as DbService,
+    audit as unknown as AuditService,
+    { now: () => SIM_NOW },
+    expenses as unknown as ExpenseService,
+  )
+  return { svc, db, audit, expenses }
 }
 
 const input = { staffId: STAFF_ID, actor: ACTOR, reportId: REPORT_ID, kind: 'forwarding' as const, amount: 1250.5 }
 
 describe('BagCostService.add', () => {
-  it("writes an 'other' expense on the simulated day and ties it to the case", async () => {
-    const { svc, db } = makeSvc()
+  it("has Feature 4 write an 'other' expense on the simulated day, in the cost's transaction, and ties it to the case", async () => {
+    const { svc, db, expenses } = makeSvc()
 
     const cost = await svc.add({ ...input, note: ' TG640 BKK-NRT ' })
 
-    expect(db.expense.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          category: 'other',
-          amount: '1250.50',
-          incurred_on: new Date('2026-10-30T00:00:00Z'),
-          created_by: STAFF_ID,
-          description: 'Forwarding cost for lost bag case LB-2026-000042: TG640 BKK-NRT',
-        }),
-      }),
+    expect(expenses.create).toHaveBeenCalledWith(
+      {
+        category: 'other',
+        amount: 1250.5,
+        incurred_on: '2026-10-30',
+        description: 'Forwarding cost for lost bag case LB-2026-000042: TG640 BKK-NRT',
+      },
+      ACTOR.id,
+      db,
     )
     expect(db.bag_cost.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: { report_id: REPORT_ID, expense_id: EXPENSE_ID, kind: 'forwarding' } }),
@@ -91,7 +98,7 @@ describe('BagCostService.add', () => {
   })
 
   it('needs an existing case that is not cancelled', async () => {
-    const { svc, db } = makeSvc()
+    const { svc, db, expenses } = makeSvc()
 
     db.lost_bag_report.findUnique.mockResolvedValueOnce(null)
     await expect(svc.add(input)).rejects.toMatchObject({ code: 'REPORT_NOT_FOUND', status: 404 })
@@ -99,12 +106,19 @@ describe('BagCostService.add', () => {
     db.lost_bag_report.findUnique.mockResolvedValueOnce({ id: REPORT_ID, case_number: 'LB-2026-000042', status: 'cancelled' })
     await expect(svc.add(input)).rejects.toMatchObject({ code: 'INVALID_STATUS', status: 409 })
 
-    expect(db.expense.create).not.toHaveBeenCalled()
+    expect(expenses.create).not.toHaveBeenCalled()
+  })
+
+  it('needs a signed-in user to record the expense as', async () => {
+    const { svc, expenses } = makeSvc()
+
+    await expect(svc.add({ ...input, actor: { type: 'system', id: null, role: null } })).rejects.toMatchObject({ code: 'INVALID_COST' })
+    expect(expenses.create).not.toHaveBeenCalled()
   })
 
   it('maps an unknown staff member (P2003) to INVALID_COST', async () => {
-    const { svc, db } = makeSvc()
-    db.expense.create.mockRejectedValue(prismaError('P2003'))
+    const { svc, expenses } = makeSvc()
+    expenses.create.mockRejectedValue(prismaError('P2003'))
 
     await expect(svc.add(input)).rejects.toMatchObject({ code: 'INVALID_COST' })
   })

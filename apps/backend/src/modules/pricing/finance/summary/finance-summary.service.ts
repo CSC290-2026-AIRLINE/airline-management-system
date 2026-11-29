@@ -37,7 +37,7 @@ export class FinanceSummaryService {
   // Recalculates one month and saves it over the old row, so running it again gives the same single row.
   async recompute(month: string) {
     const start = monthStart(month)
-    const amounts = { ...this.incomeFor(), ...(await this.costsFor(month)) }
+    const amounts = { ...(await this.incomeFor(month)), ...(await this.costsFor(month)) }
     const row = { ...amounts, profit_amount: profitOf(amounts), computed_at: this.clock.now() }
     return this.db.finance_monthly_summary.upsert({ where: { month: start }, create: { month: start, ...row }, update: row })
   }
@@ -106,12 +106,114 @@ export class FinanceSummaryService {
     return costs
   }
 
-  // TODO: revenue and refunds come from Features 5a / 5b (cash basis: the month the money moved), and pass-through from the
-  // quote lines or 5a; this will then take the month. Until those teams agree the format, they are 0 so costs and profit
-  // still work (guide, Step 4).
-  private incomeFor(): Pick<SummaryAmounts, 'revenue_amount' | 'pass_through_amount' | 'refund_amount'> {
-    return { revenue_amount: '0.00', pass_through_amount: '0.00', refund_amount: '0.00' }
+  // Cash basis from Feature 5's finance journal (`finance_posting`), summed by occurred_at in the month, as Feature 5's doc
+  // asks of its readers. Amounts are in the base currency.
+  // - revenue: what `payment_captured` took in cash (its lines, less the part paid with a voucher, which is no cash).
+  // - refunds: cash paid back, `refund_succeeded` and `compensation_paid` (less the cancellation fee kept, which was never
+  //   paid out), minus `refund_reversed` (a refund that failed late, so the money came back).
+  // - pass-through: the taxes and fees (tax_fee kinds `tax` and `fee`) inside the fare lines of those payments, from each
+  //   coupon's quote lines, less the same share of the fare lines refunded. Fuel surcharges stay the airline's.
+  // A posting without `lines` (written by the seed, not by Feature 5) is read from its payment or refund row instead, so
+  // revenue, refunds and pass-through always come from the same payments.
+  private async incomeFor(month: string): Promise<Pick<SummaryAmounts, 'revenue_amount' | 'pass_through_amount' | 'refund_amount'>> {
+    const postings = await this.db.finance_posting.findMany({
+      where: { occurred_at: { gte: monthStart(month), lt: monthStart(month, 1) }, posting_type: { in: INCOME_POSTING_TYPES } },
+      select: { posting_type: true, source_id: true, payload: true },
+    })
+    let revenue = 0n
+    let refunds = 0n
+    const paymentIds: string[] = []
+    const refundSigns = new Map<string, bigint>()
+    const barePayments: string[] = []
+    const bareRefunds = new Map<string, bigint>()
+    for (const posting of postings) {
+      const payload = (posting.payload ?? {}) as PostingPayload
+      const lines = payload.lines
+      const sign = posting.posting_type === 'refund_reversed' ? -1n : 1n
+      if (posting.posting_type === 'payment_captured') {
+        if (lines) revenue += sumCents(lines) - toCents(payload.voucher_amount ?? '0')
+        else barePayments.push(posting.source_id)
+        paymentIds.push(posting.source_id)
+      } else {
+        if (lines) refunds += sign * sumCents(sign > 0n ? lines.filter((line) => line.category !== 'cancellation_fee') : lines)
+        else bareRefunds.set(posting.source_id, (bareRefunds.get(posting.source_id) ?? 0n) + sign)
+        refundSigns.set(posting.source_id, (refundSigns.get(posting.source_id) ?? 0n) + sign)
+      }
+    }
+
+    const [barePaymentRows, bareRefundRows] = await Promise.all([
+      barePayments.length
+        ? this.db.payment.findMany({ where: { id: { in: barePayments } }, select: { amount_total: true, voucher_amount: true } })
+        : [],
+      bareRefunds.size
+        ? this.db.refund.findMany({ where: { id: { in: [...bareRefunds.keys()] } }, select: { id: true, amount: true } })
+        : [],
+    ])
+    for (const payment of barePaymentRows) revenue += toCents(payment.amount_total) - toCents(payment.voucher_amount ?? 0)
+    for (const refund of bareRefundRows) refunds += (bareRefunds.get(refund.id) ?? 0n) * toCents(refund.amount)
+
+    const [capturedLines, refundedLines] = await Promise.all([
+      paymentIds.length
+        ? this.db.payment_line.findMany({
+            where: { payment_id: { in: paymentIds }, line_type: { in: TAXED_LINE_TYPES } },
+            select: { amount: true, booking_coupon: { select: PASS_THROUGH_SELECT } },
+          })
+        : [],
+      refundSigns.size
+        ? this.db.refund_line.findMany({
+            where: { refund_id: { in: [...refundSigns.keys()] }, payment_line: { line_type: { in: TAXED_LINE_TYPES } } },
+            select: { refund_id: true, amount: true, payment_line: { select: { booking_coupon: { select: PASS_THROUGH_SELECT } } } },
+          })
+        : [],
+    ])
+    let passThrough = 0n
+    for (const line of capturedLines) passThrough += passThroughShare(line.amount, line.booking_coupon)
+    for (const line of refundedLines) {
+      passThrough -= (refundSigns.get(line.refund_id) ?? 0n) * passThroughShare(line.amount, line.payment_line.booking_coupon)
+    }
+
+    return { revenue_amount: fromCents(revenue), pass_through_amount: fromCents(passThrough), refund_amount: fromCents(refunds) }
   }
+}
+
+// The journal rows that move income: cash in, cash back out, and a refund that came back.
+const INCOME_POSTING_TYPES = ['payment_captured', 'refund_succeeded', 'compensation_paid', 'refund_reversed']
+
+// The payment lines priced by a fare quote, so their taxes and fees can be read from the quote's lines.
+const TAXED_LINE_TYPES = ['fare', 'award_fee']
+
+// tax_fee kinds collected for others (VAT, airport fees). A `surcharge` (fuel) is the airline's own revenue.
+const PASS_THROUGH_KINDS = ['tax', 'fee']
+
+const PASS_THROUGH_SELECT = {
+  fare_quote: {
+    select: { total_amount: true, fare_quote_line: { where: { kind: { in: PASS_THROUGH_KINDS } }, select: { amount: true } } },
+  },
+} as const
+
+// Feature 5's posting payload: amounts are positive 2-decimal strings.
+interface PostingPayload {
+  lines?: { category: string; amount: string }[]
+  voucher_amount?: string
+}
+
+interface PricedCoupon {
+  fare_quote: { total_amount: Numeric; fare_quote_line: { amount: Numeric }[] } | null
+}
+
+function sumCents(lines: { amount: string }[]): bigint {
+  return lines.reduce((total, line) => total + toCents(line.amount), 0n)
+}
+
+// The taxes and fees inside an amount charged for a coupon: the quote's share, scaled to the amount (a refund can be
+// part of the price), rounded half up to the cent. A coupon without a quote (a lap infant) carries none.
+function passThroughShare(amount: Numeric, coupon: PricedCoupon | null): bigint {
+  const quote = coupon?.fare_quote
+  if (!quote) return 0n
+  const total = toCents(quote.total_amount)
+  if (total <= 0n) return 0n
+  const share = quote.fare_quote_line.reduce((sum, line) => sum + toCents(line.amount), 0n)
+  return (2n * toCents(amount) * share + total) / (2n * total)
 }
 
 const MAX_RECOMPUTE_MONTHS = 36

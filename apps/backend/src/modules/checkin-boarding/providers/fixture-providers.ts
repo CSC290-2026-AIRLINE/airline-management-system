@@ -27,6 +27,7 @@ import type {
   BookingPassenger,
   BookingProvider,
   ClockProvider,
+  FeePayment,
   FlightProvider,
   FlightRecord,
   NotifyProvider,
@@ -140,6 +141,8 @@ export class FixtureSeats implements SeatProvider {
   private readonly locks = new Map<string, FixtureLock>()
   /** Keyed by flight and booking passenger: a return trip has one seat per flight. */
   private readonly assignments = new Map<string, { seatCode: string; type: SeatType; paymentId: string | null }>()
+  /** The paid holds that became seats, so a repeated confirmation of the same payment is a yes. */
+  private readonly paidLocks = new Map<string, { seatCode: string; type: SeatType; paymentId: string }>()
   private lockSeq = 0
 
   constructor(@Inject(CLOCK) private readonly clock: ClockProvider) {
@@ -219,8 +222,17 @@ export class FixtureSeats implements SeatProvider {
     this.locks.delete(lockId)
   }
 
+  async extendHold(lockId: string, expiresAt: Date): Promise<boolean> {
+    const entry = this.locks.get(lockId)
+    if (!entry || new Date(entry.lock.expiresAt).getTime() <= this.clock.now().getTime()) return false
+    entry.lock = { ...entry.lock, expiresAt: expiresAt.toISOString() }
+    return true
+  }
+
   async confirm(lockId: string, paymentId: string | null): Promise<{ seatCode: string; type: SeatType }> {
     const entry = this.locks.get(lockId)
+    const paid = this.paidLocks.get(lockId)
+    if (!entry && paid && paid.paymentId === paymentId) return { seatCode: paid.seatCode, type: paid.type }
     if (!entry) throw new CheckInError(404, 'NOT_FOUND', `Seat hold ${lockId} not found`)
     if (new Date(entry.lock.expiresAt).getTime() <= this.clock.now().getTime()) {
       this.locks.delete(lockId)
@@ -229,6 +241,7 @@ export class FixtureSeats implements SeatProvider {
     this.locks.delete(lockId)
     const type = seatOf(entry.lock.seatCode)?.type ?? 'standard'
     this.assignments.set(seatKey(entry.lock.flightId, entry.bookingPassengerId), { seatCode: entry.lock.seatCode, type, paymentId })
+    if (paymentId) this.paidLocks.set(lockId, { seatCode: entry.lock.seatCode, type, paymentId })
     return { seatCode: entry.lock.seatCode, type }
   }
 
@@ -324,21 +337,16 @@ export class FixturePricing implements PricingProvider {
   }
 }
 
+/** Feature 5 stand-in: every fee is paid on the spot, and the service marks it paid itself (there is no seller hook). */
 @Injectable()
 export class FixturePayments implements PaymentProvider {
-  readonly charges: Array<{ amount: number; currency: 'THB'; purpose: string; reference: string; bookingId: string }> = []
+  readonly charges: Array<Parameters<PaymentProvider['charge']>[0]> = []
   private seq = 0
 
-  async charge(input: {
-    amount: number
-    currency: 'THB'
-    purpose: 'seat' | 'excess_baggage'
-    reference: string
-    bookingId: string
-  }): Promise<{ paymentId: string }> {
+  async charge(input: Parameters<PaymentProvider['charge']>[0]): Promise<FeePayment> {
     this.seq += 1
     this.charges.push(input)
-    return { paymentId: `pay-${this.seq}` }
+    return { paymentId: `pay-${this.seq}`, status: 'paid', checkoutUrl: null }
   }
 }
 

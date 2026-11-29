@@ -2,7 +2,7 @@ import { Module, type OnModuleInit } from '@nestjs/common'
 import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { PaymentsRefundsModule } from '@backend/modules/payments-refunds/payments-refunds.module'
 import { CargoRefundAdapter } from '@backend/modules/payments-refunds/cargo-refund.adapter'
-import { setCargoRefundPort } from './cargo-deps'
+import { setCargoPaymentReleasePort, setCargoRefundPort } from './cargo-deps'
 import { CargoController } from './cargo.controller'
 import { CargoService } from './cargo.service'
 import { CargoSettingsController } from './cargo-settings.controller'
@@ -56,8 +56,19 @@ const devControllers = process.env.NODE_ENV !== 'production' ? [CargoTestToolsCo
 export class CargoModule implements OnModuleInit {
   constructor(private readonly cargoRefunds: CargoRefundAdapter) {}
 
-  /** Cancels and rejections refund through Feature 5 (the card, the credit note, the journal), not a recorded-only row. */
+  /**
+   * Cancels and rejections refund through Feature 5 (the card, the credit note, the journal), not a recorded-only row. A booking
+   * cancelled before its waybill (no `payment_id` yet) ends its live payment through the same adapter, found by the booking.
+   */
   onModuleInit(): void {
     setCargoRefundPort((request) => this.cargoRefunds.refundForPayment(request))
+    setCargoPaymentReleasePort((request) =>
+      this.cargoRefunds.refund({
+        cargoBookingId: request.cargoBookingId,
+        reason: request.reason === 'flight' ? 'flight_cancelled' : 'cargo_cancel',
+        amount: request.amount,
+        note: `Cargo booking ${request.bookingRef}, cancelled before its Air Waybill`,
+      }),
+    )
   }
 }

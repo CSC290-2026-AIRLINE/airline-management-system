@@ -3,7 +3,7 @@ import { DbService } from '@backend/db/db.service'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { CargoBookingService, type QuoteInput, type BookingInput } from './cargo-booking.service'
 import { CargoEventsService } from './cargo-events.service'
-import { refundFailed, refundFull, getAircraftCapacity, seatsTakenOnFlight } from './cargo-deps'
+import { refundFailed, refundFull, getAircraftCapacity, releaseLivePayment, seatsTakenOnFlight } from './cargo-deps'
 import { availableKg } from './cargo-calc'
 import { committedKgOnFlight } from './cargo-weight'
 import { addDays, localDateStr } from './cargo-input'
@@ -544,17 +544,19 @@ export class CargoCustomerService {
         return { status: event.status_after }
       }
 
-      if (status === 'booked' && booking.payment_id) {
+      if (status === 'booked') {
         let refundResult: { refundId: string | undefined }
         try {
-          refundResult = await refundFull(
-            tx,
-            booking.booking_ref,
-            booking.payment_id,
-            Number(booking.quoted_charge),
-            'cancel',
-            this.clock.now(),
-          )
+          // Confirmed but not yet captured (no waybill, so no payment_id): Feature 5 voids the card, or refunds it if the capture
+          // landed meanwhile. A booking with its waybill is refunded on its payment, as before.
+          refundResult = booking.payment_id
+            ? await refundFull(tx, booking.booking_ref, booking.payment_id, Number(booking.quoted_charge), 'cancel', this.clock.now())
+            : await releaseLivePayment({
+                cargoBookingId: bookingId,
+                bookingRef: booking.booking_ref,
+                amount: Number(booking.quoted_charge),
+                reason: 'cancel',
+              })
         } catch (e) {
           throw refundFailed('cancellation', e)
         }

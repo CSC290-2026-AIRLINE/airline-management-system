@@ -75,6 +75,32 @@ export function setCargoRefundPort(port: CargoRefundPort | undefined): void {
   cargoRefundPort = port
 }
 
+/**
+ * Feature 5's way to end the live payment of a booking that has no Air Waybill yet (it was cancelled between the confirm and the
+ * capture, so `payment_id` is still empty): 5 finds the payment by the booking, voids it when only authorised, or refunds it in
+ * full when already captured. Answers the refund, or undefined when nothing was charged.
+ */
+export type CargoPaymentReleasePort = (request: {
+  cargoBookingId: string
+  bookingRef: string
+  amount: number
+  reason: 'cancel' | 'flight'
+}) => Promise<{ id: string } | undefined>
+
+let cargoPaymentReleasePort: CargoPaymentReleasePort | undefined
+
+/** Registered once at startup by `CargoModule`. */
+export function setCargoPaymentReleasePort(port: CargoPaymentReleasePort | undefined): void {
+  cargoPaymentReleasePort = port
+}
+
+/** Ends the live Feature 5 payment of a booking with no waybill yet. Without Feature 5 registered (unit tests) there is none. */
+export async function releaseLivePayment(request: Parameters<CargoPaymentReleasePort>[0]): Promise<{ refundId: string | undefined }> {
+  if (!cargoPaymentReleasePort) return { refundId: undefined }
+  const refund = await cargoPaymentReleasePort(request)
+  return { refundId: refund?.id }
+}
+
 // Fallback only: used when Feature 5's refund port is not registered
 const REFUND_REASON_MAP: Record<string, string> = {
   cancel: 'cargo_cancel',

@@ -9,6 +9,8 @@ import { getAircraftCapacity, seatsTakenOnFlight, awbPrefix } from './cargo-deps
 import { committedKgOnFlight } from './cargo-weight'
 
 const CARGO_CURRENCY = 'USD'
+/** The statuses a booking can have between its confirm and its capture and still be the shipper's: they get the Air Waybill. */
+const WAYBILL_STATUSES = new Set(['booked', 'rebook_required'])
 /** How many times a hold re-assigns a flight when the room it was quoted is taken before it gets the flight lock. */
 const MAX_ASSIGN_ATTEMPTS = 3
 
@@ -153,12 +155,17 @@ export class CargoBookingService {
     })
   }
 
+  /**
+   * Feature 5a's call once the shipper's card is authorised, before it captures: in one transaction, with the booking row locked,
+   * check the hold has not run out and the amount is the quoted charge, then append `confirmed` (`held` to `booked`). The Air
+   * Waybill is not issued here: the schema sets `payment_id`, `awb_number` and `awb_issued_at` together, at capture
+   * (`issueAirWaybill`). A repeat for a booking already booked and not yet paid by another payment is a yes (5a allows one live
+   * payment per booking). Any refusal makes 5a void the card.
+   */
   async confirmCargoBooking(ref: string, paymentId: string, amount: number) {
     return this.db.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<
-        { id: string; quoted_charge: string; hold_expires_at: Date; payment_id: string | null; awb_number: string | null }[]
-      >`
-        SELECT id, quoted_charge::text, hold_expires_at, payment_id, awb_number
+      const rows = await tx.$queryRaw<{ id: string; quoted_charge: string; hold_expires_at: Date; payment_id: string | null }[]>`
+        SELECT id, quoted_charge::text, hold_expires_at, payment_id
         FROM cargo_booking
         WHERE booking_ref = ${ref}
         FOR UPDATE
@@ -168,12 +175,16 @@ export class CargoBookingService {
       }
       const booking = rows[0]
 
-      if (booking.payment_id === paymentId) {
-        return { bookingId: booking.id, awbNumber: booking.awb_number, idempotent: true }
-      }
-
-      if (booking.payment_id !== null) {
+      if (booking.payment_id !== null && booking.payment_id !== paymentId) {
         throw new ConflictException({ error: { code: 'ALREADY_CONFIRMED', message: 'Booking is already confirmed' } })
+      }
+      const latest = await tx.cargo_shipment_event.findFirst({
+        where: { cargo_booking_id: booking.id },
+        orderBy: { seq: 'desc' },
+        select: { status_after: true },
+      })
+      if (booking.payment_id === paymentId || latest?.status_after === 'booked') {
+        return { bookingId: booking.id, idempotent: true }
       }
 
       const now = this.clock.now()
@@ -189,27 +200,90 @@ export class CargoBookingService {
         })
       }
 
-      const prefix = awbPrefix(tx)
-      const serial = await this.nextAwbSerial(tx)
-      const awb = awbNumber(prefix, serial)
-
-      await tx.cargo_booking.update({
-        where: { id: booking.id },
-        data: {
-          payment_id: paymentId,
-          awb_number: awb,
-          awb_issued_at: now,
-          updated_at: now,
-        },
-      })
-
+      // The shipper's "Booking confirmed" notice shows the Air Waybill, so it is written when the waybill is issued.
       await this.events.appendEvent(tx, {
         bookingId: booking.id,
         eventType: 'confirmed',
         actorType: 'system',
+        withoutNotice: true,
       })
 
+      return { bookingId: booking.id, idempotent: false }
+    })
+  }
+
+  /**
+   * Feature 5a's call once it has captured the booking's payment: issues the Air Waybill. In one transaction, with the booking row
+   * locked, it takes the next serial, sets `payment_id`, `awb_number` and `awb_issued_at` together (they never change after), and
+   * writes the shipper's "Booking confirmed" notice with the number. Safe to repeat: a booking that already has its waybill from
+   * this payment answers that waybill, and a second waybill is never issued. Refused for a booking that was never confirmed, or
+   * whose waybill belongs to another payment.
+   */
+  async issueAirWaybill(ref: string, paymentId: string): Promise<{ bookingId: string; awbNumber: string; idempotent: boolean }> {
+    return this.db.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: string; payment_id: string | null; awb_number: string | null }[]>`
+        SELECT id, payment_id, awb_number
+        FROM cargo_booking
+        WHERE booking_ref = ${ref}
+        FOR UPDATE
+      `
+      if (rows.length === 0) {
+        throw new NotFoundException({ error: { code: 'NOT_FOUND', message: `Booking ${ref} not found` } })
+      }
+      const booking = rows[0]
+      if (booking.payment_id === paymentId && booking.awb_number) {
+        return { bookingId: booking.id, awbNumber: booking.awb_number, idempotent: true }
+      }
+      if (booking.payment_id !== null) {
+        throw new ConflictException({ error: { code: 'ALREADY_CONFIRMED', message: 'The Air Waybill belongs to another payment' } })
+      }
+      // A booking cancelled (or otherwise closed) between the confirm and the capture gets no waybill and no notice: 5a gives
+      // the money back instead. One waiting for a new flight (`rebook_required`) is still the shipper's booking and keeps it.
+      const latest = await tx.cargo_shipment_event.findFirst({
+        where: { cargo_booking_id: booking.id },
+        orderBy: { seq: 'desc' },
+        select: { status_after: true },
+      })
+      if (!WAYBILL_STATUSES.has(latest?.status_after ?? '')) {
+        throw new ConflictException({
+          error: {
+            code: 'BOOKING_CLOSED',
+            message: `Booking ${ref} is ${latest?.status_after ?? 'unknown'}; no Air Waybill is issued`,
+            details: { status: latest?.status_after ?? null },
+          },
+        })
+      }
+      const confirmed = await tx.cargo_shipment_event.findFirst({
+        where: { cargo_booking_id: booking.id, event_type: 'confirmed' },
+        orderBy: { seq: 'desc' },
+        select: { id: true, event_type: true },
+      })
+      if (!confirmed) {
+        throw new ConflictException({ error: { code: 'INVALID_TRANSITION', message: 'The booking was never confirmed' } })
+      }
+
+      const now = this.clock.now()
+      const awb = awbNumber(awbPrefix(tx), await this.nextAwbSerial(tx))
+      await tx.cargo_booking.update({
+        where: { id: booking.id },
+        data: { payment_id: paymentId, awb_number: awb, awb_issued_at: now, updated_at: now },
+      })
+      await this.events.writeNotice(tx, booking.id, confirmed)
+
       return { bookingId: booking.id, awbNumber: awb, idempotent: false }
+    })
+  }
+
+  /**
+   * Feature 5a's call when the payment of a held booking ended unpaid: the hold ends now with an `expired` event and the shipper's
+   * notice, instead of waiting for the hold timer. A booking that moved on (paid, cancelled, already expired) is left alone.
+   */
+  async releaseCargoBooking(ref: string): Promise<boolean> {
+    return this.db.$transaction(async (tx) => {
+      const booking = await tx.cargo_booking.findUnique({ where: { booking_ref: ref }, select: { id: true } })
+      if (!booking || (await this.events.lockedStatus(tx, booking.id)) !== 'held') return false
+      await this.events.appendEvent(tx, { bookingId: booking.id, eventType: 'expired', actorType: 'system' })
+      return true
     })
   }
 

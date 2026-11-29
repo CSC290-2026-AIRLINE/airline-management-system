@@ -12,6 +12,7 @@ jest.mock('./cargo-deps', () => ({
   getAircraftCapacity: jest.fn().mockResolvedValue({ holdLimitKg: 4000, sellableSeats: 180 }),
   seatsTakenOnFlight: jest.fn().mockReturnValue(0),
   refundFull: jest.fn().mockResolvedValue({ refundId: 'refund-1' }),
+  releaseLivePayment: jest.fn().mockResolvedValue({ refundId: undefined }),
   refundFailed: (what: 'cancellation' | 'rejection', cause: unknown) =>
     jest.requireActual<typeof import('./cargo-deps')>('./cargo-deps').refundFailed(what, cause),
   loadedBaggageKg: jest.fn().mockReturnValue(null),
@@ -144,6 +145,43 @@ describe('CargoCustomerService.cancelMyBooking', () => {
 
     await service.cancelMyBooking('cust-1', 'b1')
     expect(refundFull).toHaveBeenCalledWith(tx, 'CB-000001', 'pay-1', 100, 'cancel', NOW)
+  })
+
+  it('a booked booking cancelled before its waybill ends its live payment through Feature 5, then cancels', async () => {
+    // Confirmed at authorisation, not yet captured: no payment_id, so the payment is found by the booking.
+    db.cargo_booking.findUnique.mockResolvedValue({
+      customer_id: 'cust-1',
+      booking_ref: 'CB-000001',
+      payment_id: null,
+      quoted_charge: '100.00',
+    })
+    events.lockedStatus.mockResolvedValue('booked')
+    const { refundFull, releaseLivePayment } = jest.requireMock('./cargo-deps')
+    refundFull.mockClear()
+    releaseLivePayment.mockClear()
+
+    await service.cancelMyBooking('cust-1', 'b1')
+    expect(releaseLivePayment).toHaveBeenCalledWith({ cargoBookingId: 'b1', bookingRef: 'CB-000001', amount: 100, reason: 'cancel' })
+    expect(refundFull).not.toHaveBeenCalled()
+    expect(events.appendEvent).toHaveBeenCalledWith(tx, expect.objectContaining({ eventType: 'cancelled', refundId: undefined }))
+  })
+
+  it('a booked booking with its waybill is refunded on its payment as before, and nothing is released', async () => {
+    db.cargo_booking.findUnique.mockResolvedValue({
+      customer_id: 'cust-1',
+      booking_ref: 'CB-000001',
+      payment_id: 'pay-1',
+      quoted_charge: '100.00',
+    })
+    events.lockedStatus.mockResolvedValue('booked')
+    const { refundFull, releaseLivePayment } = jest.requireMock('./cargo-deps')
+    refundFull.mockClear()
+    releaseLivePayment.mockClear()
+
+    await expect(service.cancelMyBooking('cust-1', 'b1')).resolves.toEqual({ status: 'cancelled', refundId: 'refund-1' })
+    expect(refundFull).toHaveBeenCalledWith(tx, 'CB-000001', 'pay-1', 100, 'cancel', NOW)
+    expect(releaseLivePayment).not.toHaveBeenCalled()
+    expect(events.appendEvent).toHaveBeenCalledWith(tx, expect.objectContaining({ eventType: 'cancelled', refundId: 'refund-1' }))
   })
 
   it('returns 404 when booking not found', async () => {

@@ -1,23 +1,41 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
-import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
+import { CargoBookingService } from '@backend/modules/cargo/cargo-booking.service'
 import { PaymentsCheckoutService } from '@backend/modules/payments-checkout/payments-checkout.service'
 import type { PaymentRecord } from '@backend/modules/payments-checkout/payment.types'
+import { CargoRefundAdapter } from '@backend/modules/payments-refunds/cargo-refund.adapter'
 
-/** The airline's 3-digit number on every Air Waybill; Feature 3's tickets use the same one. */
-const AIRLINE_NUMBER = '999'
+/** Feature 17's answers that mean "not this sale": the payment is voided, nobody is charged. */
+const REFUSALS = new Set([400, 404, 409, 422])
+
+/** Feature 17's refusal of a waybill for a booking that was cancelled (or otherwise closed) before the capture. */
+function bookingClosed(error: unknown): boolean {
+  const body = (error as { getResponse?: () => unknown })?.getResponse?.() as { error?: { code?: string } } | undefined
+  return body?.error?.code === 'BOOKING_CLOSED'
+}
+
+function statusOf(error: unknown): number | null {
+  const candidate = error as { status?: unknown; getStatus?: () => number }
+  if (typeof candidate?.status === 'number') return candidate.status
+  return typeof candidate?.getStatus === 'function' ? candidate.getStatus() : null
+}
 
 /**
- * The seller's side of a cargo payment (source feature 17), which Feature 5 plays for Feature 17 from the cargo tables:
+ * The seller's side of a cargo payment (source feature 17). Feature 17 owns the booking, its events, its notices and the Air
+ * Waybill; Feature 5 owns the money. They talk in process, through 17's `CargoBookingService`:
  *
- * - **Confirm.** Once the card is authorised, the booking moves from `held` to `booked` (a `confirmed` shipment event),
- *   if it is still held and its 15-minute hold has not ended. Anything else is a refusal, and 5a voids the authorisation.
- * - **Capture.** The Air Waybill is issued at capture: `payment_id`, `awb_number` and `awb_issued_at` are set together,
- *   once, and never change. If that fails the payment stays captured and a later pass issues it.
- * - **Release.** A payment that expired unpaid ends its hold early with an `expired` event.
+ * - **Confirm.** Once the card is authorised, 5a calls `confirmCargoBooking(ref, paymentId, amount)`. In one transaction 17
+ *   checks the hold and the amount and appends `confirmed` (the move from `held` to `booked`). A yes captures the card; a
+ *   refusal (`HOLD_EXPIRED`, `PAYMENT_MISMATCH`, a booking that is no longer held) voids it.
+ * - **Capture.** The Air Waybill is issued at capture (decision 8): 5a calls `issueAirWaybill(ref, paymentId)`, which sets
+ *   `payment_id`, `awb_number` and `awb_issued_at` together and sends the shipper's "Booking confirmed" notice. It is safe to
+ *   repeat. If it fails the payment stays captured, and the maintenance pass issues the waybill later. If 17 refuses because
+ *   the booking was cancelled before the capture (`BOOKING_CLOSED`), the captured money is refunded in full through
+ *   `CargoRefundAdapter`, with the same source key a cancel uses, so it is never refunded twice.
+ * - **Release.** A payment that expired unpaid calls `releaseCargoBooking(ref)`, which ends the hold early with an `expired`
+ *   event and its notice. A booking that has moved on is left alone.
  *
- * Feature 17 owns everything after this (acceptance, loading, cancelling); it asks `CargoRefundAdapter` when money goes
- * back. A second payment (`cargo_reweigh:<id>`) never sets the booking's `payment_id` or issues a second waybill.
+ * Feature 17 owns everything after this (acceptance, loading, cancelling); it asks `CargoRefundAdapter` when money goes back.
  */
 @Injectable()
 export class CargoSellerService {
@@ -25,8 +43,9 @@ export class CargoSellerService {
 
   constructor(
     private readonly db: DbService,
-    private readonly clock: SimulationClock,
     private readonly payments: PaymentsCheckoutService,
+    private readonly cargo: CargoBookingService,
+    private readonly cargoRefunds: CargoRefundAdapter,
   ) {
     this.payments.registerSellerConfirmation(17, (payment) => this.confirm(payment))
     this.payments.registerSellerCaptured(17, (payment) => this.issueAirWaybill(payment))
@@ -34,61 +53,47 @@ export class CargoSellerService {
     this.payments.registerMaintenanceTask(() => this.issueMissingAirWaybills())
   }
 
-  /** `held` to `booked`, inside one transaction with the booking row locked. A repeat of a yes is a yes. */
+  /** Feature 17 confirms the held booking and issues its Air Waybill, or says why not. A repeat for the same payment is a yes. */
   async confirm(payment: PaymentRecord): Promise<boolean> {
-    const cargoBookingId = payment.cargo_booking_id
-    if (!cargoBookingId) return false
-    const now = this.clock.now()
-    return this.db.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<{ flight_id: string; hold_expires_at: Date }[]>`
-        SELECT flight_id, hold_expires_at FROM cargo_booking WHERE id = ${cargoBookingId}::uuid FOR UPDATE`
-      const booking = rows[0]
-      if (!booking) return false
-      const latest = await tx.cargo_shipment_event.findFirst({
-        where: { cargo_booking_id: cargoBookingId },
-        orderBy: { seq: 'desc' },
-        select: { id: true, status_after: true },
-      })
-      if (latest?.status_after === 'booked') return true
-      if (latest?.status_after !== 'held' || booking.hold_expires_at.getTime() <= now.getTime()) return false
-      await tx.cargo_shipment_event.create({
-        data: {
-          cargo_booking_id: cargoBookingId,
-          previous_event_id: latest.id,
-          status_before: 'held',
-          event_type: 'confirmed',
-          status_after: 'booked',
-          flight_id: booking.flight_id,
-          actor_type: 'system',
-          occurred_at: now,
-        },
-      })
+    const ref = await this.referenceOf(payment)
+    if (!ref) return false
+    try {
+      await this.cargo.confirmCargoBooking(ref, payment.id, payment.amount_total)
       return true
-    })
+    } catch (error) {
+      const status = statusOf(error)
+      if (status !== null && REFUSALS.has(status)) {
+        this.logger.warn(`Cargo booking ${ref} was not confirmed (${status}); the authorisation is voided`)
+        return false
+      }
+      throw error
+    }
   }
 
-  /** Issues the Air Waybill for a captured booking payment. Safe to repeat: a booking that has one is left alone. */
+  /** Feature 17 issues the Air Waybill of a captured booking payment. A booking that already has it from this payment is left alone. */
   async issueAirWaybill(payment: PaymentRecord): Promise<void> {
-    const cargoBookingId = payment.cargo_booking_id
-    // Only the booking's own payment carries the waybill; a re-weigh charge is a second payment on the same booking.
-    if (!cargoBookingId || payment.purchase_ref !== `cargo_booking:${cargoBookingId}` || payment.status !== 'captured') return
-    await this.issue(payment.id, cargoBookingId, payment.captured_at ?? this.clock.now())
+    // Only the booking's own payment carries the waybill.
+    if (payment.status !== 'captured' || payment.purchase_ref !== `cargo_booking:${payment.cargo_booking_id}`) return
+    const ref = await this.referenceOf(payment)
+    if (ref) await this.issueOrRefund(ref, payment.id, payment.cargo_booking_id ?? '', payment.amount_total)
   }
 
-  private async issue(paymentId: string, cargoBookingId: string, issuedAt: Date): Promise<void> {
-    await this.db.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<{ awb_number: string | null }[]>`
-        SELECT awb_number FROM cargo_booking WHERE id = ${cargoBookingId}::uuid FOR UPDATE`
-      if (!rows[0] || rows[0].awb_number) return
-      const [{ serial }] = await tx.$queryRaw<{ serial: bigint }[]>`SELECT nextval('air_waybill_serial_seq') AS serial`
-      const number = Number(serial)
-      // The airline's number, a 7-digit serial and a check digit equal to the serial modulo 7.
-      const awb = `${AIRLINE_NUMBER}${String(number).padStart(7, '0')}${number % 7}`
-      await tx.cargo_booking.update({
-        where: { id: cargoBookingId },
-        data: { payment_id: paymentId, awb_number: awb, awb_issued_at: issuedAt, updated_at: this.clock.now() },
+  /** Issues the waybill, or gives the captured money back when Feature 17 says the booking was closed before the capture. */
+  private async issueOrRefund(ref: string, paymentId: string, cargoBookingId: string, amount: number): Promise<'issued' | 'refunded'> {
+    try {
+      await this.cargo.issueAirWaybill(ref, paymentId)
+      return 'issued'
+    } catch (error) {
+      if (!bookingClosed(error)) throw error
+      this.logger.warn(`Cargo booking ${ref} was closed before payment ${paymentId} was captured: no waybill, refunding it in full`)
+      await this.cargoRefunds.refund({
+        cargoBookingId,
+        reason: 'cargo_cancel',
+        amount,
+        note: `Cargo booking ${ref}, closed before its Air Waybill`,
       })
-    })
+      return 'refunded'
+    }
   }
 
   /** The maintenance pass: a captured cargo payment whose waybill was not issued (the app stopped between) gets it now. */
@@ -101,42 +106,36 @@ export class CargoSellerService {
         cargo_booking_payment_cargo_booking_idTocargo_booking: { awb_number: null },
       },
       take: 25,
-      select: { id: true, cargo_booking_id: true, captured_at: true },
+      select: {
+        id: true,
+        cargo_booking_id: true,
+        amount_total: true,
+        cargo_booking_payment_cargo_booking_idTocargo_booking: { select: { booking_ref: true } },
+      },
     })
+    let issued = 0
     for (const row of missing) {
-      if (row.cargo_booking_id) await this.issue(row.id, row.cargo_booking_id, row.captured_at ?? this.clock.now())
+      const ref = row.cargo_booking_payment_cargo_booking_idTocargo_booking?.booking_ref
+      if (!ref) continue
+      try {
+        if ((await this.issueOrRefund(ref, row.id, row.cargo_booking_id ?? '', Number(row.amount_total))) === 'issued') issued += 1
+      } catch (error) {
+        this.logger.warn(`Cargo booking ${ref}: the Air Waybill could not be issued yet: ${String(error)}`)
+      }
     }
-    if (missing.length > 0) this.logger.log(`Issued ${missing.length} Air Waybill(s) that were left over`)
-    return missing.length
+    if (issued > 0) this.logger.log(`Issued ${issued} Air Waybill(s) that were left over`)
+    return issued
   }
 
-  /** A payment that expired unpaid: the hold ends early. A booking that has moved on is left alone. */
+  /** A payment that expired unpaid: Feature 17 ends the hold early. */
   async release(payment: PaymentRecord): Promise<void> {
-    const cargoBookingId = payment.cargo_booking_id
-    if (!cargoBookingId) return
-    const now = this.clock.now()
-    await this.db.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<
-        { flight_id: string }[]
-      >`SELECT flight_id FROM cargo_booking WHERE id = ${cargoBookingId}::uuid FOR UPDATE`
-      const latest = await tx.cargo_shipment_event.findFirst({
-        where: { cargo_booking_id: cargoBookingId },
-        orderBy: { seq: 'desc' },
-        select: { id: true, status_after: true },
-      })
-      if (!rows[0] || latest?.status_after !== 'held') return
-      await tx.cargo_shipment_event.create({
-        data: {
-          cargo_booking_id: cargoBookingId,
-          previous_event_id: latest.id,
-          status_before: 'held',
-          event_type: 'expired',
-          status_after: 'expired',
-          flight_id: rows[0].flight_id,
-          actor_type: 'system',
-          occurred_at: now,
-        },
-      })
-    })
+    const ref = await this.referenceOf(payment)
+    if (ref) await this.cargo.releaseCargoBooking(ref)
+  }
+
+  private async referenceOf(payment: PaymentRecord): Promise<string | null> {
+    if (!payment.cargo_booking_id) return null
+    const booking = await this.db.cargo_booking.findUnique({ where: { id: payment.cargo_booking_id }, select: { booking_ref: true } })
+    return booking?.booking_ref ?? null
   }
 }
