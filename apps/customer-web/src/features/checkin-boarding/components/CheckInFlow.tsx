@@ -105,7 +105,12 @@ export function CheckInFlow({ api, now = () => new Date() }: { api: CheckInApi; 
     setBusy(true)
     setError(null)
     try {
-      const view = await api.confirmSeat(checkIn.id, { lockId })
+      const { pendingPayment, ...view } = await api.confirmSeat(checkIn.id, { lockId })
+      // A seat fee is paid on feature 5's page; the seat is the passenger's once that payment goes through.
+      if (pendingPayment?.checkoutUrl) {
+        window.location.assign(pendingPayment.checkoutUrl)
+        return
+      }
       setCheckIn(view)
       setStep(4)
     } catch (failure) {

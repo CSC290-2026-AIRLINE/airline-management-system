@@ -101,6 +101,14 @@ export class InMemoryRefundRepository implements RefundRepository {
     return Promise.resolve([...this.vouchers.values()])
   }
 
+  findRefundByCaseCompensation(caseCompensationId: string): Promise<RefundRecord | undefined> {
+    return Promise.resolve([...this.refunds.values()].find((refund) => refund.case_compensation_id === caseCompensationId))
+  }
+
+  findVoucherByCaseCompensation(caseCompensationId: string): Promise<VoucherRecord | undefined> {
+    return Promise.resolve([...this.vouchers.values()].find((voucher) => voucher.case_compensation_id === caseCompensationId))
+  }
+
   findVoucherById(id: string): Promise<VoucherRecord | undefined> {
     return Promise.resolve(this.vouchers.get(id))
   }

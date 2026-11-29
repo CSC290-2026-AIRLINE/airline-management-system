@@ -131,6 +131,14 @@ export class StaffComplaintsController {
     return this.service.decideCompensation(user.id, id, dto)
   }
 
+  /** Sends a compensation decision left pending back to Feature 5b. 409 when it is already paid or failed. */
+  @SupervisorOnly()
+  @Post(':id/compensation/retry')
+  @HttpCode(200)
+  retryCompensation(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.retryCompensation(user.id, id)
+  }
+
   @Post('delivery-log/:id/retry')
   @HttpCode(200)
   retryNotification(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {

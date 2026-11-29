@@ -5,7 +5,14 @@ jest.mock('@backend/modules/pricing/fare-quote/sim-clock', () => ({
   simNow: () => NOW,
 }))
 
-import { getAircraftCapacity, refundFull, seatsTakenOnFlight, setCargoRefundPort } from './cargo-deps'
+import {
+  getAircraftCapacity,
+  refundFull,
+  releaseLivePayment,
+  seatsTakenOnFlight,
+  setCargoPaymentReleasePort,
+  setCargoRefundPort,
+} from './cargo-deps'
 
 function makeDb() {
   return {
@@ -148,5 +155,26 @@ describe('refundFull with Feature 5 registered', () => {
   it('answers no refund id when the payment was only authorised and got voided', async () => {
     setCargoRefundPort(jest.fn().mockResolvedValue(undefined))
     expect(await refundFull(makeDb() as never, 'CB-000005', 'pay-5', 10, 'rejected')).toEqual({ refundId: undefined })
+  })
+})
+
+describe('releaseLivePayment', () => {
+  afterEach(() => setCargoPaymentReleasePort(undefined))
+  const request = { cargoBookingId: 'b1', bookingRef: 'CB-000001', amount: 100, reason: 'cancel' as const }
+
+  it('asks Feature 5 to end the payment found by the booking, and answers its refund', async () => {
+    const port = jest.fn().mockResolvedValue({ id: 'refund-9' })
+    setCargoPaymentReleasePort(port)
+    await expect(releaseLivePayment(request)).resolves.toEqual({ refundId: 'refund-9' })
+    expect(port).toHaveBeenCalledWith(request)
+  })
+
+  it('a voided authorisation has no refund', async () => {
+    setCargoPaymentReleasePort(jest.fn().mockResolvedValue(undefined))
+    await expect(releaseLivePayment(request)).resolves.toEqual({ refundId: undefined })
+  })
+
+  it('without Feature 5 registered there is nothing to release', async () => {
+    await expect(releaseLivePayment(request)).resolves.toEqual({ refundId: undefined })
   })
 })

@@ -14,6 +14,7 @@ jest.mock('./cargo-deps', () => ({
   getAircraftCapacity: jest.fn().mockResolvedValue({ holdLimitKg: 4000, sellableSeats: 180 }),
   seatsTakenOnFlight: jest.fn().mockReturnValue(0),
   refundFull: jest.fn().mockResolvedValue({ refundId: 'refund-1' }),
+  releaseLivePayment: jest.fn().mockResolvedValue({ refundId: undefined }),
   refundFailed: (what: 'cancellation' | 'rejection', cause: unknown) =>
     jest.requireActual<typeof import('./cargo-deps')>('./cargo-deps').refundFailed(what, cause),
   loadedBaggageKg: jest.fn().mockReturnValue(null),
@@ -280,6 +281,50 @@ describe('CargoDeskService', () => {
 
       await service.postEvent('b1', 'cancelled', 'Missed the flight', 'user-1')
       expect(refundFull).toHaveBeenCalledWith(expect.anything(), 'CB-000001', 'pay-1', 100, 'cancel')
+    })
+
+    it('a staff cancel of a booked booking before its waybill ends its live payment through Feature 5, then cancels', async () => {
+      const { refundFull, releaseLivePayment } = jest.requireMock('./cargo-deps')
+      refundFull.mockClear()
+      releaseLivePayment.mockClear()
+      events.lockedStatus.mockResolvedValue('booked')
+      events.appendEvent.mockResolvedValue({ status_after: 'cancelled', id: 'evt-7' })
+      const tx = db as unknown as ReturnType<typeof makeTx>
+      tx.cargo_booking.findUnique.mockResolvedValue({
+        id: 'b1',
+        booking_ref: 'CB-000001',
+        flight_id: 'f1',
+        payment_id: null,
+        quoted_charge: '100.00',
+        declared_weight_kg: '10.0',
+        cargo_shipment_event: [{ status_after: 'booked', event_type: 'confirmed', measured_weight_kg: null }],
+      })
+
+      await expect(service.postEvent('b1', 'cancelled', 'Shipper called', 'user-1')).resolves.toMatchObject({ status: 'cancelled' })
+      expect(releaseLivePayment).toHaveBeenCalledWith({ cargoBookingId: 'b1', bookingRef: 'CB-000001', amount: 100, reason: 'cancel' })
+      expect(refundFull).not.toHaveBeenCalled()
+    })
+
+    it('a staff cancel of a booked booking with its waybill refunds its payment as before', async () => {
+      const { refundFull, releaseLivePayment } = jest.requireMock('./cargo-deps')
+      refundFull.mockClear()
+      releaseLivePayment.mockClear()
+      events.lockedStatus.mockResolvedValue('booked')
+      events.appendEvent.mockResolvedValue({ status_after: 'cancelled', id: 'evt-8' })
+      const tx = db as unknown as ReturnType<typeof makeTx>
+      tx.cargo_booking.findUnique.mockResolvedValue({
+        id: 'b1',
+        booking_ref: 'CB-000001',
+        flight_id: 'f1',
+        payment_id: 'pay-1',
+        quoted_charge: '100.00',
+        declared_weight_kg: '10.0',
+        cargo_shipment_event: [{ status_after: 'booked', event_type: 'confirmed', measured_weight_kg: null }],
+      })
+
+      await service.postEvent('b1', 'cancelled', 'Shipper called', 'user-1')
+      expect(refundFull).toHaveBeenCalledWith(expect.anything(), 'CB-000001', 'pay-1', 100, 'cancel')
+      expect(releaseLivePayment).not.toHaveBeenCalled()
     })
 
     it('refuses to cancel an unpaid held booking with 409 and starts no refund', async () => {
