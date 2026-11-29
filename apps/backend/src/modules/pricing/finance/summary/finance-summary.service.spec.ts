@@ -53,11 +53,21 @@ describe('FinanceSummaryService', () => {
     expense: { groupBy: jest.fn(), findMany: jest.fn() },
     payment_schedule: { findMany: jest.fn() },
     finance_monthly_summary: { upsert: jest.fn(), findUnique: jest.fn(), findMany: jest.fn() },
+    finance_posting: { findMany: jest.fn() },
+    payment_line: { findMany: jest.fn() },
+    refund_line: { findMany: jest.fn() },
+    payment: { findMany: jest.fn() },
+    refund: { findMany: jest.fn() },
   }
 
   beforeEach(() => {
     jest.resetAllMocks()
     db.expense.groupBy.mockResolvedValue([])
+    db.finance_posting.findMany.mockResolvedValue([])
+    db.payment_line.findMany.mockResolvedValue([])
+    db.refund_line.findMany.mockResolvedValue([])
+    db.payment.findMany.mockResolvedValue([])
+    db.refund.findMany.mockResolvedValue([])
     service = new FinanceSummaryService(db as unknown as DbService)
   })
 
@@ -82,7 +92,7 @@ describe('FinanceSummaryService', () => {
       )
     })
 
-    it('saves the cost columns and profit for the first day of the month, with revenue at 0 until 5a / 5b', async () => {
+    it('saves the cost columns and profit for the first day of the month, with no income when nothing was posted', async () => {
       db.expense.groupBy.mockResolvedValue([sum('maintenance', 250000), sum('staff', 300000), sum('catering', 80000), sum('other', 20000)])
 
       await service.recompute('2026-11')
@@ -124,6 +134,123 @@ describe('FinanceSummaryService', () => {
       const [first, second] = db.finance_monthly_summary.upsert.mock.calls.map(([args]) => args as { where: unknown; update: object })
       expect(second.where).toEqual(first.where)
       expect({ ...second.update, computed_at: null }).toEqual({ ...first.update, computed_at: null })
+    })
+  })
+
+  describe('income from the finance journal', () => {
+    // A coupon priced at 107.00 by a quote with 7.00 VAT and 10.00 airport fee inside it.
+    const coupon = { fare_quote: { total_amount: '107.00', fare_quote_line: [{ amount: '7.00' }, { amount: '10.00' }] } }
+    const posting = (posting_type: string, source_id: string, payload: object) => ({ posting_type, source_id, payload })
+    const saved = () => (db.finance_monthly_summary.upsert.mock.calls[0][0] as { create: Record<string, unknown> }).create
+
+    it("reads the month's postings by occurred_at", async () => {
+      await service.recompute('2026-11')
+
+      expect(db.finance_posting.findMany).toHaveBeenCalledWith({
+        where: {
+          occurred_at: { gte: new Date('2026-11-01'), lt: new Date('2026-12-01') },
+          posting_type: { in: ['payment_captured', 'refund_succeeded', 'compensation_paid', 'refund_reversed'] },
+        },
+        select: { posting_type: true, source_id: true, payload: true },
+      })
+      expect(db.payment_line.findMany).not.toHaveBeenCalled()
+      expect(db.refund_line.findMany).not.toHaveBeenCalled()
+    })
+
+    it('counts captured cash as revenue, less the part paid with a voucher', async () => {
+      db.finance_posting.findMany.mockResolvedValue([
+        posting('payment_captured', 'pay-1', {
+          lines: [
+            { category: 'fare', amount: '214.00' },
+            { category: 'baggage', amount: '9.00' },
+          ],
+          voucher_amount: '20.00',
+        }),
+        posting('payment_captured', 'pay-2', { lines: [{ category: 'onboard_order', amount: '5.50' }], voucher_amount: '0.00' }),
+      ])
+
+      await service.recompute('2026-11')
+
+      expect(saved()).toMatchObject({ revenue_amount: '208.50' })
+      expect(db.payment_line.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { payment_id: { in: ['pay-1', 'pay-2'] }, line_type: { in: ['fare', 'award_fee'] } } }),
+      )
+    })
+
+    it("takes the taxes and fees inside the fare lines as pass-through, from each coupon's quote", async () => {
+      db.finance_posting.findMany.mockResolvedValue([
+        posting('payment_captured', 'pay-1', { lines: [{ category: 'fare', amount: '214.00' }], voucher_amount: '0.00' }),
+      ])
+      db.payment_line.findMany.mockResolvedValue([
+        { amount: '107.00', booking_coupon: coupon },
+        { amount: '107.00', booking_coupon: coupon },
+        { amount: '0.00', booking_coupon: { fare_quote: null } },
+      ])
+
+      await service.recompute('2026-11')
+
+      expect(saved()).toMatchObject({ revenue_amount: '214.00', pass_through_amount: '34.00', profit_amount: '180.00' })
+    })
+
+    it('counts cash paid back as refunds, without the cancellation fee kept, and takes back the refunded taxes', async () => {
+      db.finance_posting.findMany.mockResolvedValue([
+        posting('refund_succeeded', 'ref-1', {
+          lines: [
+            { category: 'fare', amount: '53.50' },
+            { category: 'cancellation_fee', amount: '53.50' },
+          ],
+        }),
+        posting('compensation_paid', 'ref-2', { lines: [{ category: 'unallocated', amount: '30.00' }] }),
+      ])
+      db.refund_line.findMany.mockResolvedValue([{ refund_id: 'ref-1', amount: '53.50', payment_line: { booking_coupon: coupon } }])
+
+      await service.recompute('2026-11')
+
+      expect(db.refund_line.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { refund_id: { in: ['ref-1', 'ref-2'] }, payment_line: { line_type: { in: ['fare', 'award_fee'] } } },
+        }),
+      )
+      expect(saved()).toMatchObject({ refund_amount: '83.50', pass_through_amount: '-8.50', profit_amount: '-75.00' })
+    })
+
+    it('subtracts a refund that failed late from the refunds, and adds its taxes back', async () => {
+      db.finance_posting.findMany.mockResolvedValue([
+        posting('refund_reversed', 'ref-1', { lines: [{ category: 'refund', amount: '53.50' }] }),
+      ])
+      db.refund_line.findMany.mockResolvedValue([{ refund_id: 'ref-1', amount: '53.50', payment_line: { booking_coupon: coupon } }])
+
+      await service.recompute('2026-12')
+
+      expect(saved()).toMatchObject({ refund_amount: '-53.50', pass_through_amount: '8.50', profit_amount: '45.00' })
+    })
+
+    it('reads a posting without lines (a seeded one) from its payment or refund row, so pass-through never outgrows revenue', async () => {
+      db.finance_posting.findMany.mockResolvedValue([
+        posting('payment_captured', 'pay-1', { booking_ref: 'AR7K2M', voucher_used: 20 }),
+        posting('refund_succeeded', 'ref-1', { booking_ref: 'AR7K2M' }),
+      ])
+      db.payment.findMany.mockResolvedValue([{ amount_total: '214.00', voucher_amount: '20.00' }])
+      db.refund.findMany.mockResolvedValue([{ id: 'ref-1', amount: '53.50' }])
+      db.payment_line.findMany.mockResolvedValue([
+        { amount: '107.00', booking_coupon: coupon },
+        { amount: '107.00', booking_coupon: coupon },
+      ])
+      db.refund_line.findMany.mockResolvedValue([{ refund_id: 'ref-1', amount: '53.50', payment_line: { booking_coupon: coupon } }])
+
+      await service.recompute('2026-11')
+
+      expect(db.payment.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['pay-1'] } },
+        select: { amount_total: true, voucher_amount: true },
+      })
+      expect(db.refund.findMany).toHaveBeenCalledWith({ where: { id: { in: ['ref-1'] } }, select: { id: true, amount: true } })
+      expect(saved()).toMatchObject({
+        revenue_amount: '194.00',
+        refund_amount: '53.50',
+        pass_through_amount: '25.50',
+        profit_amount: '115.00',
+      })
     })
   })
 

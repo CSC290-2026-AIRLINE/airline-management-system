@@ -16,9 +16,9 @@ const UNIT = 100 // multiplier 1.00 in hundredths
 
 /**
  * Crew pay and overtime (5c, stretch). The work (who flew how long) belongs to feature 8 and the ledger to the finance
- * group; this service prices it and pays it out on the fake provider. A pairing is priced once its last leg has
- * arrived; a pay run collects the accrued lines up to its period end, is approved by a different staff member, and pays
- * one payout per crew member. Paid lines never change: a correction is an adjustment line in the next run.
+ * group; this service prices it and pays it out on the fake provider. A pairing on a published roster is priced once
+ * its last leg has arrived (its flown legs only); a pay run collects the accrued lines up to its period end, is approved
+ * by a different staff member, and pays one payout per crew member. Paid lines never change: a correction is an adjustment line in the next run.
  *
  * Feature 8 has no backend yet, so its tables (pairing, pairing_leg, pairing_leg_assignment, crew) are read directly
  * and only read; the in-process service replaces those reads when it lands.
@@ -51,19 +51,23 @@ export class CrewPayService {
   // ----- pricing job ----------------------------------------------------------------------------------------------
 
   /**
-   * Prices every pairing whose legs have all arrived and that has no lines yet. One transaction per pairing; the unique
-   * index (crew, pairing, line type) makes a rerun create nothing new.
+   * Prices every pairing on a published roster whose legs have all ended and that has no lines yet. A leg has ended when
+   * its flight arrived or was cancelled; only the legs actually flown are paid, so a pairing with a cancelled leg is paid
+   * for the rest, and one with every leg cancelled pays nothing. A draft roster can still change, so it is never paid.
+   * One transaction per pairing; the unique index (crew, pairing, line type) makes a rerun create nothing new.
    */
   async pricePendingPairings(): Promise<number> {
     const pairings = await this.db.pairing.findMany({
       where: {
-        pairing_leg: { some: {}, none: { flight: { status: { not: 'arrived' } } } },
+        roster_run_pairing: { roster_run: { status: 'published' } },
+        pairing_leg: { some: { flight: { status: 'arrived' } }, none: { flight: { status: { notIn: ['arrived', 'cancelled'] } } } },
         payroll_line: { none: { line_type: 'base' } },
       },
       take: 25,
       include: {
         airport: { select: { timezone: true } },
         pairing_leg: {
+          where: { flight: { status: 'arrived' } },
           include: {
             flight: { select: { dep_at: true, arr_at: true } },
             pairing_leg_assignment: { where: { unassigned_at: null }, select: { crew_id: true, role: true } },

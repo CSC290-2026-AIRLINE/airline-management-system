@@ -24,8 +24,9 @@ interface QuoteLineRow {
 }
 
 // Feature 4's quote row. The service renames the lines relation to `lines`; `fare_quote_line` is accepted as well.
+// A price-only answer (`FareQuoteService.price`) that was not saved has no id.
 interface QuoteRow {
-  id: string
+  id: string | null
   fare_class_id: string
   currency: string
   total_amount: unknown
@@ -78,23 +79,40 @@ export class PricingAdapter implements PricingPort {
   // Feature 4 prices one passenger for one flight, cabin and fare class, so its total is the price per passenger.
   async quote(request: FareQuoteRequest): Promise<FareQuote> {
     try {
-      const quote = (await this.fareQuotes.create({
-        flight_id: request.flightId,
-        fare_class_id: request.fareClassId,
-        ...(request.seatType ? { seat_type: pricingSeatType(request.seatType) } : {}),
-        promo_code: request.promoCode,
-      })) as unknown as QuoteRow
-      const rows = quote.lines ?? quote.fare_quote_line ?? []
-      return {
-        fareQuoteId: quote.id,
-        fareClassId: quote.fare_class_id ?? request.fareClassId,
-        currency: quote.currency,
-        pricePerPassenger: Number(quote.total_amount),
-        fareRuleSnapshot: (quote.fare_rule_snapshot ?? null) as Record<string, unknown> | null,
-        lines: rows.map((line) => ({ kind: line.kind, label: line.label, amount: Number(line.amount) })),
-      }
+      return this.toFareQuote(await this.fareQuotes.create(this.quoteInput(request)), request)
     } catch (error) {
       throw this.translate(error)
+    }
+  }
+
+  // The same price as `quote`, but Feature 4 saves nothing; fareQuoteId is set only when a live shared quote exists.
+  async price(request: FareQuoteRequest): Promise<FareQuote> {
+    try {
+      return this.toFareQuote(await this.fareQuotes.price(this.quoteInput(request)), request)
+    } catch (error) {
+      throw this.translate(error)
+    }
+  }
+
+  private quoteInput(request: FareQuoteRequest) {
+    return {
+      flight_id: request.flightId,
+      fare_class_id: request.fareClassId,
+      ...(request.seatType ? { seat_type: pricingSeatType(request.seatType) } : {}),
+      promo_code: request.promoCode,
+    }
+  }
+
+  private toFareQuote(row: unknown, request: FareQuoteRequest): FareQuote {
+    const quote = row as QuoteRow
+    const rows = quote.lines ?? quote.fare_quote_line ?? []
+    return {
+      fareQuoteId: quote.id,
+      fareClassId: quote.fare_class_id ?? request.fareClassId,
+      currency: quote.currency,
+      pricePerPassenger: Number(quote.total_amount),
+      fareRuleSnapshot: (quote.fare_rule_snapshot ?? null) as Record<string, unknown> | null,
+      lines: rows.map((line) => ({ kind: line.kind, label: line.label, amount: Number(line.amount) })),
     }
   }
 

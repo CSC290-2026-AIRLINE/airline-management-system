@@ -3,6 +3,7 @@ import path from 'node:path'
 import { faker } from '@faker-js/faker'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { SELF_REGISTER_SCREENS } from '@backend/modules/admin-console/self-register'
+import { F10_SCREENS } from '@backend/modules/baggage/baggage.screens'
 import { F06_SCREENS } from '@backend/modules/checkin-boarding/checkin-boarding.screens'
 import { F08_SCREENS } from '@backend/modules/crew-rostering/crew-rostering.screens'
 import { seedCrewRosteringDemo } from '@backend/modules/crew-rostering/seed/crew-rostering-demo.seed'
@@ -677,6 +678,7 @@ async function seedAdminConsole(
     ...F5_SCREENS,
     ...F06_SCREENS,
     ...F08_SCREENS,
+    ...F10_SCREENS,
     ...F11_SCREENS,
     ...F13_SCREENS,
   ]
@@ -699,6 +701,7 @@ async function seedAdminConsole(
     { role: 'cs-agent', screens: ['f13.service_compensation'] },
     { role: 'cs-supervisor', screens: ['f13.service_compensation'] },
     { role: 'ops', screens: ['f08.roster_runs', 'f08.crew', 'f08.rules'] },
+    { role: 'baggage', screens: ['f10.baggage'] },
     { role: 'loyalty-admin', screens: ['f11.member_lookup', 'f11.loyalty_rules', 'f11.award_release', 'f11.lounge_desk'] },
     {
       role: 'finance',

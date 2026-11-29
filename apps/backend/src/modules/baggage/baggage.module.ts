@@ -1,9 +1,12 @@
-import { Module } from '@nestjs/common'
+import { Module, type OnModuleInit } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { S3Client } from '@aws-sdk/client-s3'
+import { AdminConsoleModule } from '@backend/modules/admin-console/admin-console.module'
+import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
 import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { FlightSchedulingModule } from '@backend/modules/flight-scheduling/flight-scheduling.module'
+import { PricingModule } from '@backend/modules/pricing/pricing.module'
 import { BaggageLifecycleModule } from './baggage-lifecycle.module'
 import { FOUND_BAG_CLOCK, FOUND_BAG_RECORDED_LISTENERS, type FoundBagRecordedListener } from './common/found-bag.ports'
 import { BaggageDeskController } from './baggage-desk.controller'
@@ -11,6 +14,7 @@ import { BaggageFlightController } from './baggage-flight.controller'
 import { BaggageSettingsController } from './baggage-settings.controller'
 import { BaggageSettingsService } from './baggage-settings.service'
 import { BaggageAdminGuard } from './guards/baggage-admin.guard'
+import { F10_SCREENS } from './baggage.screens'
 import { BaggageFlightService } from './baggage-flight.service'
 import { BagMatchController } from './bag-match.controller'
 import { BagMatchReviewService } from './bag-match-review.service'
@@ -35,10 +39,12 @@ import { StaffLostReportService } from './staff-lost-report.service'
  * Feature 10 (Lost and Found Baggage).
  * `DbModule` is `@Global()`, so `DbService` needs no import here. `AuditModule` brings the audit writer (ownership checks
  * at handover) and the shared simulation clock. `FlightSchedulingModule` (Feature 2) exports the flight event bus.
- * `BaggageLifecycleModule` shares BaggageCaseNotices, the one hook for Feature 13 notifications.
+ * `BaggageLifecycleModule` shares BaggageCaseNotices, the one hook for Feature 13 notifications. `PricingModule` (Feature 4)
+ * exports ExpenseService, which writes each recovery cost's expense. `AdminConsoleModule` (Feature 15) registers the F10
+ * screens and tells the guards which screens a role holds (Role access).
  */
 @Module({
-  imports: [AuditModule, FlightSchedulingModule, BaggageLifecycleModule],
+  imports: [AuditModule, AdminConsoleModule, FlightSchedulingModule, BaggageLifecycleModule, PricingModule],
   controllers: [
     FoundBagController,
     StationContactController,
@@ -105,4 +111,11 @@ import { StaffLostReportService } from './staff-lost-report.service'
     LostReportPhotoStorage,
   ],
 })
-export class BaggageModule {}
+export class BaggageModule implements OnModuleInit {
+  constructor(private readonly admin: AdminConsoleService) {}
+
+  async onModuleInit(): Promise<void> {
+    // Idempotent upsert on `code`, so the baggage screens appear in Role access without a manual insert.
+    await this.admin.registerSelfScreens(F10_SCREENS)
+  }
+}

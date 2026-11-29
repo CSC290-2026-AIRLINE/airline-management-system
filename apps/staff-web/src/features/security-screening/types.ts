@@ -40,7 +40,7 @@ export interface ScreeningRecord {
   similarity: string
   readonly now?: string
   readonly authority?: string
-  readonly bookingSource?: 'mock' | 'not_connected'
+  readonly bookingSource?: 'connected' | 'mock' | 'not_connected'
   readonly comparisonMatches?: readonly boolean[]
   readonly historyReviews?: readonly (Decision | undefined)[]
   readonly comparison: readonly Comparison[]

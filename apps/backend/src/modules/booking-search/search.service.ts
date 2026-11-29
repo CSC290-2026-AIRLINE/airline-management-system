@@ -125,7 +125,8 @@ export class SearchService {
         const seatsLeft = available.get(`${flight.id}/${fare.cabin}`) ?? 0
         if (seatsLeft < request.adults + request.children) continue
         try {
-          const quote = await this.pricing.quote({ flightId: flight.id, cabin: fare.cabin, fareClassId: fare.id })
+          // Price only: search must not save a quote per flight and fare class; the hold asks for the real quote.
+          const quote = await this.pricing.price({ flightId: flight.id, cabin: fare.cabin, fareClassId: fare.id })
           cabins.push({
             cabin: fare.cabin,
             fareClassId: fare.id,

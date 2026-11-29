@@ -236,7 +236,8 @@ export class ConfirmService {
 
     const passengerIds = [...new Set(booking.booking_passenger.map((passenger) => passenger.passenger_id))]
     try {
-      await this.screening.screen({ passengerIds })
+      const flightIds = [...new Set(booking.booking_segment.map((segment) => segment.flight_id))]
+      await this.screening.screen({ bookingId: booking.id, passengerIds, flightIds })
     } catch (error) {
       this.logger.error(`Screening failed for booking ${booking.booking_reference}`, error as Error)
     }

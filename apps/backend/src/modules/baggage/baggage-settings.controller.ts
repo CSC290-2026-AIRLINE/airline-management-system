@@ -15,8 +15,8 @@ function toValidationError(errors: ValidationError[]): FoundBagError {
 
 /**
  * `/api/staff/baggage-settings` (spec guard "B (admin)"): days until a case is lost and a held bag is unclaimed.
- * Admins only, for reading as well as changing: BaggageStaffGuard resolves the staff member, BaggageAdminGuard then
- * requires an admin role.
+ * For reading as well as changing: BaggageStaffGuard resolves the staff member, BaggageAdminGuard then requires the
+ * `f10.baggage_settings` screen (admin roles hold it; Role access can give it to another role).
  */
 @Controller('staff/baggage-settings')
 @UseGuards(BaggageStaffGuard, BaggageAdminGuard)
