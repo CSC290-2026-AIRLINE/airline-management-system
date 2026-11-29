@@ -114,6 +114,8 @@ export interface SeatProvider {
   /** A live hold and who holds it; null once it was released, confirmed or never existed. */
   lock(lockId: string): Promise<(SeatLock & { bookingPassengerId: string }) | null>
   release(lockId: string): Promise<void>
+  /** Moves the end of a live hold (the seat fee's payment window). False when the hold is no longer live. */
+  extendHold(lockId: string, expiresAt: Date): Promise<boolean>
   /** A paid seat is confirmed with the payment id, so the row carries both. A repeat with the same payment is a yes. */
   confirm(lockId: string, paymentId: string | null): Promise<{ seatCode: string; type: SeatType }>
   assigned(bookingPassengerId: string, flightId: string): Promise<{ seatCode: string; type: SeatType; paymentId: string | null } | null>
@@ -158,7 +160,7 @@ export interface PaymentProvider {
     bookingId: string
     /** One line per thing charged (`seat_assignment:<id>`, `checked_bag:<id>`); they add up to `amount`. */
     lines: { description: string; amount: number; sourceRef: string }[]
-    /** The deadline of the payment: the seat hold's end. Bags have none of their own. */
+    /** The deadline of the payment: the seat hold's end, the same instant. Bags have none of their own. */
     expiresAt?: Date
   }): Promise<FeePayment>
 }

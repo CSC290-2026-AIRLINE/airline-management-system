@@ -65,6 +65,12 @@ const bookingCancelled = () => new CheckInError(409, 'NOT_ELIGIBLE', 'The bookin
 const SEAT_HOLD_TTL_MS = 300_000
 
 /**
+ * How long a seat with a fee is kept while the passenger pays: Feature 5's usual payment window, the 15 minutes a Feature 3
+ * booking hold and a Feature 17 cargo hold give the customer to pay. The hold and the payment end at the same instant.
+ */
+const SEAT_PAYMENT_WINDOW_MS = 15 * 60_000
+
+/**
  * The passenger side of feature 6: find the booking, submit the passport, pick a seat, declare the bags and
  * collect the boarding pass. Every other feature sits behind a provider, the rules live in domain/.
  */
@@ -328,6 +334,14 @@ export class CheckInService {
   private async paySeat(record: CheckInRecord, held: SeatLock & { bookingPassengerId: string }): Promise<SeatConfirmView> {
     const booking = await this.bookingOf(record)
     const reference = `seat_assignment:${held.id}`
+    // The plain hold is too short to pay in (Feature 5 needs a few minutes of it to take a card), so it is stretched to the
+    // payment window. A hold already stretched for this seat keeps its end, which is the live payment's deadline.
+    const now = this.clock.now()
+    const holdEnds = new Date(held.expiresAt)
+    const deadline = holdEnds.getTime() - now.getTime() > SEAT_HOLD_TTL_MS ? holdEnds : new Date(now.getTime() + SEAT_PAYMENT_WINDOW_MS)
+    if (deadline !== holdEnds && !(await this.seats.extendHold(held.id, deadline))) {
+      throw new CheckInError(409, 'LOCK_EXPIRED', 'The seat hold has expired', { seatCode: held.seatCode })
+    }
     const charge = await this.payments.charge({
       amount: held.fee,
       currency: 'THB',
@@ -335,7 +349,7 @@ export class CheckInService {
       reference,
       bookingId: booking.bookingId,
       lines: [{ description: `Seat ${held.seatCode}`, amount: held.fee, sourceRef: reference }],
-      expiresAt: new Date(held.expiresAt),
+      expiresAt: deadline,
     })
     // Feature 5 already asked when it settled on the spot; asking again is a yes for the seat it confirmed then.
     if (charge.status === 'paid' && (await this.seatFeePaid(held.id, charge.paymentId))) {

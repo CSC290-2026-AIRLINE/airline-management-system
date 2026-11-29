@@ -222,6 +222,13 @@ export class FixtureSeats implements SeatProvider {
     this.locks.delete(lockId)
   }
 
+  async extendHold(lockId: string, expiresAt: Date): Promise<boolean> {
+    const entry = this.locks.get(lockId)
+    if (!entry || new Date(entry.lock.expiresAt).getTime() <= this.clock.now().getTime()) return false
+    entry.lock = { ...entry.lock, expiresAt: expiresAt.toISOString() }
+    return true
+  }
+
   async confirm(lockId: string, paymentId: string | null): Promise<{ seatCode: string; type: SeatType }> {
     const entry = this.locks.get(lockId)
     const paid = this.paidLocks.get(lockId)

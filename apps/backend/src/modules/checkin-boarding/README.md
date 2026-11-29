@@ -220,6 +220,11 @@ reference `seat_assignment:<lock id>` and the hold's end as its deadline; the ba
 `check_in:<check-in id>:bags:<n>`, one `baggage` line per bag (`checked_bag:<bag id>`). A live payment of the same
 purchase that asks for the same money is picked up again; one that is still unpaid and asks for other money is closed.
 
+The plain seat hold is five minutes, too short to pay in (feature 5 needs at least three minutes of it to take a card).
+When the passenger pays for a seat with a fee, the hold is stretched to feature 5's usual 15-minute payment window (the
+window of a feature 3 booking hold and a feature 17 cargo hold), and the payment ends at the same instant. A second Pay
+on a hold that was already stretched keeps its end. A hold that is gone by then answers `LOCK_EXPIRED`.
+
 Feature 5 settles the payment on the spot when it needs no page (the fake provider), else it answers the provider's
 hosted page (`pendingPayment.checkoutUrl` on the seat and bag responses). Either way it asks feature 6 once the card is
 authorised, through `CheckinSellerService` (payments-booking): `CheckInService.seatFeePaid` turns the live hold into the

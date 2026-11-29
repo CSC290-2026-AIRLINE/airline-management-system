@@ -15,12 +15,14 @@ type ChargeInput = Parameters<PaymentProvider['charge']>[0]
 
 const cents = (amount: number): number => Math.round(amount * 100)
 
-/** True when a live payment asks for exactly what this charge does: the same total and the same lines. */
+/** True when a live payment asks for exactly what this charge does: the same total, the same lines and the same deadline. */
 function sameCharge(payment: PaymentRecord, input: ChargeInput): boolean {
   const key = (ref: string | null, amount: number) => `${ref ?? ''}|${cents(amount)}`
   const ours = input.lines.map((line) => key(line.sourceRef, line.amount)).sort()
   const theirs = payment.lines.map((line) => key(line.source_ref, line.amount)).sort()
-  return cents(payment.amount_total) === cents(input.amount) && ours.join(',') === theirs.join(',')
+  // A seat's payment ends with its hold, so one that ends at another instant is not the same charge.
+  const sameDeadline = !input.expiresAt || payment.expires_at.getTime() === input.expiresAt.getTime()
+  return cents(payment.amount_total) === cents(input.amount) && ours.join(',') === theirs.join(',') && sameDeadline
 }
 
 function originOf(userType: 'customer' | 'staff'): string {

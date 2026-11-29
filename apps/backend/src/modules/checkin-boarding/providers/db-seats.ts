@@ -138,6 +138,15 @@ export class DbSeats implements SeatProvider {
     })
   }
 
+  async extendHold(lockId: string, expiresAt: Date): Promise<boolean> {
+    const now = this.clock.now()
+    const updated = await this.db.seat_assignment.updateMany({
+      where: { id: lockId, status: 'held', hold_expires_at: { gt: now } },
+      data: { hold_expires_at: expiresAt, updated_at: now },
+    })
+    return updated.count > 0
+  }
+
   async confirm(lockId: string, paymentId: string | null): Promise<{ seatCode: string; type: SeatType }> {
     const row = await this.db.seat_assignment.findUnique({ where: { id: lockId } })
     if (!row) throw new CheckInError(404, 'NOT_FOUND', `Seat hold ${lockId} not found`)

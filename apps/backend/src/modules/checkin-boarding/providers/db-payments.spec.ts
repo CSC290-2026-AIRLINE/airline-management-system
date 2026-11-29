@@ -121,6 +121,24 @@ describe('DbPayments', () => {
     expect(f5.createPayment).toHaveBeenCalled()
   })
 
+  it('a live seat payment that ends at another instant than the hold is closed and a new one started', async () => {
+    const { payments, f5 } = build()
+    const expiresAt = new Date(clock.now().getTime() + 15 * 60_000)
+    const seat = { ...BAGS, purpose: 'seat' as const, reference: 'seat_assignment:sa-1', expiresAt }
+    f5.findLivePaymentForPurchase.mockResolvedValue(paymentOf({ id: 'pay-old', expires_at: new Date(expiresAt.getTime() - 60_000) }))
+    await payments.charge(seat)
+    expect(f5.cancelUnpaid).toHaveBeenCalledWith('pay-old', 'replaced_by_new_charge')
+    expect(f5.createPayment.mock.calls[0][0]).toMatchObject({ expires_at: expiresAt })
+
+    // The same deadline is the same charge: it is picked up again.
+    f5.cancelUnpaid.mockClear()
+    f5.createPayment.mockClear()
+    f5.findLivePaymentForPurchase.mockResolvedValue(paymentOf({ id: 'pay-same', expires_at: expiresAt }))
+    await expect(payments.charge(seat)).resolves.toMatchObject({ paymentId: 'pay-1' })
+    expect(f5.cancelUnpaid).not.toHaveBeenCalled()
+    expect(f5.createPayment).not.toHaveBeenCalled()
+  })
+
   it('a payment feature 5 voided (the seller said no, or the card was refused) is reported as failed', async () => {
     const { payments, f5 } = build()
     f5.settleWithSeller.mockResolvedValue(paymentOf({ status: 'voided' }))

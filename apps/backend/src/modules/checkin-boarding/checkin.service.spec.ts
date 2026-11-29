@@ -884,11 +884,14 @@ describe('CheckInService seats', () => {
     expect(payments.charges).toHaveLength(0)
   })
 
-  it('a seat fee goes to feature 5 with one seat_fee line and the hold as its deadline', async () => {
-    const { svc, payments } = build()
+  it('a seat fee goes to feature 5 with one seat_fee line, and the hold is stretched to the 15-minute payment window', async () => {
+    const { svc, payments, clock } = build()
     const c = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
     await svc.submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
     const lock = await svc.holdSeat(cust, 'flt-fy204', { checkInId: c.id, seatCode: '4A' })
+    // The plain hold is five minutes.
+    expect(new Date(lock.expiresAt).getTime() - clock.now().getTime()).toBe(5 * 60_000)
+    const deadline = new Date(clock.now().getTime() + 15 * 60_000)
     const view = await svc.confirmSeat(cust, c.id, { lockId: lock.id })
     expect(view.pendingPayment).toBeNull()
     expect(payments.charges).toEqual([
@@ -899,9 +902,53 @@ describe('CheckInService seats', () => {
         reference: `seat_assignment:${lock.id}`,
         bookingId: 'bk-er224f',
         lines: [{ description: 'Seat 4A', amount: 250, sourceRef: `seat_assignment:${lock.id}` }],
-        expiresAt: new Date(lock.expiresAt),
+        expiresAt: deadline,
       },
     ])
+  })
+
+  it('the stretched hold and the payment end at the same instant, and a second Pay keeps that instant', async () => {
+    const { svc, payments, seats, clock } = build()
+    const c = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
+    await svc.submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
+    const lock = await svc.holdSeat(cust, 'flt-fy204', { checkInId: c.id, seatCode: '4A' })
+    const charge = jest
+      .spyOn(payments, 'charge')
+      .mockResolvedValue({ paymentId: 'pay-9', status: 'pending', checkoutUrl: 'https://pay.example/9' })
+
+    await svc.confirmSeat(cust, c.id, { lockId: lock.id })
+    const deadline = charge.mock.calls[0][0].expiresAt
+    expect(deadline).toEqual(new Date(clock.now().getTime() + 15 * 60_000))
+    expect((await seats.lock(lock.id))?.expiresAt).toBe(deadline?.toISOString())
+
+    // Six minutes on, the passenger presses Pay again: the hold is not stretched a second time.
+    clock.set(new Date(clock.now().getTime() + 6 * 60_000))
+    await svc.confirmSeat(cust, c.id, { lockId: lock.id })
+    expect(charge.mock.calls[1][0].expiresAt).toEqual(deadline)
+    expect((await seats.lock(lock.id))?.expiresAt).toBe(deadline?.toISOString())
+  })
+
+  it('a hold that cannot be stretched any more is LOCK_EXPIRED and nothing is charged', async () => {
+    const { svc, payments, seats } = build()
+    const c = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
+    await svc.submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
+    const lock = await svc.holdSeat(cust, 'flt-fy204', { checkInId: c.id, seatCode: '4A' })
+    // The lock goes between reading it and stretching it.
+    jest.spyOn(seats, 'extendHold').mockResolvedValue(false)
+    await expect(svc.confirmSeat(cust, c.id, { lockId: lock.id })).rejects.toMatchObject({ code: 'LOCK_EXPIRED' })
+    expect(payments.charges).toHaveLength(0)
+  })
+
+  it('a seat without a fee keeps its five-minute hold and is confirmed without a payment', async () => {
+    const { svc, payments, seats } = build()
+    const c = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
+    await svc.submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
+    const extend = jest.spyOn(seats, 'extendHold')
+    const lock = await svc.holdSeat(cust, 'flt-fy204', { checkInId: c.id, seatCode: '18B' })
+    expect(lock.fee).toBe(0)
+    await svc.confirmSeat(cust, c.id, { lockId: lock.id })
+    expect(extend).not.toHaveBeenCalled()
+    expect(payments.charges).toHaveLength(0)
   })
 
   it("a seat paid on the provider page is not the passenger's until feature 5 reports it paid", async () => {
