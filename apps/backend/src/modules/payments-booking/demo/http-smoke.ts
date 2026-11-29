@@ -480,7 +480,11 @@ async function main(): Promise<void> {
 
     /* 8. Onboard products (feature 12): an order is a 5a payment, paid at checkout; F12 confirms the order; a cancel refunds. */
     const onboard = app.get(OnboardPaymentsAdapter)
-    const confirmedBooking = await db.booking.findFirstOrThrow({ where: { customer_id: me.id, status: 'confirmed' }, select: { id: true } })
+    // An order belongs to a segment of the booking (product_order_booking_flight_fk), so the booking flies on this flight.
+    const confirmedBooking = await db.booking.findFirstOrThrow({
+      where: { customer_id: me.id, status: 'confirmed', booking_segment: { some: { flight_id: flight.id } } },
+      select: { id: true },
+    })
     const order = async (minutesLeft: number) =>
       db.product_order.create({
         data: {
