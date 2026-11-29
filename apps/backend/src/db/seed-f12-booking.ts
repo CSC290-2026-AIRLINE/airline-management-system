@@ -10,6 +10,9 @@
 import path from 'node:path'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from './generated/prisma/client'
+import type { DbService } from './db.service'
+import { CabinSettingsService } from '../modules/onboard-products/cabin-settings/cabin-settings.service'
+import { SystemClock } from '../modules/onboard-products/common/clock'
 
 try {
   process.loadEnvFile(path.join(__dirname, '..', '..', '.env'))
@@ -36,6 +39,7 @@ const TEST = {
   orderConfirmed: id('e12000000020'),
   orderCancelled: id('e12000000021'),
   paymentConfirmed: id('e12000000030'),
+  cutoffAircraft: id('e12000000031'),
 }
 
 const hoursFromNow = (h: number): Date => new Date(Date.now() + h * 3_600_000)
@@ -43,8 +47,9 @@ const addMinutes = (d: Date, m: number): Date => new Date(d.getTime() + m * 60_0
 
 async function main() {
   const email = process.argv[2]?.trim().toLowerCase()
+  const cutoffDemo = process.argv.includes('--cutoff-demo')
   if (!email) {
-    throw new Error('Usage: npm run db:seed:f12-booking -w apps/backend -- <the email you sign in with>')
+    throw new Error('Usage: npm run db:seed:f12-booking -w apps/backend -- <the email you sign in with> [--cutoff-demo]')
   }
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) })
   try {
@@ -61,10 +66,45 @@ async function main() {
     const bkkNrt = await prisma.route.findFirstOrThrow({ where: { origin: 'BKK', destination: 'NRT' } })
     const nrtBkk = await prisma.route.findFirstOrThrow({ where: { origin: 'NRT', destination: 'BKK' } })
 
-    // Two flights, more than 48 hours out. 96h and 120h keep clear of the other seeded flights on the same aircraft.
+    let outboundDeparture = hoursFromNow(96)
+    let inboundDeparture = hoursFromNow(120)
+    let aircraftId = aircraft.id
+    let demoCutoff: Date | undefined
+    if (cutoffDemo) {
+      const databaseHost = new URL(process.env.DATABASE_URL ?? '').hostname
+      if (
+        !['localhost', '127.0.0.1', '[::1]'].includes(databaseHost) ||
+        process.env.NODE_ENV === 'production' ||
+        process.env.SIMULATION_NOW_ISO
+      ) {
+        throw new Error('Use --cutoff-demo with a local database and a running clock.')
+      }
+      const existingOrder = await prisma.catering_order.findUnique({ where: { flight_id: TEST.outbound }, select: { id: true } })
+      if (existingOrder) throw new Error('FL501 already has a catering order. Use a fresh local demo database to replay the cutoff.')
+      const settings = new CabinSettingsService(prisma as DbService)
+      const windows = await settings.orderWindowHoursForFlights([{ id: TEST.outbound, route_id: bkkNrt.id }])
+      const window = windows.get(TEST.outbound)
+      if (window === undefined) throw new Error('Could not resolve the FL501 catering order window.')
+      demoCutoff = addMinutes(new SystemClock().now(), 5)
+      outboundDeparture = addMinutes(demoCutoff, window * 60)
+      inboundDeparture = new Date(Math.max(inboundDeparture.getTime(), addMinutes(outboundDeparture, 24 * 60).getTime()))
+      // The fully seeded timetable can occupy existing aircraft at this exact time.
+      const demoAircraft = await prisma.aircraft.upsert({
+        where: { id: TEST.cutoffAircraft },
+        update: {},
+        create: {
+          id: TEST.cutoffAircraft,
+          tail_number: 'HS-F12',
+          aircraft_type_id: aircraft.aircraft_type_id,
+          entry_into_service_date: aircraft.entry_into_service_date,
+          base_airport_code: aircraft.base_airport_code,
+        },
+      })
+      aircraftId = demoAircraft.id
+    }
     const flights = [
-      { id: TEST.outbound, number: 'FL501', route: bkkNrt.id, dep: hoursFromNow(96), minutes: 390, cabin: 'economy' },
-      { id: TEST.inbound, number: 'FL502', route: nrtBkk.id, dep: hoursFromNow(120), minutes: 390, cabin: 'business' },
+      { id: TEST.outbound, number: 'FL501', route: bkkNrt.id, dep: outboundDeparture, minutes: 390, cabin: 'economy' },
+      { id: TEST.inbound, number: 'FL502', route: nrtBkk.id, dep: inboundDeparture, minutes: 390, cabin: 'business' },
     ]
     for (const f of flights) {
       const data = {
@@ -75,7 +115,7 @@ async function main() {
         scheduled_arr_at: addMinutes(f.dep, f.minutes),
         dep_at: f.dep,
         arr_at: addMinutes(f.dep, f.minutes),
-        aircraft_id: aircraft.id,
+        aircraft_id: aircraftId,
         status: 'scheduled',
       }
       await prisma.flight.upsert({ where: { id: f.id }, update: data, create: { id: f.id, ...data } })
@@ -302,6 +342,7 @@ async function main() {
     }
 
     console.log(`Test booking FTEST2 ready for ${email}.`)
+    if (demoCutoff) console.log('FL501 natural catering cutoff: ' + demoCutoff.toISOString())
     console.log('Open /bookings/FTEST2. FL501 BKK→NRT is economy (paid meals), FL502 NRT→BKK is business (complimentary).')
   } finally {
     await prisma.$disconnect()

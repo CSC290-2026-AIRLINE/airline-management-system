@@ -91,7 +91,7 @@ export class ProductOrdersService {
     const cabin = this.resolveCabin(query.cabin)
     const settings = await this.settings.resolveForFlight(flightId, cabin)
     const now = this.clock.now()
-    const cutoff = await this.orderCutoff(flightId, flight.scheduledDeparture, settings.orderWindowHours)
+    const cutoff = cutoffAt(flight.scheduledDeparture, settings.orderWindowHours)
 
     const menu = await this.menuFor(flightId, flight.routeId, cabin)
     const productIds = menu.map((m) => m.productId)
@@ -214,7 +214,7 @@ export class ProductOrdersService {
     const flight = await this.flightContext.getFlight(input.flightId)
     const settings = await this.settings.resolveForFlight(input.flightId, input.cabin)
     const now = this.clock.now()
-    const cutoff = await this.orderCutoff(input.flightId, flight.scheduledDeparture, settings.orderWindowHours)
+    const cutoff = cutoffAt(flight.scheduledDeparture, settings.orderWindowHours)
     if (!settings.preorderEnabled) {
       throw new ApiErrorException('ORDER_WINDOW_CLOSED', 'Pre-ordering is not available in this cabin.', 409)
     }
@@ -383,7 +383,7 @@ export class ProductOrdersService {
 
     const flight = await this.flightContext.getFlight(order.flight_id)
     const settings = await this.settings.resolveForFlight(order.flight_id, order.cabin as F12Cabin)
-    const cutoff = await this.orderCutoff(order.flight_id, flight.scheduledDeparture, settings.orderWindowHours)
+    const cutoff = cutoffAt(flight.scheduledDeparture, settings.orderWindowHours)
     if (!isOrderWindowOpen(this.clock.now(), cutoff)) {
       throw new ApiErrorException('ORDER_WINDOW_CLOSED', 'The order window for this flight has closed.', 409, {
         cutoffAt: cutoff.toISOString(),
@@ -436,7 +436,7 @@ export class ProductOrdersService {
     const due = await this.db.product_order.findMany({
       where: {
         status: 'pending_payment',
-        OR: [{ expires_at: { lte: now } }, { flight: { catering_order: { simulated_cutoff_at: { lte: now } } } }],
+        expires_at: { lte: now },
       },
       include: { product_order_line: { where: { deleted_at: null } } },
     })
@@ -698,20 +698,11 @@ export class ProductOrdersService {
     return 'economy'
   }
 
-  private async orderCutoff(flightId: string, departure: Date, hours: number): Promise<Date> {
-    const order = await this.db.catering_order.findUnique({
-      where: { flight_id: flightId },
-      select: { simulated_cutoff_at: true },
-    })
-    const standard = cutoffAt(departure, hours)
-    return order?.simulated_cutoff_at && order.simulated_cutoff_at < standard ? order.simulated_cutoff_at : standard
-  }
-
   private async toDtoWithCutoff(row: Parameters<ProductOrdersService['toDto']>[0]): Promise<ProductOrderDto> {
     const dto = this.toDto(row)
     const flight = await this.flightContext.getFlight(row.flight_id)
     const settings = await this.settings.resolveForFlight(row.flight_id, row.cabin as F12Cabin)
-    dto.cutoffAt = (await this.orderCutoff(row.flight_id, flight.scheduledDeparture, settings.orderWindowHours)).toISOString()
+    dto.cutoffAt = cutoffAt(flight.scheduledDeparture, settings.orderWindowHours).toISOString()
     return dto
   }
 

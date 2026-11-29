@@ -176,7 +176,7 @@ function groupByCabin(lines: CateringOrderLine[]): { cabin: Cabin | 'all'; lines
 
 // The stage changes that need an "are you sure" first. `null` means no
 // dialog is open.
-type PendingAction = 'transfer' | 'simulate-close'
+type PendingAction = 'transfer'
 
 // -- component -------------------------------------------------------------
 
@@ -341,22 +341,6 @@ export function CateringOrdersPage() {
     }
   }
 
-  async function handleSimulateClose() {
-    if (!selectedId) return
-    setBusy(true)
-    try {
-      const order = await api.orders.simulateOrderingClose(selectedId)
-      setOrders((current) => ({ ...current, [selectedId]: order }))
-      await refreshFlights()
-      showToast('success', 'Ordering closed and catering plan generated.')
-    } catch (error) {
-      showToast('error', error instanceof Error ? error.message : 'Could not simulate closing ordering.')
-    } finally {
-      setBusy(false)
-      setPendingAction(null)
-    }
-  }
-
   async function handleTransfer() {
     if (selectedId == null) return
     setBusy(true)
@@ -381,7 +365,6 @@ export function CateringOrdersPage() {
 
   function confirmPendingAction() {
     if (pendingAction === 'transfer') void handleTransfer()
-    if (pendingAction === 'simulate-close') void handleSimulateClose()
   }
 
   // -- derived state ------------------------------------------------------
@@ -431,13 +414,6 @@ export function CateringOrdersPage() {
           `This loads ${itemCount} item${itemCount === 1 ? '' : 's'} (${formatQuantity(totalUnits)} units) for ${flightNumber} onto the aircraft and takes them out of ` +
           `${selectedWarehouse?.name ?? 'the warehouse'}. The stock leaves the warehouse and cannot be put back from this page.`,
         confirmLabel: 'Transfer to aircraft',
-      }
-    }
-    if (pendingAction === 'simulate-close') {
-      return {
-        title: `Simulate closing ordering for ${flightNumber}?`,
-        body: 'This closes customer preordering for this flight in the development database and generates its catering plan.',
-        confirmLabel: 'Simulate ordering close',
       }
     }
     return null
@@ -634,11 +610,6 @@ export function CateringOrdersPage() {
                 </CardTitle>
                 <CardDescription>Catering order for this flight</CardDescription>
                 <CardAction className="flex flex-wrap items-center justify-end gap-2">
-                  {selectedOrder?.simulationAvailable && selectedStatus === 'ordering_open' && (
-                    <Button type="button" variant="outline" onClick={() => setPendingAction('simulate-close')} disabled={busy}>
-                      Simulate ordering close
-                    </Button>
-                  )}
                   {selectedStatus === 'order_ready' && (
                     <Button type="button" variant="outline" onClick={handleRefresh} disabled={busy}>
                       Refresh order

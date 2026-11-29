@@ -218,7 +218,7 @@ export class CabinSettingsService {
       order_window_hours: this.coalesceForCreate(input.scope, input.orderWindowHours, 48),
       premium_meals_allowed: this.coalesceForCreate(input.scope, input.premiumMealsAllowed, false),
       snacks_enabled: this.coalesceForCreate(input.scope, input.snacksEnabled, true),
-      snacks_complimentary: input.snacksComplimentary ?? null,
+      snacks_complimentary: this.coalesceForCreate(input.scope, input.snacksComplimentary, false),
       duty_free_enabled: this.coalesceForCreate(input.scope, input.dutyFreeEnabled, true),
       onboard_buffer_percent: this.coalesceForCreate(input.scope, input.onboardBufferPercent, 10),
       updated_by_staff_id: staffId,
@@ -266,7 +266,7 @@ export class CabinSettingsService {
     if (input.snacksEnabled !== undefined) data.snacks_enabled = input.snacksEnabled
     else if (input.scope === 'network') data.snacks_enabled = existing.snacks_enabled ?? true
     if (input.snacksComplimentary !== undefined) {
-      data.snacks_complimentary = input.snacksComplimentary ?? null
+      data.snacks_complimentary = this.coalesceForCreate(input.scope, input.snacksComplimentary, false)
     }
     if (input.dutyFreeEnabled !== undefined) data.duty_free_enabled = input.dutyFreeEnabled
     else if (input.scope === 'network') data.duty_free_enabled = existing.duty_free_enabled ?? true

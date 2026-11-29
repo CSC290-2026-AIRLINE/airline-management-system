@@ -186,7 +186,7 @@ export class CateringOrdersService {
     return flights.map((flight) => {
       const order = flight.catering_order
       const summary = passengers.get(flight.id)
-      const cutoff = order?.simulated_cutoff_at ?? cutoffs.get(flight.id) ?? flight.scheduled_dep_at
+      const cutoff = cutoffs.get(flight.id) ?? flight.scheduled_dep_at
       if (!order || (order.status === 'generated' && this.clock.now().getTime() < cutoff.getTime())) {
         return {
           ...this.openOrder(flight, summary?.passengers ?? 0, cutoff, flight.flight_report != null),
@@ -308,31 +308,6 @@ export class CateringOrdersService {
     }
   }
 
-  async canSimulateClose(staffId: string): Promise<boolean> {
-    if (process.env.NODE_ENV !== 'development' || process.env.F12_DEMO_ENABLED !== 'true') return false
-    const admin = await this.db.staff.findFirst({
-      where: { id: staffId, deleted_at: null, user: { disabled_at: null, deleted_at: null }, role: { is_admin: true } },
-      select: { id: true },
-    })
-    return admin != null
-  }
-
-  async simulateClose(flightId: string, staffId: string): Promise<CateringOrderDto> {
-    if (process.env.NODE_ENV !== 'development' || process.env.F12_DEMO_ENABLED !== 'true') {
-      throw new ApiErrorException('NOT_FOUND', 'Ordering simulation is only available in development.', 404)
-    }
-    if (!(await this.canSimulateClose(staffId))) {
-      throw new ApiErrorException('FORBIDDEN', 'Only administrators can simulate ordering closure.', 403)
-    }
-    const order = await this.db.catering_order.findUnique({ where: { flight_id: flightId } })
-    if (order?.simulated_cutoff_at) return this.get(flightId)
-    const now = this.clock.now()
-    if (now >= (await this.cutoffFor(flightId))) {
-      throw new ApiErrorException('ORDER_WINDOW_CLOSED', 'Ordering has already closed for this flight.', 409)
-    }
-    return this.generate(flightId, staffId, now)
-  }
-
   // Staff refresh: re-count the order against the current stock. The
   // order only exists after the cutoff, so a refresh before it is
   // refused with ORDER_NOT_YET_DUE.
@@ -351,7 +326,7 @@ export class CateringOrdersService {
   // first generation only) and the staff refresh (staffId set). The
   // lines are replaced; stock already transferred for the flight counts
   // as covered, so a refresh after the transfer does not turn it short.
-  async generate(flightId: string, staffId: string | null, simulatedCutoff?: Date): Promise<CateringOrderDto> {
+  async generate(flightId: string, staffId: string | null): Promise<CateringOrderDto> {
     const flight = await this.db.flight.findUnique({ where: { id: flightId } })
     if (!flight) throw new ApiErrorException('NOT_FOUND', 'Flight not found.', 404)
     if (flight.status === 'cancelled') {
@@ -365,13 +340,12 @@ export class CateringOrdersService {
       throw new ApiErrorException('CATERING_CLOSED', 'Catering order is already loaded or closed.', 409)
     }
 
-    const cutoffAt = existing?.simulated_cutoff_at ?? simulatedCutoff ?? (await this.cutoffFor(flightId))
+    const cutoffAt = await this.cutoffFor(flightId)
     const resolved = await this.cabinSettings.resolveAllForFlight(flightId)
     const warehouse = await this.flightContext.warehouseForFlight(flightId)
     const lines = await this.buildLines(flightId, flight.route_id, warehouse.id, resolved)
 
     const now = this.clock.now()
-    const simulation = simulatedCutoff ? { simulated_cutoff_at: cutoffAt } : {}
     await this.db.$transaction(async (tx) => {
       let row
       if (existing) {
@@ -381,7 +355,6 @@ export class CateringOrdersService {
           data: {
             status: 'generated',
             cutoff_at: cutoffAt,
-            ...simulation,
             generated_at: now,
             generated_by_staff_id: staffId,
             warehouse_id: warehouse.id,
@@ -394,7 +367,6 @@ export class CateringOrdersService {
             warehouse_id: warehouse.id,
             status: 'generated',
             cutoff_at: cutoffAt,
-            ...simulation,
             generated_at: now,
             generated_by_staff_id: staffId,
           },
@@ -540,11 +512,6 @@ export class CateringOrdersService {
   async cutoffFor(flightId: string): Promise<Date> {
     const flight = await this.db.flight.findUnique({ where: { id: flightId } })
     if (!flight) throw new ApiErrorException('NOT_FOUND', 'Flight not found.', 404)
-    const order = await this.db.catering_order.findUnique({
-      where: { flight_id: flightId },
-      select: { simulated_cutoff_at: true },
-    })
-    if (order?.simulated_cutoff_at) return order.simulated_cutoff_at
     const windowHours = await this.cabinSettings.orderWindowHoursForFlight(flightId)
     return new Date(flight.scheduled_dep_at.getTime() - windowHours * 3600 * 1000)
   }

@@ -97,9 +97,8 @@ export class FlightsController {
   // The catering order of this flight: required, available and short
   // quantities per line.
   @Get('catering-order')
-  async getCateringOrder(@Param('flightId') flightId: string, @CurrentStaff() staff: StaffContext) {
-    const order = await this.cateringOrders.get(flightId)
-    return { ...order, simulationAvailable: order.status === 'open' && (await this.cateringOrders.canSimulateClose(staff.id)) }
+  async getCateringOrder(@Param('flightId') flightId: string) {
+    return this.cateringOrders.get(flightId)
   }
 
   // Refresh the order against the current stock. The order is

@@ -320,7 +320,6 @@ model catering_order {
   warehouse_id          String                @db.Uuid
   status                String                @default("generated")
   cutoff_at             DateTime              @db.Timestamptz(6)
-  simulated_cutoff_at   DateTime?             @db.Timestamptz(6)
   generated_at          DateTime              @db.Timestamptz(6)
   generated_by_staff_id String?               @db.Uuid
   loaded_at             DateTime?             @db.Timestamptz(6)
