@@ -63,16 +63,33 @@ export function demoCabinSummaries(): SeatMapCabin[] {
   return DEMO_CABINS.map(({ cabin }) => ({ cabin, capacity: demoCabinCapacity(cabin) }))
 }
 
+// Feature 9's row type names for the seat types of the demo.
+const ROW_TYPE: Partial<Record<SeatType, string>> = { extra_legroom: 'extra_legroom', exit: 'exit_row' }
+
+/**
+ * The demo layout in Feature 9's `aircraft_type.layout` format (cabin_class, first_row, last_row, row_types,
+ * blocked_seats), the one Feature 6 check-in and Feature 9's seat map read. Feature 3's adapter reads it too.
+ */
 export function demoAircraftLayout() {
   return {
-    rows: DEMO_ROW_COUNT,
-    columns: COLUMNS,
-    cabins: DEMO_CABINS.map(({ cabin, rows, columns, seatTypes, blockedColumns }) => ({
-      cabin,
-      rows: [rows.from, rows.to],
-      columns,
-      seatTypes: seatTypes ?? {},
-      blockedColumns: blockedColumns ?? [],
-    })),
+    cabins: DEMO_CABINS.map(({ cabin, rows, columns, seatTypes, blockedColumns }) => {
+      const rowTypes: Record<string, number[]> = {}
+      for (const [row, type] of Object.entries(seatTypes ?? {})) {
+        const name = ROW_TYPE[type]
+        if (name) (rowTypes[name] ??= []).push(Number(row))
+      }
+      const blockedSeats = Array.from({ length: rows.to - rows.from + 1 }, (_, i) => rows.from + i).flatMap((row) =>
+        (blockedColumns ?? []).map((column) => `${row}${column}`),
+      )
+      return {
+        cabin_class: cabin,
+        first_row: rows.from,
+        last_row: rows.to,
+        columns,
+        aisle_after: [columns[Math.ceil(columns.length / 2) - 1]],
+        row_types: rowTypes,
+        blocked_seats: blockedSeats,
+      }
+    }),
   }
 }
