@@ -7526,6 +7526,25 @@ async function seedFeature6(prisma: PrismaClient): Promise<void> {
     })
   }
 
+  // The demo bookings take seats, so feature 3 must not sell them again. Counted from the confirmed coupons rather than
+  // added to, so a second run, or a booking on these flights from an earlier run of another seeder, counts once.
+  for (const { row } of flights) {
+    for (const cabin of CABINS) {
+      const sold = await prisma.booking_coupon.count({
+        where: {
+          flight_id: row.id,
+          status: 'confirmed',
+          booking_segment: { cabin },
+          booking_passenger: { passenger_type: { not: 'infant' } },
+        },
+      })
+      await prisma.seat_inventory.update({
+        where: { flight_id_cabin: { flight_id: row.id, cabin } },
+        data: { sold_count: sold, updated_at: now },
+      })
+    }
+  }
+
   console.log(`Seeded the Feature 6 network: ${airports} airports, 2 routes, 1 aircraft type, ${aircraft.size} aircraft, 2 flights.`)
   console.log(
     `Seeded the Feature 6 pricing: ${fareClasses.size} fare classes, ${fareClasses.size} baggage rates, ${SEAT_FEES.length} seat fees.`,
