@@ -3,6 +3,7 @@ import type { DbService } from '@backend/db/db.service'
 import type { CargoBookingService } from '@backend/modules/cargo/cargo-booking.service'
 import type { PaymentsCheckoutService } from '@backend/modules/payments-checkout/payments-checkout.service'
 import type { PaymentRecord } from '@backend/modules/payments-checkout/payment.types'
+import type { CargoRefundAdapter } from '@backend/modules/payments-refunds/cargo-refund.adapter'
 import { CargoSellerService } from './cargo-seller.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -25,12 +26,14 @@ function setup() {
     issueAirWaybill: jest.fn().mockResolvedValue({ bookingId: 'cb-1', awbNumber: '99900000420', idempotent: false }),
     releaseCargoBooking: jest.fn().mockResolvedValue(true),
   }
+  const cargoRefunds = { refund: jest.fn().mockResolvedValue({ id: 'refund-1' }) }
   const seller = new CargoSellerService(
     db as unknown as DbService,
     payments as unknown as PaymentsCheckoutService,
     cargo as unknown as CargoBookingService,
+    cargoRefunds as unknown as CargoRefundAdapter,
   )
-  return { seller, payments, db, cargo }
+  return { seller, payments, db, cargo, cargoRefunds }
 }
 
 describe('CargoSellerService', () => {
@@ -42,10 +45,27 @@ describe('CargoSellerService', () => {
     expect(payments.registerMaintenanceTask).toHaveBeenCalledWith(expect.any(Function))
   })
 
-  it("asks feature 17 to issue the Air Waybill once the booking's own payment is captured", async () => {
-    const { seller, cargo } = setup()
+  it("asks feature 17 to issue the Air Waybill once the booking's own payment is captured, and refunds nothing", async () => {
+    const { seller, cargo, cargoRefunds } = setup()
     await seller.issueAirWaybill({ ...payment, status: 'captured' })
     expect(cargo.issueAirWaybill).toHaveBeenCalledWith('CG-7K3M9Q', 'pay-1')
+    expect(cargoRefunds.refund).not.toHaveBeenCalled()
+  })
+
+  it('refunds the captured money in full when feature 17 says the booking closed before the capture', async () => {
+    const { seller, cargo, cargoRefunds } = setup()
+    cargo.issueAirWaybill.mockRejectedValue(new ConflictException({ error: { code: 'BOOKING_CLOSED' } }))
+    await seller.issueAirWaybill({ ...payment, status: 'captured' })
+    expect(cargoRefunds.refund).toHaveBeenCalledWith(
+      expect.objectContaining({ cargoBookingId: 'cb-1', reason: 'cargo_cancel', amount: 348.4 }),
+    )
+  })
+
+  it('lets any other waybill failure through and refunds nothing', async () => {
+    const { seller, cargo, cargoRefunds } = setup()
+    cargo.issueAirWaybill.mockRejectedValue(new ConflictException({ error: { code: 'ALREADY_CONFIRMED' } }))
+    await expect(seller.issueAirWaybill({ ...payment, status: 'captured' })).rejects.toBeInstanceOf(ConflictException)
+    expect(cargoRefunds.refund).not.toHaveBeenCalled()
   })
 
   it('issues no waybill for a payment that is not captured, or is not the booking payment', async () => {
@@ -56,15 +76,24 @@ describe('CargoSellerService', () => {
   })
 
   it('the maintenance pass issues the waybills a captured payment is still missing, through feature 17', async () => {
-    const { seller, db, cargo } = setup()
-    db.payment.findMany.mockResolvedValue([
-      { id: 'pay-1', cargo_booking_payment_cargo_booking_idTocargo_booking: { booking_ref: 'CG-7K3M9Q' } },
-      { id: 'pay-2', cargo_booking_payment_cargo_booking_idTocargo_booking: { booking_ref: 'CG-NOTYET' } },
-    ])
-    cargo.issueAirWaybill.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('locked'))
+    const { seller, db, cargo, cargoRefunds } = setup()
+    const row = (id: string, ref: string) => ({
+      id,
+      cargo_booking_id: `cb-${id}`,
+      amount_total: '100.00',
+      cargo_booking_payment_cargo_booking_idTocargo_booking: { booking_ref: ref },
+    })
+    db.payment.findMany.mockResolvedValue([row('pay-1', 'CG-7K3M9Q'), row('pay-2', 'CG-NOTYET'), row('pay-3', 'CG-CLOSED')])
+    cargo.issueAirWaybill
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error('locked'))
+      .mockRejectedValueOnce(new ConflictException({ error: { code: 'BOOKING_CLOSED' } }))
     await expect(seller.issueMissingAirWaybills()).resolves.toBe(1)
     expect(cargo.issueAirWaybill).toHaveBeenCalledWith('CG-7K3M9Q', 'pay-1')
     expect(cargo.issueAirWaybill).toHaveBeenCalledWith('CG-NOTYET', 'pay-2')
+    // The booking closed before its capture: its money goes back instead of a waybill.
+    expect(cargoRefunds.refund).toHaveBeenCalledTimes(1)
+    expect(cargoRefunds.refund).toHaveBeenCalledWith(expect.objectContaining({ cargoBookingId: 'cb-pay-3', amount: 100 }))
   })
 
   it("confirms through feature 17's confirmCargoBooking with the payment id and its total", async () => {

@@ -188,7 +188,9 @@ describe('CargoBookingService', () => {
   describe('issueAirWaybill', () => {
     it('takes the AWB advisory lock before reading the next serial, sets the waybill with the payment, and writes the notice', async () => {
       tx.$queryRaw.mockResolvedValueOnce([{ id: 'b1', payment_id: null, awb_number: null }]).mockResolvedValueOnce([{ next_serial: 42 }])
-      tx.cargo_shipment_event.findFirst.mockResolvedValue({ id: 'ev-confirmed', event_type: 'confirmed' })
+      tx.cargo_shipment_event.findFirst
+        .mockResolvedValueOnce({ status_after: 'booked' })
+        .mockResolvedValueOnce({ id: 'ev-confirmed', event_type: 'confirmed' })
 
       const result = await service.issueAirWaybill('CG-ABCDEF', 'pay-1')
 
@@ -220,11 +222,34 @@ describe('CargoBookingService', () => {
       tx.$queryRaw
         .mockResolvedValueOnce([{ id: 'b1', payment_id: 'pay-other', awb_number: '99900000420' }])
         .mockResolvedValueOnce([{ id: 'b1', payment_id: null, awb_number: null }])
-      tx.cargo_shipment_event.findFirst.mockResolvedValue(null)
+      tx.cargo_shipment_event.findFirst.mockResolvedValueOnce({ status_after: 'booked' }).mockResolvedValueOnce(null)
 
       await expect(service.issueAirWaybill('CG-ABCDEF', 'pay-1')).rejects.toBeInstanceOf(ConflictException)
       await expect(service.issueAirWaybill('CG-ABCDEF', 'pay-1')).rejects.toBeInstanceOf(ConflictException)
       expect(tx.cargo_booking.update).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('issueAirWaybill for a booking closed before the capture', () => {
+    it.each(['cancelled', 'expired', 'rejected'])('a %s booking gets no waybill and no notice (BOOKING_CLOSED)', async (status) => {
+      tx.$queryRaw.mockResolvedValueOnce([{ id: 'b1', payment_id: null, awb_number: null }])
+      tx.cargo_shipment_event.findFirst.mockResolvedValueOnce({ status_after: status })
+
+      await expect(service.issueAirWaybill('CG-ABCDEF', 'pay-1')).rejects.toMatchObject({
+        response: { error: { code: 'BOOKING_CLOSED', details: { status } } },
+      })
+      expect(tx.$executeRaw).not.toHaveBeenCalled()
+      expect(tx.cargo_booking.update).not.toHaveBeenCalled()
+      expect(events.writeNotice).not.toHaveBeenCalled()
+    })
+
+    it('a booking waiting for a new flight is still the shipper’s and gets its waybill', async () => {
+      tx.$queryRaw.mockResolvedValueOnce([{ id: 'b1', payment_id: null, awb_number: null }]).mockResolvedValueOnce([{ next_serial: 7 }])
+      tx.cargo_shipment_event.findFirst
+        .mockResolvedValueOnce({ status_after: 'rebook_required' })
+        .mockResolvedValueOnce({ id: 'ev-confirmed', event_type: 'confirmed' })
+
+      await expect(service.issueAirWaybill('CG-ABCDEF', 'pay-1')).resolves.toMatchObject({ awbNumber: '99900000070' })
     })
   })
 

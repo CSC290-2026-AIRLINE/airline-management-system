@@ -4,6 +4,7 @@ import { BookingPnrModule } from '@backend/modules/booking-pnr/booking-pnr.modul
 import { CargoModule } from '@backend/modules/cargo/cargo.module'
 import { CheckinBoardingModule } from '@backend/modules/checkin-boarding/checkin-boarding.module'
 import { PaymentsCheckoutModule } from '@backend/modules/payments-checkout/payments-checkout.module'
+import { PaymentsRefundsModule } from '@backend/modules/payments-refunds/payments-refunds.module'
 import { BookingCheckoutService } from './booking-checkout.service'
 import { CargoSellerService } from './cargo-seller.service'
 import { CheckinSellerService } from './checkin-seller.service'
@@ -26,6 +27,8 @@ import { ScreenAccessGuard } from '@backend/modules/payments-checkout/guards/scr
     CargoModule,
     CheckinBoardingModule.register('db'),
     PaymentsCheckoutModule,
+    // 5b's `CargoRefundAdapter`: a captured cargo payment whose booking closed before its waybill is refunded through it.
+    PaymentsRefundsModule,
     PaymentEventsModule,
   ],
   controllers: [CheckoutController, StaffCheckoutController],
