@@ -109,6 +109,8 @@ export class FinanceSummaryService {
   //   paid out), minus `refund_reversed` (a refund that failed late, so the money came back).
   // - pass-through: the taxes and fees (tax_fee kinds `tax` and `fee`) inside the fare lines of those payments, from each
   //   coupon's quote lines, less the same share of the fare lines refunded. Fuel surcharges stay the airline's.
+  // A posting without `lines` (written by the seed, not by Feature 5) is read from its payment or refund row instead, so
+  // revenue, refunds and pass-through always come from the same payments.
   private async incomeFor(month: string): Promise<Pick<SummaryAmounts, 'revenue_amount' | 'pass_through_amount' | 'refund_amount'>> {
     const postings = await this.db.finance_posting.findMany({
       where: { occurred_at: { gte: monthStart(month), lt: monthStart(month, 1) }, posting_type: { in: INCOME_POSTING_TYPES } },
@@ -118,20 +120,33 @@ export class FinanceSummaryService {
     let refunds = 0n
     const paymentIds: string[] = []
     const refundSigns = new Map<string, bigint>()
+    const barePayments: string[] = []
+    const bareRefunds = new Map<string, bigint>()
     for (const posting of postings) {
       const payload = (posting.payload ?? {}) as PostingPayload
-      const lines = payload.lines ?? []
+      const lines = payload.lines
+      const sign = posting.posting_type === 'refund_reversed' ? -1n : 1n
       if (posting.posting_type === 'payment_captured') {
-        revenue += sumCents(lines) - toCents(payload.voucher_amount ?? '0')
+        if (lines) revenue += sumCents(lines) - toCents(payload.voucher_amount ?? '0')
+        else barePayments.push(posting.source_id)
         paymentIds.push(posting.source_id)
-      } else if (posting.posting_type === 'refund_reversed') {
-        refunds -= sumCents(lines)
-        refundSigns.set(posting.source_id, (refundSigns.get(posting.source_id) ?? 0n) - 1n)
       } else {
-        refunds += sumCents(lines.filter((line) => line.category !== 'cancellation_fee'))
-        refundSigns.set(posting.source_id, (refundSigns.get(posting.source_id) ?? 0n) + 1n)
+        if (lines) refunds += sign * sumCents(sign > 0n ? lines.filter((line) => line.category !== 'cancellation_fee') : lines)
+        else bareRefunds.set(posting.source_id, (bareRefunds.get(posting.source_id) ?? 0n) + sign)
+        refundSigns.set(posting.source_id, (refundSigns.get(posting.source_id) ?? 0n) + sign)
       }
     }
+
+    const [barePaymentRows, bareRefundRows] = await Promise.all([
+      barePayments.length
+        ? this.db.payment.findMany({ where: { id: { in: barePayments } }, select: { amount_total: true, voucher_amount: true } })
+        : [],
+      bareRefunds.size
+        ? this.db.refund.findMany({ where: { id: { in: [...bareRefunds.keys()] } }, select: { id: true, amount: true } })
+        : [],
+    ])
+    for (const payment of barePaymentRows) revenue += toCents(payment.amount_total) - toCents(payment.voucher_amount ?? 0)
+    for (const refund of bareRefundRows) refunds += (bareRefunds.get(refund.id) ?? 0n) * toCents(refund.amount)
 
     const [capturedLines, refundedLines] = await Promise.all([
       paymentIds.length

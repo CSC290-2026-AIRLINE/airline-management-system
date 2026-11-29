@@ -56,6 +56,8 @@ describe('FinanceSummaryService', () => {
     finance_posting: { findMany: jest.fn() },
     payment_line: { findMany: jest.fn() },
     refund_line: { findMany: jest.fn() },
+    payment: { findMany: jest.fn() },
+    refund: { findMany: jest.fn() },
   }
 
   beforeEach(() => {
@@ -64,6 +66,8 @@ describe('FinanceSummaryService', () => {
     db.finance_posting.findMany.mockResolvedValue([])
     db.payment_line.findMany.mockResolvedValue([])
     db.refund_line.findMany.mockResolvedValue([])
+    db.payment.findMany.mockResolvedValue([])
+    db.refund.findMany.mockResolvedValue([])
     service = new FinanceSummaryService(db as unknown as DbService)
   })
 
@@ -219,6 +223,34 @@ describe('FinanceSummaryService', () => {
       await service.recompute('2026-12')
 
       expect(saved()).toMatchObject({ refund_amount: '-53.50', pass_through_amount: '8.50', profit_amount: '45.00' })
+    })
+
+    it('reads a posting without lines (a seeded one) from its payment or refund row, so pass-through never outgrows revenue', async () => {
+      db.finance_posting.findMany.mockResolvedValue([
+        posting('payment_captured', 'pay-1', { booking_ref: 'AR7K2M', voucher_used: 20 }),
+        posting('refund_succeeded', 'ref-1', { booking_ref: 'AR7K2M' }),
+      ])
+      db.payment.findMany.mockResolvedValue([{ amount_total: '214.00', voucher_amount: '20.00' }])
+      db.refund.findMany.mockResolvedValue([{ id: 'ref-1', amount: '53.50' }])
+      db.payment_line.findMany.mockResolvedValue([
+        { amount: '107.00', booking_coupon: coupon },
+        { amount: '107.00', booking_coupon: coupon },
+      ])
+      db.refund_line.findMany.mockResolvedValue([{ refund_id: 'ref-1', amount: '53.50', payment_line: { booking_coupon: coupon } }])
+
+      await service.recompute('2026-11')
+
+      expect(db.payment.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['pay-1'] } },
+        select: { amount_total: true, voucher_amount: true },
+      })
+      expect(db.refund.findMany).toHaveBeenCalledWith({ where: { id: { in: ['ref-1'] } }, select: { id: true, amount: true } })
+      expect(saved()).toMatchObject({
+        revenue_amount: '194.00',
+        refund_amount: '53.50',
+        pass_through_amount: '25.50',
+        profit_amount: '115.00',
+      })
     })
   })
 
