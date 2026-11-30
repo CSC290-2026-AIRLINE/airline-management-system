@@ -19,7 +19,7 @@ describe('Passenger profile DTO validation', () => {
   it.each([IdentitySetupDto, CreateSavedPassengerDto])(
     'checks today and tomorrow at the DTO boundary using real time for %p',
     async (metatype) => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-01-01T23:59:59.000Z'))
+      jest.useFakeTimers().setSystemTime(new Date('2026-01-01T16:59:59.000Z')) // 23:59:59 on 1 Jan in Bangkok
       try {
         const body = { firstName: 'Anya', lastName: 'Saranpat', gender: 'F', nationality: 'th' }
         await expect(pipe.transform({ ...body, dateOfBirth: '2026-01-01' }, metadata(metatype))).resolves.toHaveProperty(
