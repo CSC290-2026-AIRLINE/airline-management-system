@@ -361,6 +361,28 @@ describe('ApprovalService', () => {
       await expect(service.list({ status: 'open' })).rejects.toThrow(BadRequestException)
     })
 
+    it("filters by flight and purpose, so one flight's approval is found without scanning everyone's", async () => {
+      db.schedule_approval.findMany.mockResolvedValue([])
+      await service.list({ status: 'approved', flight_id: FLIGHT, purpose: 'reschedule' })
+      expect(db.schedule_approval.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { status: 'approved', flight_id: FLIGHT, purpose: 'reschedule' } }),
+      )
+    })
+
+    it('lists oldest first on request, so a capped queue shows the longest-waiting requests', async () => {
+      db.schedule_approval.findMany.mockResolvedValue([])
+      await service.list({ status: 'pending', order: 'asc' })
+      expect(db.schedule_approval.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ orderBy: [{ requested_at: 'asc' }, { id: 'asc' }] }),
+      )
+    })
+
+    it('rejects a bad flight_id, purpose or order with 400', async () => {
+      await expect(service.list({ flight_id: 'f1' })).rejects.toThrow(BadRequestException)
+      await expect(service.list({ purpose: 'delay' })).rejects.toThrow(BadRequestException)
+      await expect(service.list({ order: 'newest' })).rejects.toThrow(BadRequestException)
+    })
+
     it('returns 404 for an unknown or malformed id', async () => {
       await expect(service.get('not-a-uuid')).rejects.toThrow(NotFoundException)
       db.schedule_approval.findUnique.mockResolvedValue(null)

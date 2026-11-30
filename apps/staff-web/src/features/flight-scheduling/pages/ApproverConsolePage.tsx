@@ -29,12 +29,16 @@ const REJECT_REASONS = ['curfew', 'capacity_full', 'no_slot_available', 'other']
 const TIME = /^\d\d:\d\d$/
 
 // A team member plays the slot coordinator. Requests come from GET /approvals?status=pending and each answer is POST /approvals/:id/respond.
+// The queue is oldest first, so when more than 100 wait the longest-waiting ones are the ones shown.
 // Times typed here are local at the request's airport, on the date of the requested departure.
 export function ApproverConsolePage() {
   const { fetchWithAuth } = useAppAuth()
   const { aircraft: fleet } = useAircraft(fetchWithAuth)
   const tailOf = (id: string) => fleet.find((a) => a.id === id)?.label.split(' · ')[0] ?? id.slice(0, 8)
-  const pending = useResource<ApprovalRow[]>(CONNECTED.approvalQueue ? '/approvals?status=pending&limit=100' : null, fetchWithAuth)
+  const pending = useResource<ApprovalRow[]>(
+    CONNECTED.approvalQueue ? '/approvals?status=pending&order=asc&limit=100' : null,
+    fetchWithAuth,
+  )
   const airports = usePagedList<AirportRow>('/airports?limit=100', fetchWithAuth)
   const [active, setActive] = useState<ApprovalRow | null>(null)
   const [answer, setAnswer] = useState<Answer>('Approve')

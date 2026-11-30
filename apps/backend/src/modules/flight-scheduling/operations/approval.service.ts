@@ -9,8 +9,13 @@ import type { Tx } from './flight-event-writer'
 
 const STATUSES = ['pending', 'approved', 'alternative_offered', 'rejected', 'superseded', 'consumed', 'expired']
 
+const PURPOSES = ['new_flight', 'reschedule']
+
 export interface ListApprovalsQueryDto {
   status?: string
+  flight_id?: string // only requests to reschedule this flight
+  purpose?: string
+  order?: string // 'desc' (default, newest first) or 'asc' (oldest first, for a queue)
   limit?: string
 }
 
@@ -75,9 +80,18 @@ export class ApprovalService {
   async list(query: ListApprovalsQueryDto) {
     if (query.status !== undefined && !STATUSES.includes(query.status))
       throw new BadRequestException(`status must be one of ${STATUSES.join(', ')}`)
+    if (query.flight_id !== undefined && !UUID.test(query.flight_id)) throw new BadRequestException('flight_id must be a UUID')
+    if (query.purpose !== undefined && !PURPOSES.includes(query.purpose))
+      throw new BadRequestException(`purpose must be one of ${PURPOSES.join(', ')}`)
+    const order = query.order ?? 'desc'
+    if (order !== 'asc' && order !== 'desc') throw new BadRequestException('order must be asc or desc')
     const rows = await this.db.schedule_approval.findMany({
-      where: query.status ? { status: query.status } : {},
-      orderBy: [{ requested_at: 'desc' }, { id: 'asc' }],
+      where: {
+        ...(query.status && { status: query.status }),
+        ...(query.flight_id && { flight_id: query.flight_id }),
+        ...(query.purpose && { purpose: query.purpose }),
+      },
+      orderBy: [{ requested_at: order }, { id: 'asc' }],
       take: parseLimit(query.limit),
       select: SELECT,
     })

@@ -169,12 +169,10 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
       setSlot({ dep_at: a.dep_at, arr_at: a.arr_at })
       // A request for exactly this time may already be approved, for example after picking an offered time on the Approvals page.
       if (CONNECTED.approvalQueue && a.feasible) {
-        const list = await fetchWithAuth(`${BASE}/approvals?status=approved&limit=100`)
+        const list = await fetchWithAuth(`${BASE}/approvals?status=approved&flight_id=${flightId}&purpose=reschedule&limit=100`)
         if (list.ok) {
           const rows = (await list.json()) as ApprovalRow[]
-          const found = rows.find(
-            (r) => r.purpose === 'reschedule' && r.flight_id === flightId && Date.parse(r.proposed_dep_at) === Date.parse(a.dep_at),
-          )
+          const found = rows.find((r) => Date.parse(r.proposed_dep_at) === Date.parse(a.dep_at))
           setApproval(found ?? null)
         }
       }
