@@ -261,7 +261,6 @@ export function useBiApi() {
     /** Feature 14 → Feature 9: sends a maintenance request for review. */
     markMaintenance: (aircraftId: string, body: { maintenance_type: string; planned_start_date: string; planned_end_date: string }) =>
       getJson<unknown>(`/api/bi/aircraft/${aircraftId}/maintenance`, { method: 'POST', body: JSON.stringify(body) }),
-    getFinanceRange: (from: string, to: string) => getJson<BiFinanceResponse>(`/api/bi/finance/range?from=${from}&to=${to}`),
     getFinance: (month: string | null) => getJson<BiFinanceResponse>(`/api/bi/finance${month ? `?month=${month}` : ''}`),
     getFinancePayments: () => getJson<BiScheduledPayment[]>('/api/bi/finance/payments'),
     refresh: () => getJson<BiRun>('/api/bi/refresh', { method: 'POST' }),

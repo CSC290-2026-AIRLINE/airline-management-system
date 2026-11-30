@@ -260,14 +260,6 @@ export class BiDashboardsController {
     return this.aircraft.createMaintenance(id, dto, staffId, 'pending_approval')
   }
 
-  /** The finance figures summed over every month that overlaps `from`..`to`. The Financial report's date filter. */
-  @Get('finance/range')
-  @BiScreens(BI_FINANCE_SCREEN)
-  financeRange(@Query() filter: BiFilterDto): Promise<{ current: BiFinanceMonth | null; previous: null; months: string[] }> {
-    const today = this.etl.simulationNow().slice(0, 10)
-    return this.financeService.forRange(filter.from ?? `${today.slice(0, 7)}-01`, filter.to ?? today)
-  }
-
   /** Fleet-wide scheduled payments of every category, due from the simulation's current date. */
   @Get('finance/payments')
   @BiScreens(BI_FINANCE_SCREEN)
