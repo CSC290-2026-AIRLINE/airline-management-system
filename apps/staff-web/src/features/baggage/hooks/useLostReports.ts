@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react'
-import { useLostReportApi, type AddBagCostBody, type BagCostSummary, type LostReportCase } from '../api/lost-reports'
+import {
+  useLostReportApi,
+  type AddBagCostBody,
+  type BagCostSummary,
+  type LostReportCase,
+  type LostReportSummary,
+} from '../api/lost-reports'
 import { errorMessage } from './useFoundBags'
 import { useRetryWhileUnreachable } from './useRetryWhileUnreachable'
 import { usePoll } from './usePoll'
@@ -10,23 +16,22 @@ interface ListState {
   forKey: number | null
   error: string | null
   cases: LostReportCase[]
+  /** The KPI counts, from the server: the list is capped at the newest cases, so it cannot be counted on the client. */
+  summary: LostReportSummary | null
 }
 
-/**
- * Every lost bag case, newest first (the API's order). The page filters and counts on the client because the KPI cards
- * need every status at once.
- */
+/** The newest lost bag cases (the API's order, capped) and the KPI counts over every case. The page filters on the client. */
 export function useLostReports() {
   const api = useLostReportApi()
   const [reloadKey, setReloadKey] = useState(0)
-  const [state, setState] = useState<ListState>({ forKey: null, error: null, cases: [] })
+  const [state, setState] = useState<ListState>({ forKey: null, error: null, cases: [], summary: null })
 
   useEffect(() => {
     let cancelled = false
     ;(async () => {
       try {
-        const cases = await api.list()
-        if (!cancelled) setState({ forKey: reloadKey, error: null, cases })
+        const [cases, summary] = await Promise.all([api.list(), api.summary()])
+        if (!cancelled) setState({ forKey: reloadKey, error: null, cases, summary })
       } catch (e: unknown) {
         if (!cancelled) setState((prev) => ({ ...prev, forKey: reloadKey, error: errorMessage(e) }))
       }
@@ -40,8 +45,8 @@ export function useLostReports() {
 
   // Quiet refresh: swap in fresh rows only when no reload is in flight, so nothing flashes.
   usePoll(async () => {
-    const cases = await api.list()
-    setState((prev) => (prev.forKey === reloadKey ? { ...prev, error: null, cases } : prev))
+    const [cases, summary] = await Promise.all([api.list(), api.summary()])
+    setState((prev) => (prev.forKey === reloadKey ? { ...prev, error: null, cases, summary } : prev))
   })
 
   const { forKey, ...data } = state
@@ -49,6 +54,37 @@ export function useLostReports() {
   useRetryWhileUnreachable(state.error, reload)
 
   return { ...data, loading: forKey !== reloadKey, reload }
+}
+
+/**
+ * The selected case. It comes from the loaded list when it is there; a case older than the capped list (opened from a
+ * link) is loaded by id instead. `reload` refetches that copy after an action changes the case.
+ */
+export function useSelectedLostReport(id: string | undefined, listed: LostReportCase | undefined, listLoading: boolean) {
+  const api = useLostReportApi()
+  const [reloadKey, setReloadKey] = useState(0)
+  const [state, setState] = useState<{ forKey: string | null; report: LostReportCase | null }>({ forKey: null, report: null })
+  const key = id && !listed && !listLoading ? `${id}:${reloadKey}` : null
+
+  useEffect(() => {
+    if (!key || !id) return
+    let cancelled = false
+    api
+      .get(id)
+      .catch(() => null)
+      .then((report) => {
+        if (!cancelled) setState({ forKey: key, report })
+      })
+    return () => {
+      cancelled = true
+    }
+    // The API functions close over `fetchWithAuth`, which is recreated every render; see `useFoundBagApi`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+
+  // Keep the last copy during a refetch of the same case, so the card does not flash.
+  const report = listed ?? (state.report && state.report.id === id ? state.report : undefined)
+  return { report, reload: () => setReloadKey((k) => k + 1) }
 }
 
 interface CostState {

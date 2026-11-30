@@ -2,7 +2,7 @@ import { MatchDetailCard } from '../components/MatchDetailCard'
 import { MatchQueueCard } from '../components/MatchQueueCard'
 import { BackLink, SimulatedToday } from '../components/primitives'
 import { isOpenMatch } from '../constants'
-import { useBagMatches } from '../hooks/useBagMatches'
+import { useBagMatches, useSelectedMatch } from '../hooks/useBagMatches'
 
 /**
  * Match review (Figma "F10 / Staff / Desktop / 04 Match review — Compare and confirm" and "05 … Owner confirmed"). The
@@ -10,7 +10,13 @@ import { useBagMatches } from '../hooks/useBagMatches'
  */
 export function MatchReviewPage({ selectedId, onSelect }: { selectedId: string | undefined; onSelect: (id: string | undefined) => void }) {
   const matches = useBagMatches()
-  const selected = matches.matches.find((m) => m.id === selectedId)
+  // The queue is capped (open matches first), so a reviewed match opened from a link may need loading on its own.
+  const selected = useSelectedMatch(
+    selectedId,
+    matches.matches.find((m) => m.id === selectedId),
+    matches.loading,
+    matches.matches,
+  )
   const toReview = matches.matches.filter((m) => isOpenMatch(m.status)).length
   // Phones show the queue or the picked match, not both.
   const listOnly = selectedId ? 'max-md:hidden' : ''

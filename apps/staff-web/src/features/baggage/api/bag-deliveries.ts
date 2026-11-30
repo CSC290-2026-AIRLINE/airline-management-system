@@ -67,7 +67,9 @@ export function useBagDeliveryApi() {
   const send = useBaggageSend()
 
   return {
-    list: () => send<BagDelivery[]>('/api/staff/bag-deliveries'),
+    /** Every delivery (bags to send first), or only one case's (`reportId`). */
+    list: (reportId?: string) =>
+      send<BagDelivery[]>(`/api/staff/bag-deliveries${reportId ? `?reportId=${encodeURIComponent(reportId)}` : ''}`),
     get: (id: string) => send<BagDeliveryDetail>(`/api/staff/bag-deliveries/${id}`),
     recordChoice: (id: string, body: DeliveryChoiceBody) =>
       send<BagDeliveryDetail>(`/api/staff/bag-deliveries/${id}/choice`, { method: 'PUT', body: JSON.stringify(body) }),

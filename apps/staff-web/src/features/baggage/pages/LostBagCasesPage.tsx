@@ -5,10 +5,10 @@ import { BackLink, Chip, F10Card, FilterRow, SimulatedToday } from '../component
 import { CaseDetailCard } from '../components/CaseDetailCard'
 import { CasesListCard } from '../components/CasesListCard'
 import { NewCaseCard } from '../components/NewCaseCard'
-import { CASE_FILTERS, CASE_FILTER_LABELS, CASE_FILTER_STATUSES, isOpenMatch, type CaseFilter } from '../constants'
+import { CASE_FILTERS, CASE_FILTER_LABELS, CASE_FILTER_STATUSES, type CaseFilter } from '../constants'
 import { useBagMatches, useHeldBags } from '../hooks/useBagMatches'
-import { useLostReportApi } from '../api/lost-reports'
-import { useCaseCosts, useLostReports } from '../hooks/useLostReports'
+import { useLostReportApi, type LostReportSummary } from '../api/lost-reports'
+import { useCaseCosts, useLostReports, useSelectedLostReport } from '../hooks/useLostReports'
 import { filterLostReportCases, getFlightOriginOptions } from './lost-report-filters'
 
 function Kpi({ value, label }: { value: number | null; label: string }) {
@@ -44,19 +44,28 @@ export function LostBagCasesPage({
   const [creating, setCreating] = useState(false)
   const api = useLostReportApi()
   const list = useLostReports()
-  const selected = list.cases.find((c) => c.id === selectedId)
+  // The list holds only the newest cases, so an older case opened from a link is loaded on its own.
+  const selectedCase = useSelectedLostReport(
+    selectedId,
+    list.cases.find((c) => c.id === selectedId),
+    list.loading,
+  )
+  const selected = selectedCase.report
   const costs = useCaseCosts(selected?.id)
-  const matches = useBagMatches()
+  // Only this case's matches, asked from the server so none is missing from a capped list.
+  const matches = useBagMatches({ reportId: selected?.id })
   const heldBags = useHeldBags(!!selected)
-  const caseMatches = selected ? matches.matches.filter((m) => m.report.id === selected.id) : []
 
   const statuses = CASE_FILTER_STATUSES[filter]
   const shown = filterLostReportCases(list.cases, statuses, flightFrom)
   const flightOrigins = getFlightOriginOptions(list.cases)
-  const count = (status: string) => (list.loading ? null : list.cases.filter((c) => c.status === status).length)
-  const withMatch = new Set(matches.matches.filter((m) => m.status !== 'rejected').map((m) => m.report.id))
-  const openNoMatch = list.loading || matches.loading ? null : list.cases.filter((c) => c.status === 'open' && !withMatch.has(c.id)).length
-  const toReview = matches.loading ? null : matches.matches.filter((m) => isOpenMatch(m.status)).length
+  // Counted by the server over every case: the list above is capped at the newest ones.
+  const kpi = (key: keyof LostReportSummary) => (list.summary ? list.summary[key] : null)
+  const reloadAll = () => {
+    list.reload()
+    selectedCase.reload()
+    matches.reload()
+  }
   // Phones show the list or the picked case, not both.
   const listOnly = selected ? 'max-md:hidden' : ''
   const meta = `${shown.length} ${filter === 'all' ? (shown.length === 1 ? 'case' : 'cases') : CASE_FILTER_LABELS[filter].toLowerCase()} · newest first`
@@ -81,18 +90,17 @@ export function LostBagCasesPage({
           onClose={() => setCreating(false)}
           onCreated={(report) => {
             setCreating(false)
-            list.reload()
-            matches.reload()
+            reloadAll()
             onSelect(report.id)
           }}
         />
       )}
 
       <div className={`flex gap-4 max-lg:grid max-lg:grid-cols-2 max-md:gap-3 ${listOnly}`}>
-        <Kpi value={openNoMatch} label="Open, no match yet" />
-        <Kpi value={toReview} label="Matches to review" />
-        <Kpi value={count('delivering')} label="Being delivered" />
-        <Kpi value={count('lost')} label="Lost" />
+        <Kpi value={kpi('openNoMatch')} label="Open, no match yet" />
+        <Kpi value={kpi('matchesToReview')} label="Matches to review" />
+        <Kpi value={kpi('delivering')} label="Being delivered" />
+        <Kpi value={kpi('lost')} label="Lost" />
       </div>
 
       <F10Card aria-label="Filters" className={`gap-3 py-4 ${listOnly}`}>
@@ -132,15 +140,15 @@ export function LostBagCasesPage({
             <BackLink label="Lost bag cases" onBack={() => onSelect(undefined)} />
             <CaseDetailCard
               report={selected}
-              matches={caseMatches}
+              matches={matches.matches}
               heldBags={heldBags}
               onLink={async (foundBagId) => {
                 await matches.link(selected.id, foundBagId)
+                list.reload()
               }}
               onCancel={async (reason) => {
                 await api.cancel(selected.id, reason)
-                list.reload()
-                matches.reload()
+                reloadAll()
               }}
               costs={costs}
             />
