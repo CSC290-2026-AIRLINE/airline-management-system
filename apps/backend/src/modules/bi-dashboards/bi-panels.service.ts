@@ -45,12 +45,6 @@ export interface NoShowRoute extends NoShowCounts {
   destination: string
 }
 
-export interface NoShowFlightRow extends NoShowCounts {
-  flight_number: string
-  flight_date: string
-  route: string
-}
-
 export interface AircraftHours {
   aircraft_id: string
   tail_number: string
@@ -81,11 +75,11 @@ export interface DowntimeRow {
 export class BiPanelsService {
   constructor(private readonly db: DbService) {}
 
-  /** The no-show panel: weekly and per-route figures with their rate, and the flight drill-down. */
+  /** The no-show panel: weekly and per-route figures with their rate. */
   async noShows(filter: BiFilterDto) {
-    const [weeks, routes, flights] = await Promise.all([this.noShowWeeks(filter), this.noShowRoutes(filter), this.noShowFlights(filter)])
+    const [weeks, routes] = await Promise.all([this.noShowWeeks(filter), this.noShowRoutes(filter)])
     const withRate = <T extends NoShowCounts>(row: T) => ({ ...row, no_show_rate: noShowRate(row) })
-    return { weeks: weeks.map(withRate), routes: routes.map(withRate), flights: flights.map(withRate) }
+    return { weeks: weeks.map(withRate), routes: routes.map(withRate) }
   }
 
   /** Extra revenue per period, by type, with refunds and per-passenger figures. */
@@ -148,24 +142,6 @@ export class BiPanelsService {
       ${noShowWhere(filter)}
       GROUP BY f.route_id, r.origin, r.destination
       ORDER BY r.origin, r.destination`
-  }
-
-  /** The flights behind the no-show figures, most recent first. Capped so the drill-down stays small. */
-  noShowFlights(filter: BiFilterDto): Promise<NoShowFlightRow[]> {
-    return this.db.$queryRaw<NoShowFlightRow[]>`
-      SELECT
-        f.flight_number,
-        f.flight_date::text AS flight_date,
-        CONCAT(r.origin, ' - ', r.destination) AS route,
-        f.booked_count AS booked,
-        f.boarded_count AS boarded,
-        f.denied_count AS denied,
-        f.no_show_count AS no_show
-      FROM bi_flight f
-      JOIN bi_route r ON r.route_id = f.route_id
-      ${noShowWhere(filter)}
-      ORDER BY f.flight_date DESC, f.flight_number
-      LIMIT 500`
   }
 
   /** Extra-revenue lines by payment date (baggage, upgrades, onboard food, insurance), with refunds. */

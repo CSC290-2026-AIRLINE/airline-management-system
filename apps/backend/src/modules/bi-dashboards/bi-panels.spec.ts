@@ -1,4 +1,11 @@
 import { daysBetween, extraRevenuePeriods, flyableDays, noShowRate, rate } from './bi-panels'
+import { BiPanelsService } from './bi-panels.service'
+
+jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
+// The service builds its WHERE clauses with Prisma.sql; the generated client is not loaded in unit tests.
+jest.mock('@backend/db/generated/prisma/client', () => ({
+  Prisma: { sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values }), raw: (sql: string) => sql, empty: '' },
+}))
 
 describe('BI panels helpers', () => {
   describe('rate', () => {
@@ -104,5 +111,24 @@ describe('BI panels helpers', () => {
     it('is null when nothing was booked', () => {
       expect(noShowRate({ booked: 0, boarded: 0, denied: 0, no_show: 0 })).toBeNull()
     })
+  })
+})
+
+describe('BiPanelsService.noShows', () => {
+  it('reads only the period and route figures, with no capped flight list', async () => {
+    const counts = { booked: 100, boarded: 90, denied: 2, no_show: 8 }
+    const db = {
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ period: '2026-11-02', ...counts }])
+        .mockResolvedValueOnce([{ route_id: 'r1', origin: 'BKK', destination: 'CNX', ...counts }]),
+    }
+    const service = new BiPanelsService(db as never)
+
+    const result = await service.noShows({ from: '2026-11-01', to: '2026-11-30' })
+
+    expect(db.$queryRaw).toHaveBeenCalledTimes(2)
+    expect(Object.keys(result)).toEqual(['weeks', 'routes'])
+    expect(result.weeks[0].no_show_rate).toBe(0.08)
   })
 })

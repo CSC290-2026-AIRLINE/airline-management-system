@@ -187,7 +187,7 @@ export class BiDashboardsController {
     )
   }
 
-  /** No-shows by week, by route and by flight. Defaults to the simulation's current month. */
+  /** No-shows by week and by route. Defaults to the simulation's current month. */
   @Get('no-shows')
   noShows(@Query() filter: BiFilterDto) {
     return this.panels.noShows(filter)
