@@ -190,7 +190,7 @@ describe('SetupCrewService.createCrew', () => {
 
     expect(tx.crew_certification.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { crew_id: '9', name: 'A320 type rating', aircraft_type: 'A320', expires_on: new Date('2028-12-31') },
+        data: { crew_id: '9', name: 'Type rating', aircraft_type: 'A320', expires_on: new Date('2028-12-31') },
       }),
     )
     expect(audit.write).toHaveBeenCalledTimes(2)

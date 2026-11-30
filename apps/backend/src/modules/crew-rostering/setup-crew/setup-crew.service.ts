@@ -381,7 +381,7 @@ export class SetupCrewService {
       // A pilot is rostered only with a current type rating for the fleet, so it is added with the profile, in the same
       // write, the same as Add certification would add it afterwards.
       const rating = await tx.crew_certification.create({
-        data: { crew_id: row.id, name: `${fleet} type rating`, aircraft_type: fleet, expires_on: new Date(ratingExpiresOn) },
+        data: { crew_id: row.id, name: 'Type rating', aircraft_type: fleet, expires_on: new Date(ratingExpiresOn) },
         select: { id: true, name: true, aircraft_type: true, expires_on: true },
       })
       await writeRosteringAudit(

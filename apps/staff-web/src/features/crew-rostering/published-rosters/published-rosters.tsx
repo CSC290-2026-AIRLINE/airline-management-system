@@ -7,7 +7,7 @@
  * and hands over to the Fix & publish workspace, which finds the cover.
  */
 import { Fragment, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouter } from '@tanstack/react-router'
 import { formatDateRange, formatFullDay, formatTime } from '../build-pairings/types/format'
 import { CancellationsNote } from '../fix-publish/components/cancellations-note'
 import { RosterTable } from '../fix-publish/components/roster-table'
@@ -49,6 +49,7 @@ function groupByDay(runs: readonly PublishedRunSummary[]): { label: string; roun
 export function PublishedRostersPage() {
   const state = usePublishedRosters()
   const navigate = useNavigate()
+  const router = useRouter()
   const [picking, setPicking] = useState<{ runId: string; assignment: LegAssignment } | null>(null)
   const [removing, setRemoving] = useState<{ runId: string; assignment: LegAssignment; memberId: string } | null>(null)
 
@@ -119,8 +120,16 @@ export function PublishedRostersPage() {
                     onToggle={() => state.toggle(run.id)}
                     onOpen={() => openFix(run, false)}
                     onFindCover={() => openFix(run, true)}
+                    // In a new tab, as on Fix & publish, so this page stays open to come back to.
                     onOpenBuildPairings={() =>
-                      void navigate({ to: '/build-pairings', search: { dateFrom: run.dateFrom, dateTo: run.dateTo, base: run.base } })
+                      void window.open(
+                        router.buildLocation({
+                          to: '/build-pairings',
+                          search: { dateFrom: run.dateFrom, dateTo: run.dateTo, base: run.base },
+                        }).href,
+                        '_blank',
+                        'noopener',
+                      )
                     }
                     onSickCall={(assignment) => setPicking({ runId: run.id, assignment })}
                   />

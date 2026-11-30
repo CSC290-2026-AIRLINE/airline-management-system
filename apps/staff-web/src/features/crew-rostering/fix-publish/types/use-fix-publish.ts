@@ -219,13 +219,16 @@ export function useFixPublish(): FixPublishState {
     (breakId: string, candidateIds: readonly string[]) => {
       if (isBusy || candidateIds.length === 0) return
       const target = breaks.find((item) => item.id === breakId)
-      const who = target?.replacement?.candidates.find((candidate) => candidate.member.id === candidateIds[0])?.member.name
+      const nameOf = (id: string) => target?.replacement?.candidates.find((candidate) => candidate.member.id === id)?.member.name
+      // Everyone a swap went through for, so the notice names all of them, not only the last.
+      const added: string[] = []
       let stoppedBy: string | null = null
       void edit(async () => {
         let last: FixOutcome | null = null
         for (const candidateId of candidateIds) {
           try {
             last = await getApi().swap(breakId, candidateId)
+            added.push(nameOf(candidateId) ?? 'A replacement')
           } catch (error) {
             // The first one failing is the whole edit failing; a later one leaves what was already added in place.
             if (!last) throw error
@@ -238,12 +241,20 @@ export function useFixPublish(): FixPublishState {
       }).then((answer) => {
         if (stoppedBy) setLoadError(stoppedBy)
         if (!answer || !('banner' in answer)) return
-        setFixNotice(answer.banner)
+        const names = added.length > 1 ? `${added.slice(0, -1).join(', ')} and ${added[added.length - 1]}` : (added[0] ?? 'A replacement')
+        // One person: the backend's notice already says it. Several: each swap's notice names only its own person.
+        setFixNotice(
+          added.length > 1 && target
+            ? answer.closed
+              ? `${target.code} fixed · ${names} added on ${target.flightNumber}. Re-checked: this rule passes.`
+              : `${names} were put on ${target.flightNumber}, but ${target.code} is still open. See the item for what is left.`
+            : answer.banner,
+        )
         // A seat still short keeps its item selected, so the next one can be added straight away.
         if (answer.closed) setSelectedId(null)
         // On a live roster, filling an empty seat is the "roster updated" moment.
         if (answer.closed && status === 'published' && target) {
-          setUpdateNote(`${who ?? 'A replacement'} filled the open seat on ${target.flightNumber}.`)
+          setUpdateNote(`${names} filled the open ${added.length > 1 ? 'seats' : 'seat'} on ${target.flightNumber}.`)
         }
       })
     },
