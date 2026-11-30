@@ -161,9 +161,9 @@ describe('LoyaltyMemberService', () => {
     }
   })
 
-  it('POST /members returns the existing member instead of an error', async () => {
+  it('GET /members/me returns an existing member without enrolling again', async () => {
     const { svc, db } = makeSvc()
-    const summary = await svc.join('user-1')
+    const summary = await svc.me('user-1')
     expect(summary.memberNumber).toBe('FL10000001')
     expect(db.$executeRaw).not.toHaveBeenCalled()
   })

@@ -8,7 +8,7 @@ export interface TierInfoDto extends TierRule {
   benefits: TierBenefits
 }
 
-/** `GET /loyalty/members/me`, `POST /loyalty/members`. */
+/** `GET /loyalty/members/me`. */
 export interface MemberSummaryDto {
   memberNumber: string
   name: string
