@@ -6,6 +6,7 @@ import { SELF_REGISTER_SCREENS } from '@backend/modules/admin-console/self-regis
 import { F10_SCREENS } from '@backend/modules/baggage/baggage.screens'
 import { F06_SCREENS } from '@backend/modules/checkin-boarding/checkin-boarding.screens'
 import { F08_SCREENS } from '@backend/modules/crew-rostering/crew-rostering.screens'
+import { F14_SCREENS } from '@backend/modules/bi-dashboards/bi-dashboards.screens'
 import { seedCrewRosteringDemo } from '@backend/modules/crew-rostering/seed/crew-rostering-demo.seed'
 import { F13_SCREENS } from '@backend/modules/customer-service/customer-service.constants'
 import { F11_SCREENS } from '@backend/modules/loyalty/screens'
@@ -681,6 +682,7 @@ async function seedAdminConsole(
     ...F10_SCREENS,
     ...F11_SCREENS,
     ...F13_SCREENS,
+    ...F14_SCREENS,
   ]
   const screenByCode = new Map<string, { id: string; kind: string }>()
   for (const s of allScreens) {
@@ -700,7 +702,7 @@ async function seedAdminConsole(
     { role: 'gate', screens: ['f06.gate'] },
     { role: 'cs-agent', screens: ['f13.service_compensation'] },
     { role: 'cs-supervisor', screens: ['f13.service_compensation'] },
-    { role: 'ops', screens: ['f08.roster_runs', 'f08.crew', 'f08.rules'] },
+    { role: 'ops', screens: ['f08.roster_runs', 'f08.crew', 'f08.rules', 'f14.operations'] },
     { role: 'baggage', screens: ['f10.baggage'] },
     { role: 'loyalty-admin', screens: ['f11.member_lookup', 'f11.loyalty_rules', 'f11.award_release', 'f11.lounge_desk'] },
     {
@@ -715,6 +717,7 @@ async function seedAdminConsole(
         'f5.payment_exceptions',
         'f5.refund_queue',
         'f5.compensation_vouchers',
+        'f14.finance',
       ],
     },
   ]

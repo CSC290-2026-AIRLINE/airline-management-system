@@ -9,7 +9,8 @@ import { BiQueryService } from './bi-query.service'
 import { BiFinanceService } from './bi-finance.service'
 import { BiPanelsService } from './bi-panels.service'
 import { BiNightlyRefresh } from './bi-nightly-refresh'
-import { BI_FINANCE_SCREEN, BI_OPERATIONS_SCREEN, BiStaffGuard } from './bi-staff.guard'
+import { F14_SCREENS } from './bi-dashboards.screens'
+import { BiStaffGuard } from './bi-staff.guard'
 
 /**
  * Feature 14: Business Intelligence dashboards. The backend rebuilds the `bi_*` copy (BiEtlService) and reads it
@@ -25,9 +26,6 @@ export class BiDashboardsModule implements OnModuleInit {
   constructor(private readonly admin: AdminConsoleService) {}
 
   async onModuleInit(): Promise<void> {
-    await this.admin.registerSelfScreens([
-      { code: BI_OPERATIONS_SCREEN, name: 'BI operations dashboard', kind: 'assignable', feature_no: '14' },
-      { code: BI_FINANCE_SCREEN, name: 'BI financial report', kind: 'assignable', feature_no: '14' },
-    ])
+    await this.admin.registerSelfScreens(F14_SCREENS)
   }
 }

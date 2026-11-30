@@ -4,10 +4,10 @@ import { Reflector } from '@nestjs/core'
 import { DbService } from '@backend/db/db.service'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
+import { BI_FINANCE_SCREEN, BI_OPERATIONS_SCREEN } from './bi-dashboards.screens'
 
-/** Feature 14's two screens, given to roles through Feature 15's Role access. */
-export const BI_OPERATIONS_SCREEN = 'f14.operations'
-export const BI_FINANCE_SCREEN = 'f14.finance'
+/** Re-exported so the controller and specs keep importing the screen codes with the guard. */
+export { BI_FINANCE_SCREEN, BI_OPERATIONS_SCREEN }
 
 const BI_SCREENS_KEY = 'bi_screens'
 
