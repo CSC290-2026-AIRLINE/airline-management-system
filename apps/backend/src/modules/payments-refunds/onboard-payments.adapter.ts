@@ -64,7 +64,7 @@ export class OnboardPaymentsAdapter implements PaymentsPort {
             source_ref: `product_order:${request.reference}`,
           },
         ],
-        expires_at: new Date(now.getTime() + ORDER_PAYMENT_MINUTES * 60_000),
+        expires_at: request.expiresAt ?? new Date(now.getTime() + ORDER_PAYMENT_MINUTES * 60_000),
       })
       return { paymentId: payment.id, status: 'pending' }
     } catch (error) {

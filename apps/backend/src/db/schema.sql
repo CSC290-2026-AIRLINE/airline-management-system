@@ -1170,6 +1170,7 @@ CREATE TABLE product (
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   deleted_at           TIMESTAMPTZ,
   CHECK (category = 'meal' OR type_code = 'STD'),
+  CONSTRAINT product_premium_meal_only_check CHECK (category = 'meal' OR NOT is_premium),
   CHECK ((category = 'duty_free') = (shelf_life_days IS NULL)),
   UNIQUE (id, category)                                        -- lets order lines carry a category that cannot drift
 );
@@ -1227,6 +1228,7 @@ CREATE TABLE cabin_setting (
   order_window_hours     INTEGER CHECK (order_window_hours >= 0),
   premium_meals_allowed  BOOLEAN,
   snacks_enabled         BOOLEAN,
+  snacks_complimentary   BOOLEAN,
   duty_free_enabled      BOOLEAN,
   onboard_buffer_percent INTEGER CHECK (onboard_buffer_percent BETWEEN 0 AND 100),
   updated_by_staff_id    UUID REFERENCES staff (id),
@@ -1236,19 +1238,21 @@ CREATE TABLE cabin_setting (
       OR (scope = 'flight'  AND flight_id IS NOT NULL AND route_id IS NULL)),
   CHECK (scope <> 'network' OR (meal_service IS NOT NULL AND meal_selection IS NOT NULL AND included_per_passenger IS NOT NULL
          AND preorder_enabled IS NOT NULL AND order_window_hours IS NOT NULL AND premium_meals_allowed IS NOT NULL
-         AND snacks_enabled IS NOT NULL AND duty_free_enabled IS NOT NULL AND onboard_buffer_percent IS NOT NULL))
+         AND snacks_enabled IS NOT NULL AND duty_free_enabled IS NOT NULL AND onboard_buffer_percent IS NOT NULL)),
+  CONSTRAINT cabin_setting_network_snacks_complimentary_check
+    CHECK (scope <> 'network' OR snacks_complimentary IS NOT NULL)
 );
 
 CREATE UNIQUE INDEX cabin_setting_uq ON cabin_setting (route_id, flight_id, cabin) NULLS NOT DISTINCT;
 
 -- Placeholder network defaults (CONFIRM with the Feature 12 owner). One row per cabin.
 INSERT INTO cabin_setting (scope, cabin, meal_service, meal_selection, included_per_passenger, preorder_enabled,
-                           order_window_hours, premium_meals_allowed, snacks_enabled, duty_free_enabled, onboard_buffer_percent)
+                           order_window_hours, premium_meals_allowed, snacks_enabled, snacks_complimentary, duty_free_enabled, onboard_buffer_percent)
 VALUES
-  ('network', 'economy',         'paid',          'choose', 0, true, 48, true, true, true, 10),
-  ('network', 'premium_economy', 'paid',          'choose', 0, true, 48, true, true, true, 10),
-  ('network', 'business',        'complimentary', 'choose', 1, true, 48, true, true, true, 0),
-  ('network', 'first',           'complimentary', 'choose', 1, true, 48, true, true, true, 0);
+  ('network', 'economy',         'paid',          'choose', 0, true, 48, true, true, false, true, 10),
+  ('network', 'premium_economy', 'paid',          'choose', 0, true, 48, true, true, false, true, 10),
+  ('network', 'business',        'complimentary', 'choose', 1, true, 48, true, true, false, true, 0),
+  ('network', 'first',           'complimentary', 'choose', 1, true, 48, true, true, false, true, 0);
 
 -- Closed list of keys. Values are validated by the backend.
 CREATE TABLE catering_setting (

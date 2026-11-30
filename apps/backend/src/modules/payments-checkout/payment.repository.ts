@@ -28,6 +28,7 @@ export const PAYMENT_REPOSITORY = 'PAYMENT_REPOSITORY'
  * `payment_attempt` and `receipt`. The Database Team owns the schema; this interface is shaped to match it exactly.
  */
 export interface PaymentRepository {
+  findOnboardCheckoutLines?(paymentId: string): Promise<import('./payment.gateway').CheckoutLine[]>
   insert(payment: PaymentRecord): Promise<PaymentRecord>
   update(payment: PaymentRecord): Promise<PaymentRecord>
   findById(id: string): Promise<PaymentRecord | undefined>

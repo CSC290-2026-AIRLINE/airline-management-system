@@ -35,7 +35,7 @@ import {
 
 type FetchWithAuth = (path: string, init?: RequestInit) => Promise<Response>
 
-const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_F12_MOCK === 'true'
+export const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_F12_MOCK === 'true'
 
 async function parseError(res: Response): Promise<ApiError> {
   let payload: ApiErrorPayload | null = null
@@ -112,6 +112,7 @@ interface OrderLineWire {
 }
 
 interface OrderWire {
+  paymentId?: string | null
   id: string
   bookingId: string
   flightId: string
@@ -130,6 +131,7 @@ function toOrder(wire: OrderWire, booking: Booking | null): ProductOrder {
   const flight = booking?.flights.find((f) => f.id === wire.flightId)
   return {
     id: wire.id,
+    paymentId: wire.paymentId,
     bookingId: wire.bookingId,
     flightId: wire.flightId,
     flightNumber: wire.flightNumber,
@@ -193,6 +195,7 @@ export async function cancelProductOrder(
 // --- Shop (catalog + cabin setting) ------------------------------------
 
 interface CatalogWire {
+  catalogTime?: string
   cutoffAt: string
   orderWindowOpen: boolean
   currency?: string
@@ -204,6 +207,7 @@ interface CatalogWire {
     orderWindowHours: number
     premiumMealsAllowed: boolean
     snacksEnabled: boolean
+    snacksComplimentary?: boolean
     dutyFreeEnabled: boolean
   }
   products: Array<{
@@ -260,8 +264,18 @@ export interface ShopData {
   setting: CabinSetting
   cutoffAt: string
   orderWindowOpen: boolean
-  // F4's base currency, the one the backend prices and records orders in.
+  clockOffsetMs?: number
+  // The currency the backend uses for the catalog and new customer orders.
   currency: string
+}
+
+function addonUnavailableReason(product: CatalogWire['products'][number], settings: CatalogWire['settings']): string | undefined {
+  if (product.category === 'meal') return undefined
+  if (product.category === 'duty_free' && !settings.dutyFreeEnabled) return 'Duty-free is unavailable in this cabin'
+  if ((product.category === 'snack' || product.category === 'beverage') && !settings.snacksEnabled) {
+    return 'Snacks and drinks are unavailable in this cabin'
+  }
+  if (product.stockStatus === 'out_of_stock') return 'Out of stock'
 }
 
 export async function fetchShop(booking: Booking, flightId: string, cabin: CabinClass, fetchWithAuth: FetchWithAuth): Promise<ShopData> {
@@ -277,13 +291,13 @@ export async function fetchShop(booking: Booking, flightId: string, cabin: Cabin
     }
   }
   const query = new URLSearchParams({ bookingId: booking.id, flightId, cabin })
-  const res = await fetchWithAuth(`/api/catalog?${query.toString()}`)
+  const res = await fetchWithAuth(`/api/catalog?${query.toString()}`, { cache: 'no-store' })
   if (!res.ok) {
     throw await parseError(res)
   }
   const wire = (await res.json()) as CatalogWire
   const products: Product[] = wire.products
-    .filter((p) => p.stockStatus === 'in_stock' || p.category === 'meal')
+    .filter((p) => p.category !== 'meal' || p.stockStatus === 'in_stock')
     .map((p) => ({
       id: p.id,
       category: p.category,
@@ -296,6 +310,7 @@ export async function fetchShop(booking: Booking, flightId: string, cabin: Cabin
       thumbnailColor: THUMB_COLOR[p.category],
       imageUrl: p.imageKey && (p.imageKey.startsWith('/') || p.imageKey.startsWith('http')) ? p.imageKey : null,
       isDefaultChoice: false,
+      unavailableReason: addonUnavailableReason(p, wire.settings),
     }))
   const hasMeals = products.some((p) => p.category === 'meal')
   return {
@@ -310,9 +325,11 @@ export async function fetchShop(booking: Booking, flightId: string, cabin: Cabin
       orderWindowHours: wire.settings.orderWindowHours,
       premiumMealsAllowed: wire.settings.premiumMealsAllowed,
       snacksEnabled: wire.settings.snacksEnabled,
+      snacksComplimentary: wire.settings.snacksComplimentary,
       dutyFreeEnabled: wire.settings.dutyFreeEnabled,
     },
     cutoffAt: wire.cutoffAt,
+    clockOffsetMs: wire.catalogTime ? Date.parse(wire.catalogTime) - Date.now() : 0,
     orderWindowOpen: wire.orderWindowOpen,
     currency: wire.currency ?? 'USD',
   }
@@ -348,18 +365,18 @@ export async function placeOrder(
   return toOrder((await res.json()) as OrderWire, booking)
 }
 
-// Stands in for F5 until its payment screen exists: reports the payment of an order as paid or failed.
-export async function reportPayment(orderId: string, status: 'paid' | 'failed', fetchWithAuth: FetchWithAuth): Promise<void> {
+export async function openOrderCheckout(paymentId: string, fetchWithAuth: FetchWithAuth): Promise<void> {
+  const res = await fetchWithAuth(`/api/payments/${encodeURIComponent(paymentId)}/onboard-checkout`, { method: 'POST' })
+  if (!res.ok) throw await parseError(res)
+  const result = (await res.json()) as { checkout_url: string }
+  window.location.assign(result.checkout_url)
+}
+
+// The prototype can still demonstrate payment states without creating a payment.
+export async function reportPayment(orderId: string, status: 'paid' | 'failed'): Promise<void> {
   if (USE_MOCK) {
     if (status === 'paid') await confirmOrderMock(orderId)
     return
   }
-  const res = await fetchWithAuth('/api/payment-events', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ orderId, status }),
-  })
-  if (!res.ok) {
-    throw await parseError(res)
-  }
+  throw new Error('Payment simulation is only available in the prototype.')
 }

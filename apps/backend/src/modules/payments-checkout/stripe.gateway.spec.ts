@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { BadRequestException } from '@nestjs/common'
 import { formEncode, StripePaymentGateway, toMinorUnits, verifyStripeSignature } from './stripe.gateway'
 
 const SECRET = 'whsec_test'
@@ -98,7 +99,59 @@ describe('StripePaymentGateway', () => {
     expect(form).toContain('line_items[0][price_data][unit_amount]=12050')
     expect(form).toContain('line_items[0][price_data][currency]=thb')
     expect(form).toContain('metadata[payment_id]=pay-1')
-    expect(init.headers).toMatchObject({ Authorization: `Bearer ${KEY}`, 'Idempotency-Key': 'session:pay-1:2' })
+    expect(init.headers).toMatchObject({
+      Authorization: `Bearer ${KEY}`,
+      'Idempotency-Key': expect.stringMatching(/^session:pay-1:2:[0-9a-f]{16}$/),
+    })
+  })
+
+  it('sends item quantities and unit prices and refuses a mismatched total', async () => {
+    const { calls } = mockFetch([{ body: { id: 'cs_test_1', url: 'https://checkout.stripe.com/c/pay/cs_test_1' } }])
+    const request = {
+      payment_id: 'pay-1',
+      amount: 99.5,
+      currency: 'USD',
+      description: 'Onboard products',
+      success_url: 'http://app/ok',
+      cancel_url: 'http://app/no',
+      attempt_no: 1,
+      lines: [
+        { name: 'Sparkling water', quantity: 2, unitAmount: 5.75 },
+        { name: 'Duty-free gift', quantity: 1, unitAmount: 88 },
+      ],
+    }
+    await gateway.createCheckout(request)
+    const form = new URLSearchParams(bodyOf(calls[0].init))
+    expect(form.get('line_items[0][quantity]')).toBe('2')
+    expect(form.get('line_items[0][price_data][unit_amount]')).toBe('575')
+    expect(form.get('line_items[0][price_data][product_data][description]')).toBe('$5.75 each')
+    expect(form.get('line_items[1][price_data][product_data][name]')).toBe('Duty-free gift')
+    expect(form.get('line_items[1][price_data][unit_amount]')).toBe('8800')
+    // Lines that do not add up to the card amount fall back to one line for the card amount.
+    await gateway.createCheckout({ ...request, amount: 99 })
+    const fallback = new URLSearchParams(bodyOf(calls[1].init))
+    expect(fallback.get('line_items[0][price_data][unit_amount]')).toBe('9900')
+    expect(fallback.get('line_items[1][price_data][unit_amount]')).toBeNull()
+    expect(calls).toHaveLength(2)
+  })
+
+  it('answers 400 with a readable message when the amount is below the Stripe minimum', async () => {
+    const tooSmall = {
+      status: 400,
+      body: { error: { code: 'amount_too_small', message: "The Checkout Session's total amount due must add up to at least ฿10.00 THB" } },
+    }
+    mockFetch([tooSmall, tooSmall])
+    const request = {
+      payment_id: 'pay-1',
+      amount: 4.5,
+      currency: 'THB',
+      description: 'Onboard products',
+      success_url: 'http://app/ok',
+      cancel_url: 'http://app/no',
+      attempt_no: 1,
+    }
+    await expect(gateway.createCheckout(request)).rejects.toThrow(/below the minimum card payment \(฿10\.00 THB\)/)
+    await expect(gateway.createCheckout(request)).rejects.toBeInstanceOf(BadRequestException)
   })
 
   it('captures by the intent id and reports the fee in major units', async () => {
