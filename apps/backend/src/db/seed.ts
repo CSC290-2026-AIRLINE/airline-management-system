@@ -6,7 +6,10 @@ import { SELF_REGISTER_SCREENS } from '@backend/modules/admin-console/self-regis
 import { F10_SCREENS } from '@backend/modules/baggage/baggage.screens'
 import { F06_SCREENS } from '@backend/modules/checkin-boarding/checkin-boarding.screens'
 import { F08_SCREENS } from '@backend/modules/crew-rostering/crew-rostering.screens'
+import type { DbService } from '@backend/db/db.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { F14_SCREENS } from '@backend/modules/bi-dashboards/bi-dashboards.screens'
+import { BiEtlService } from '@backend/modules/bi-dashboards/bi-etl.service'
 import { seedCrewRosteringDemo } from '@backend/modules/crew-rostering/seed/crew-rostering-demo.seed'
 import { F13_SCREENS } from '@backend/modules/customer-service/customer-service.constants'
 import { F11_SCREENS } from '@backend/modules/loyalty/screens'
@@ -7130,176 +7133,19 @@ async function seedFeature11Loyalty(
 
 // ── F14: Business Intelligence Dashboards (Reporting Copy & Roll-ups) ────────────────────────────────────────
 
-async function seedFeature14BI(
-  routeMap: Map<string, { id: string; distance_km: number; block_time_min: number }>,
-  flights: Map<string, SeededFlightInfo>,
-  adminStaffId: string,
-) {
-  // ETL runs (1 scheduled, 1 manual)
-  await prisma.bi_etl_run.upsert({
-    where: { id: sid('b14', 1) },
-    update: {},
-    create: {
-      id: sid('b14', 1),
-      trigger: 'scheduled',
-      status: 'success',
-      data_as_of: utcDateTime(-1, 23),
-      started_at: utcDateTime(-1, 23, 0),
-      finished_at: utcDateTime(-1, 23, 2),
-      row_count: 42,
-    },
-  })
-  await prisma.bi_etl_run.upsert({
-    where: { id: sid('b14', 2) },
-    update: {},
-    create: {
-      id: sid('b14', 2),
-      trigger: 'manual',
-      requested_by_staff_id: adminStaffId,
-      status: 'success',
-      data_as_of: utcDateTime(0, 1),
-      started_at: utcDateTime(0, 1, 0),
-      finished_at: utcDateTime(0, 1, 1),
-      row_count: 58,
-    },
-  })
+async function seedFeature14BI(adminStaffId: string) {
+  // Older seeds wrote two fake "success" runs over a hand-written copy; drop them so "Data as of" names a real run.
+  await prisma.bi_etl_run.deleteMany({ where: { id: { in: [sid('b14', 1), sid('b14', 2)] } } })
 
-  // Copy routes
-  for (const [key, r] of routeMap.entries()) {
-    const [origin, destination] = key.split('-')
-    await prisma.bi_route.upsert({
-      where: { route_id: r.id },
-      update: {},
-      create: { route_id: r.id, origin, destination, distance_km: r.distance_km },
-    })
-  }
-
-  // Copy the aircraft those flights use (bi_flight.aircraft_id points here), as the refresh copies them from feature 9.
-  const biAircraftIds = [...new Set([...flights.values()].map((fl) => fl.aircraftId))]
-  const biAircraft = await prisma.aircraft.findMany({ where: { id: { in: biAircraftIds } }, include: { aircraft_type: true } })
-  for (const a of biAircraft) {
-    await prisma.bi_aircraft.upsert({
-      where: { aircraft_id: a.id },
-      update: {},
-      create: {
-        aircraft_id: a.id,
-        tail_number: a.tail_number,
-        type_code: a.aircraft_type.code,
-        in_service_from: a.entry_into_service_date,
-        retired_on: a.retired_on,
-      },
-    })
-  }
-
-  // Copy flights + cabins
-  const biFlightSpecs = [
-    { key: 'past_bkk_cnx_1', delayMin: 0, rev: 342000, ref: 0, seatAvail: 180, seatSold: 152 },
-    { key: 'past_cnx_bkk_1', delayMin: 35, rev: 318000, ref: 12000, seatAvail: 180, seatSold: 141 },
-    { key: 'past_bkk_hkt_1', delayMin: 8, rev: 389000, ref: 0, seatAvail: 180, seatSold: 164 },
-    { key: 'past_bkk_sin_1', delayMin: 5, rev: 890000, ref: 0, seatAvail: 184, seatSold: 158 },
-    { key: 'past_sin_bkk_1', delayMin: 25, rev: 845000, ref: 18500, seatAvail: 184, seatSold: 149 },
-    { key: 'past_bkk_nrt_1', delayMin: 0, rev: 2150000, ref: 0, seatAvail: 321, seatSold: 278 },
-    { key: 'past_cancelled_1', delayMin: null, rev: 0, ref: 0, seatAvail: 184, seatSold: 0 },
-  ]
-  for (const bfs of biFlightSpecs) {
-    const fl = flights.get(bfs.key)
-    if (!fl) continue
-    const departed = fl.status === 'arrived' || fl.status === 'departed'
-    // Boarding results once the gate has closed (booked = boarded + denied + no-shows); none for a cancelled flight.
-    const noShows = departed ? Math.round(bfs.seatSold * 0.04) : 0
-    const boarding = departed
-      ? { booked_count: bfs.seatSold, boarded_count: bfs.seatSold - noShows, denied_count: 0, no_show_count: noShows }
-      : { booked_count: null, boarded_count: null, denied_count: null, no_show_count: null }
-    await prisma.bi_flight.upsert({
-      where: { flight_id: fl.id },
-      update: {},
-      create: {
-        flight_id: fl.id,
-        route_id: fl.routeId,
-        flight_number: fl.flightNumber,
-        flight_date: fl.serviceDate,
-        status: fl.status,
-        scheduled_departure_at: fl.depAt,
-        actual_departure_at: departed ? addMinutes(fl.depAt, bfs.delayMin ?? 0) : null,
-        delay_minutes: departed ? (bfs.delayMin ?? 0) : null,
-        revenue_amount: bfs.rev,
-        refund_amount: bfs.ref,
-        aircraft_id: fl.aircraftId,
-        ...boarding,
-      },
-    })
-    await prisma.bi_flight_cabin.upsert({
-      where: { flight_id_cabin: { flight_id: fl.id, cabin: 'economy' } },
-      update: {},
-      create: { flight_id: fl.id, cabin: 'economy', seat_available: bfs.seatAvail, seat_sold: bfs.seatSold },
-    })
-  }
-
-  // Delay causes
-  const delayRows = [
-    { event_id: sid('e02', 4), flight_id: flights.get('past_cnx_bkk_1')!.id, reason_code: 'WX', category: 'weather', delay_minutes: 35 },
-    {
-      event_id: sid('e02', 8),
-      flight_id: flights.get('past_sin_bkk_1')!.id,
-      reason_code: 'ATC',
-      category: 'air_traffic_control',
-      delay_minutes: 25,
-    },
-  ]
-  for (const d of delayRows) {
-    await prisma.bi_flight_delay.upsert({ where: { event_id: d.event_id }, update: {}, create: d })
-  }
-
-  // Daily booking & flight metric roll-ups over the past 6 days across key routes
-  const metricRoutes = ['BKK-CNX', 'CNX-BKK', 'BKK-HKT', 'BKK-SIN', 'BKK-NRT']
-  for (const [rIdx, routeKey] of metricRoutes.entries()) {
-    const route = routeMap.get(routeKey)
-    if (!route) continue
-    for (let d = 6; d >= 1; d--) {
-      const day = utcDate(-d)
-      const bookings = 45 + ((rIdx * 13 + d * 7) % 65)
-      const cancels = 2 + ((rIdx + d) % 5)
-      await prisma.bi_booking_day.upsert({
-        where: { route_id_booking_date: { route_id: route.id, booking_date: day } },
-        update: {},
-        create: { route_id: route.id, booking_date: day, booking_count: bookings, cancellation_count: cancels },
-      })
-
-      const flightCount = 2 + (rIdx % 2)
-      const cancelledCount = d === 1 && rIdx === 3 ? 1 : 0
-      const departedCount = flightCount - cancelledCount
-      const onTimeCount = Math.max(0, departedCount - (d % 3 === 0 ? 1 : 0))
-      const delayMinutes = onTimeCount < departedCount ? 25 + rIdx * 5 : 4
-      const seatAvailable = departedCount * (routeKey === 'BKK-NRT' ? 321 : 180)
-      const seatSold = Math.round(seatAvailable * (0.76 + ((rIdx + d) % 15) / 100))
-      const revAmount = seatSold * (routeKey === 'BKK-NRT' ? 11200 : routeKey === 'BKK-SIN' ? 5400 : 2350)
-      const refAmount = Math.round(revAmount * 0.025)
-      // Boarding results for the route's day: booked = boarded + denied + no-shows.
-      const noShowCount = Math.round(seatSold * 0.04)
-      const deniedCount = (rIdx + d) % 4 === 0 ? 1 : 0
-
-      await prisma.bi_metric_day.upsert({
-        where: { route_id_flight_date: { route_id: route.id, flight_date: day } },
-        update: {},
-        create: {
-          route_id: route.id,
-          flight_date: day,
-          flight_count: flightCount,
-          cancelled_count: cancelledCount,
-          departed_count: departedCount,
-          on_time_count: onTimeCount,
-          delay_minutes: delayMinutes,
-          seat_available: seatAvailable,
-          seat_sold: seatSold,
-          revenue_amount: revAmount,
-          refund_amount: refAmount,
-          booked_count: seatSold,
-          boarded_count: seatSold - noShowCount - deniedCount,
-          denied_count: deniedCount,
-          no_show_count: noShowCount,
-        },
-      })
-    }
+  // Build the reporting copy with the real refresh over the source tables seeded above, as the Refresh button does. It
+  // deletes and rebuilds every bi_* table, so re-seeding gives the same copy (plus one more run in the history).
+  const etl = new BiEtlService(prisma as unknown as DbService, new SimulationClock())
+  try {
+    const run = await etl.refreshWhenFree('manual', adminStaffId)
+    console.log(`F14 reporting copy built by refresh ${run.id} (${run.row_count} flights)`)
+  } catch (error) {
+    // The failed run is recorded in bi_etl_run with its error, and the pages show it; the rest of the seed still runs.
+    console.warn(`F14 refresh failed, so the BI pages stay empty until Refresh succeeds: ${error instanceof Error ? error.message : error}`)
   }
 }
 
@@ -9272,7 +9118,7 @@ async function main() {
   )
 
   // F14: BI Dashboards Reporting Copy & Metric Roll-ups
-  await seedFeature14BI(routeMap, flights, adminStaffId)
+  await seedFeature14BI(adminStaffId)
 
   // F16: IoT Robot Interaction Sessions
   await seedFeature16Sessions()
