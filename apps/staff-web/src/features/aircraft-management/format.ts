@@ -70,9 +70,11 @@ export function formatCurrency(value: number, currencyCode: string, fractionDigi
   return `${currencyCode} ${(fractionDigits === 2 ? currency : currencyFormatter(fractionDigits)).format(value)}`
 }
 
-/** `YYYY-MM-DD` for an `<input type="date">` value. */
+const bangkokDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' })
+
+/** `YYYY-MM-DD` for an `<input type="date">` value: the Bangkok day, so 00:00-07:00 Bangkok is not yesterday. */
 export function toDateInputValue(date: Date): string {
-  return date.toISOString().slice(0, 10)
+  return bangkokDay.format(date)
 }
 
 export function addDays(date: Date, days: number): Date {
