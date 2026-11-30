@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
   UsePipes,
   ValidationPipe,
@@ -21,6 +22,7 @@ import {
   AddCaseNoteDto,
   AssignCaseOwnerDto,
   DecideCompensationDto,
+  DeliveryLogQueryDto,
   UpdateCaseStatusDto,
   UpdateNotificationTemplateDto,
 } from './dto/staff-actions.dto'
@@ -86,8 +88,8 @@ export class StaffComplaintsController {
   }
 
   @Get('delivery-log')
-  getDeliveryLog(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.getDeliveryLogForStaff(user.id)
+  getDeliveryLog(@CurrentUser() user: AuthenticatedUser, @Query() query: DeliveryLogQueryDto) {
+    return this.service.getDeliveryLogForStaff(user.id, query)
   }
 
   // Every CS staff member may read templates; only the supervisor edits them.

@@ -45,6 +45,29 @@ export class DecideCompensationDto {
   reason!: string
 }
 
+/** `GET /staff/complaints/delivery-log` filters. Applied in the database, so the row cap applies after filtering. */
+export class DeliveryLogQueryDto {
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(200)
+  search?: string
+
+  @IsOptional()
+  @IsIn(['sent', 'failed', 'queued'] as const)
+  status?: 'sent' | 'failed' | 'queued'
+
+  @IsOptional()
+  @IsIn(['email', 'sms', 'push'] as const)
+  channel?: 'email' | 'sms' | 'push'
+
+  /** A notification type code. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  type?: string
+}
+
 export class UpdateNotificationTemplateDto {
   @IsIn(['email', 'sms', 'push'] as const)
   channel!: 'email' | 'sms' | 'push'

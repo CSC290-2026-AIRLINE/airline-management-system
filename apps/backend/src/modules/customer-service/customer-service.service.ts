@@ -10,13 +10,14 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import type { Prisma } from '@backend/db/generated/prisma/client'
 import { SimulationClock } from '../admin-console/simulation-clock'
 import { AuditService } from '../admin-console/audit/audit.service'
 import { FLIGHT_ISSUES, FOOD_ISSUES, type CaseStatus } from './customer-service.constants'
 import { CASE_DETAIL_INCLUDE, CASE_INCLUDE, toComplaintDetail, toComplaintView, type ComplaintView } from './complaint.view'
 import type { CompensationOutcome, CompensationPayer, CompensationPayout } from './compensation-payer'
 import type { CreateComplaintDto } from './dto/create-complaint.dto'
-import type { DecideCompensationDto, UpdateNotificationTemplateDto } from './dto/staff-actions.dto'
+import type { DecideCompensationDto, DeliveryLogQueryDto, UpdateNotificationTemplateDto } from './dto/staff-actions.dto'
 import { clockTime, dayMonth } from './display-time'
 import { placeholdersFor, unknownPlaceholders } from './notification-placeholders'
 import type { InboundEventInput } from './notification-events'
@@ -97,6 +98,30 @@ function templateText(
   return { subject, body }
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The delivery log's filters as a query, so older messages can be found past the row cap. */
+function deliveryLogWhere(filters: DeliveryLogQueryDto): Prisma.notificationWhereInput {
+  const where: Prisma.notificationWhereInput = {}
+  if (filters.status) where.status = filters.status
+  if (filters.channel) where.channel = filters.channel
+  if (filters.type) where.type_code = filters.type
+  const q = filters.search?.trim()
+  if (q) {
+    const contains = { contains: q, mode: 'insensitive' as const }
+    where.OR = [
+      { recipient: contains },
+      { subject: contains },
+      { body: contains },
+      { type_code: contains },
+      { notification_type: { name: contains } },
+      { complaint_case: { is: { case_number: contains } } },
+      ...(UUID_PATTERN.test(q) ? [{ inbound_event_id: q }] : []),
+    ]
+  }
+  return where
+}
+
 /** "12 Oct", in UTC. */
 function dayMonthLabel(d: Date): string {
   return `${d.getUTCDate()} ${MONTHS_SHORT[d.getUTCMonth()]}`
@@ -164,6 +189,10 @@ export interface StaffDeliveryLogResponse {
     messagesSent: number
     failedRetrying: number
   }
+  /** Every notification type, for the event filter. */
+  eventTypes: { code: string; name: string }[]
+  /** The most rows returned: the newest matching messages. */
+  limit: number
   rows: DeliveryLogRowView[]
 }
 
@@ -1136,16 +1165,24 @@ export class CustomerServiceService {
     }
   }
 
-  async getDeliveryLogForStaff(userId: string): Promise<StaffDeliveryLogResponse> {
+  async getDeliveryLogForStaff(userId: string, filters: DeliveryLogQueryDto = {}): Promise<StaffDeliveryLogResponse> {
     await this.staffIdFor(userId)
-    const notifs = await this.db.notification.findMany({
-      include: {
-        notification_type: true,
-        complaint_case: { select: { case_number: true } },
-      },
-      orderBy: { created_at: 'desc' },
-      take: DELIVERY_LOG_LIMIT,
-    })
+    const [notifs, eventsReceived, messagesSent, failedRetrying, types] = await Promise.all([
+      this.db.notification.findMany({
+        where: deliveryLogWhere(filters),
+        include: {
+          notification_type: true,
+          complaint_case: { select: { case_number: true } },
+        },
+        orderBy: { created_at: 'desc' },
+        take: DELIVERY_LOG_LIMIT,
+      }),
+      // The KPIs count every message, not only the rows returned.
+      this.db.inbound_event.count({ where: { notification: { some: {} } } }),
+      this.db.notification.count({ where: { status: 'sent' } }),
+      this.db.notification.count({ where: { status: 'failed' } }),
+      this.db.notification_type.findMany({ select: { code: true, name: true }, orderBy: { name: 'asc' } }),
+    ])
 
     const rows: DeliveryLogRowView[] = notifs.map((n) => {
       // Both are simulation-clock times (created_at is real time, so it would not line up with the rest of the log).
@@ -1185,12 +1222,9 @@ export class CustomerServiceService {
     })
 
     return {
-      kpis: {
-        // Counted over the rows shown (latest DELIVERY_LOG_LIMIT messages).
-        eventsReceived: new Set(notifs.map((n) => n.inbound_event_id)).size,
-        messagesSent: notifs.filter((n) => n.status === 'sent').length,
-        failedRetrying: notifs.filter((n) => n.status === 'failed').length,
-      },
+      kpis: { eventsReceived, messagesSent, failedRetrying },
+      eventTypes: types,
+      limit: DELIVERY_LOG_LIMIT,
       rows,
     }
   }

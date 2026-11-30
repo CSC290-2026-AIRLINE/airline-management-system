@@ -134,7 +134,20 @@ export interface StaffDeliveryLogResponse {
     messagesSent: number
     failedRetrying: number
   }
+  /** Every notification type, for the event filter. */
+  eventTypes: { code: string; name: string }[]
+  /** The most rows the backend returns: the newest messages matching the filters. */
+  limit: number
   rows: DeliveryLogRowView[]
+}
+
+/** Delivery log filters, applied by the backend. */
+export interface DeliveryLogFilters {
+  search?: string
+  status?: 'sent' | 'failed' | 'queued'
+  channel?: 'email' | 'sms' | 'push'
+  /** A notification type code. */
+  type?: string
 }
 
 export interface StaffTemplateItemView {

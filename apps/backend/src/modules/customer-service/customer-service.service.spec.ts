@@ -114,6 +114,8 @@ describe('CustomerServiceService', () => {
     lost_bag_report: { findUnique: jest.fn() },
     notification_type: { findUnique: jest.fn(), findMany: jest.fn() },
     notification_preference: { findMany: jest.fn() },
+    notification: { findMany: jest.fn(), count: jest.fn() },
+    inbound_event: { count: jest.fn() },
     $transaction: jest.fn(),
   }
   const audit = { resolveActor: jest.fn(), write: jest.fn() }
@@ -880,6 +882,36 @@ describe('CustomerServiceService', () => {
         { week: '9 Nov', count: 1, latest: true },
       ])
       expect(charts.topFlights).toEqual([{ flight: 'FY308', date: '3 Nov', route: 'BKK → NRT', type: 'Food', cases: 2 }])
+    })
+  })
+
+  describe('getDeliveryLogForStaff', () => {
+    beforeEach(() => {
+      db.notification.findMany.mockResolvedValue([])
+      db.notification_type.findMany.mockResolvedValue([{ code: 'flight_delayed', name: 'Flight delayed' }])
+      db.inbound_event.count.mockResolvedValue(40)
+      db.notification.count.mockImplementation(({ where }: { where: { status: string } }) => (where.status === 'sent' ? 900 : 3))
+    })
+
+    it('counts the KPIs over every message, not only the rows returned', async () => {
+      const log = await service.getDeliveryLogForStaff(USER_ID)
+      expect(log.kpis).toEqual({ eventsReceived: 40, messagesSent: 900, failedRetrying: 3 })
+      expect(log.eventTypes).toEqual([{ code: 'flight_delayed', name: 'Flight delayed' }])
+      expect(db.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {}, take: 200 }))
+    })
+
+    it('filters in the database, so the row cap applies after filtering', async () => {
+      await service.getDeliveryLogForStaff(USER_ID, { status: 'failed', channel: 'sms', type: 'flight_delayed', search: 'FY308' })
+      const [{ where }] = db.notification.findMany.mock.calls[0] as [{ where: Record<string, unknown> }]
+      expect(where).toMatchObject({ status: 'failed', channel: 'sms', type_code: 'flight_delayed' })
+      expect(where.OR).toContainEqual({ body: { contains: 'FY308', mode: 'insensitive' } })
+      expect(where.OR).not.toContainEqual(expect.objectContaining({ inbound_event_id: expect.anything() }))
+    })
+
+    it('finds a message by its event ID', async () => {
+      await service.getDeliveryLogForStaff(USER_ID, { search: CASE_ID })
+      const [{ where }] = db.notification.findMany.mock.calls[0] as [{ where: Record<string, unknown> }]
+      expect(where.OR).toContainEqual({ inbound_event_id: CASE_ID })
     })
   })
 

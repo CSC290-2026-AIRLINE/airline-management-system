@@ -2,6 +2,7 @@ import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import type {
   CaseStatus,
   Complaint,
+  DeliveryLogFilters,
   StaffChartsResponse,
   StaffDeliveryLogResponse,
   StaffTemplateItemView,
@@ -42,7 +43,12 @@ export function useComplaintsApi() {
     /** Sends a decision still waiting for payment to the payments team again. Never pays twice. */
     retryCompensation: (id: string) => request<Complaint>(`/${id}/compensation/retry`, { method: 'POST' }),
     getCharts: () => request<StaffChartsResponse>('/charts'),
-    getDeliveryLog: () => request<StaffDeliveryLogResponse>('/delivery-log'),
+    getDeliveryLog: (filters: DeliveryLogFilters = {}) => {
+      const params = new URLSearchParams()
+      for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)
+      const query = params.toString()
+      return request<StaffDeliveryLogResponse>(`/delivery-log${query ? `?${query}` : ''}`)
+    },
     retryNotification: (id: string) =>
       request<{ id: string; status: string; error?: string | null }>(`/delivery-log/${id}/retry`, { method: 'POST' }),
     getTemplates: () => request<StaffTemplateItemView[]>('/templates'),
