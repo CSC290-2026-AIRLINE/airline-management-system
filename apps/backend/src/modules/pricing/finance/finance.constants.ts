@@ -1,3 +1,5 @@
+import { localDate } from '../fare-quote/sim-clock'
+
 export const EXPENSE_CATEGORIES = ['maintenance', 'staff', 'catering', 'other'] as const
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]
 
@@ -7,10 +9,13 @@ export type PaymentScheduleStatus = (typeof PAYMENT_SCHEDULE_STATUSES)[number]
 // YYYY-MM-DD; DATE columns hold no time.
 export const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
-// TODO: read the simulated date once Core says how. Until then this is the real date, as UTC midnight to match DATE columns.
+// The airline's business day is Bangkok's, whatever time zone the server runs in.
+const BUSINESS_TIME_ZONE = 'Asia/Bangkok'
+
+// TODO: read the simulated date once Core says how. Until then this is today's date in Bangkok, as UTC midnight to match
+// DATE columns.
 export function simulatedToday(): Date {
-  const now = new Date()
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))
+  return new Date(`${localDate(simulatedNow(), BUSINESS_TIME_ZONE)}T00:00:00.000Z`)
 }
 
 // TODO: read the simulated time once Core says how. Until then this is the real time.
