@@ -3,6 +3,9 @@
  * (`apps/backend/src/modules/baggage/common/*`), which follow the CHECKs on found_bag and bag_location_event.
  */
 
+/** Feature 10's settings screen, registered by the backend (`baggage.screens.ts`). Admin roles hold it. */
+export const BAGGAGE_SETTINGS_SCREEN = 'f10.baggage_settings'
+
 export const BAG_TYPES = ['suitcase', 'backpack', 'duffel', 'box', 'garment_bag', 'sports_equipment', 'stroller', 'other'] as const
 export type BagType = (typeof BAG_TYPES)[number]
 

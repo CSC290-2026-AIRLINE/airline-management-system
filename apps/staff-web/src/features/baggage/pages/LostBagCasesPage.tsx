@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@staff-web/components/ui/card'
 import { BackLink, Chip, F10Card, FilterRow, SimulatedToday } from '../components/primitives'
+import { BaggageSettingsCard } from '../components/BaggageSettingsCard'
 import { CaseDetailCard } from '../components/CaseDetailCard'
 import { CasesListCard } from '../components/CasesListCard'
 import { NewCaseCard } from '../components/NewCaseCard'
@@ -154,6 +155,10 @@ export function LostBagCasesPage({
             />
           </div>
         )}
+      </div>
+
+      <div className={listOnly}>
+        <BaggageSettingsCard />
       </div>
     </>
   )
