@@ -4,6 +4,7 @@ import type {
   Complaint,
   DeliveryLogFilters,
   StaffChartsResponse,
+  StaffComplaintCounts,
   StaffDeliveryLogResponse,
   StaffTemplateItemView,
   UpdateTemplatePayload,
@@ -30,7 +31,10 @@ export function useComplaintsApi() {
   }
 
   return {
-    list: () => request<Complaint[]>(''),
+    /** The inbox list (newest 500 open and 500 finished); `search` matches a case number or contact email. */
+    list: (search?: string) => request<Complaint[]>(search ? `?${new URLSearchParams({ search })}` : ''),
+    /** Cases per status over every case, for the counters. */
+    getCounts: () => request<StaffComplaintCounts>('/counts'),
     getMe: () => request<{ id: string; name: string; roleCode: string; roleName: string; isSupervisor: boolean }>('/me'),
     getStaffMembers: () => request<{ id: string; name: string; roleCode: string }[]>('/staff-members'),
     assignOwner: (id: string, staffId: string) =>

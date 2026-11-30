@@ -13,9 +13,10 @@ import { StatusBadge, TypeBadge } from './ComplaintBadges'
 import { PageFrame } from './components/PageFrame'
 import { StatCard } from './components/StatCard'
 import { formatDateTime } from './format'
-import { STATUS_LABEL, humanize, type CaseStatus, type Complaint, type ComplaintType } from './types'
+import { STATUS_LABEL, humanize, type CaseStatus, type Complaint, type ComplaintType, type StaffComplaintCounts } from './types'
 
 const REFRESH_MS = 10_000
+const SEARCH_DEBOUNCE_MS = 300
 
 const TYPE_CHIPS = [
   { key: 'all', label: 'All' },
@@ -134,6 +135,8 @@ function ActionRow({ label, hint, children }: { label: string; hint?: string; ch
 export function ComplaintsDashboard() {
   const api = useComplaintsApi()
   const [complaints, setComplaints] = useState<Complaint[] | null>(null)
+  // Counted over every case by the backend: the list holds at most the newest 500 open and 500 finished cases.
+  const [counts, setCounts] = useState<StaffComplaintCounts | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [staffMembers, setStaffMembers] = useState<{ id: string; name: string; roleCode: string }[] | null>(null)
   const [staffError, setStaffError] = useState<string | null>(null)
@@ -144,6 +147,9 @@ export function ComplaintsDashboard() {
   const [filterType, setFilterType] = useState<ComplaintType | 'all'>('all')
   const [filterStatusChip, setFilterStatusChip] = useState<'open' | 'resolved' | 'closed' | 'all'>('open')
   const [filterOwner, setFilterOwner] = useState<string>('Anyone')
+  // Searched in the backend, so a case older than the listed ones can still be found.
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
@@ -164,7 +170,7 @@ export function ComplaintsDashboard() {
     if (actionError) actionErrorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [actionError])
 
-  const fetchList = useEffectEvent(() => api.list())
+  const fetchList = useEffectEvent(() => Promise.all([api.list(debouncedSearch.trim() || undefined), api.getCounts()]))
   const loadStaffContext = useEffectEvent(() => {
     // A failure here is shown, not swallowed: without it the page would quietly treat the user as a non-supervisor.
     void api
@@ -185,9 +191,10 @@ export function ComplaintsDashboard() {
     let cancelled = false
     const tick = () =>
       fetchList().then(
-        (rows) => {
+        ([rows, nextCounts]) => {
           if (cancelled) return
           setComplaints(rows)
+          setCounts(nextCounts)
           setLoadError(null)
         },
         (e: unknown) => {
@@ -200,14 +207,21 @@ export function ComplaintsDashboard() {
       cancelled = true
       clearInterval(interval)
     }
-  }, [reloadToken])
+  }, [reloadToken, debouncedSearch])
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [search])
 
   const all = complaints ?? []
-  const openCasesCount = all.filter((c) => c.status === 'with_supervisor' || c.status === 'assigned').length
-  const waitingOwnerCount = all.filter((c) => c.status === 'with_supervisor').length
-  const resolvedCount = all.filter((c) => c.status === 'resolved').length
-  const closedCount = all.filter((c) => c.status === 'closed').length
+  const waitingOwnerCount = counts?.withSupervisor ?? 0
+  const openCasesCount = waitingOwnerCount + (counts?.assigned ?? 0)
+  const resolvedCount = counts?.resolved ?? 0
+  const closedCount = counts?.closed ?? 0
   const resolvedOrClosedCount = resolvedCount + closedCount
+  const listedFinished = all.filter((c) => c.status === 'resolved' || c.status === 'closed').length
+  const finishedNotListed = !debouncedSearch.trim() && listedFinished < resolvedOrClosedCount
 
   const filtered = all.filter((c) => {
     const matchType = filterType === 'all' || c.type === filterType
@@ -371,6 +385,13 @@ export function ComplaintsDashboard() {
                 ))}
               </NativeSelect>
             </div>
+            <Input
+              aria-label="Search by case number or email"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Case number or email"
+              className={selected ? 'w-full' : 'w-56'}
+            />
           </div>
 
           <div className="px-4">
@@ -437,7 +458,10 @@ export function ComplaintsDashboard() {
           </div>
 
           <div className="mt-2 border-t bg-page px-4 py-3 text-xs text-muted-foreground">
-            {loading ? 'Loading…' : `${openCasesCount} open · ${resolvedCount} resolved · ${closedCount} closed`}
+            {loading
+              ? 'Loading…'
+              : `${openCasesCount} open · ${resolvedCount} resolved · ${closedCount} closed` +
+                (finishedNotListed ? ` · newest ${listedFinished} finished listed, search to find older ones` : '')}
           </div>
         </Card>
 

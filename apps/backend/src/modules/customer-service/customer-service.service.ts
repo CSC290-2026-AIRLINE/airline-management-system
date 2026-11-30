@@ -17,7 +17,12 @@ import { FLIGHT_ISSUES, FOOD_ISSUES, type CaseStatus } from './customer-service.
 import { CASE_DETAIL_INCLUDE, CASE_INCLUDE, toComplaintDetail, toComplaintView, type ComplaintView } from './complaint.view'
 import type { CompensationOutcome, CompensationPayer, CompensationPayout } from './compensation-payer'
 import type { CreateComplaintDto } from './dto/create-complaint.dto'
-import type { DecideCompensationDto, DeliveryLogQueryDto, UpdateNotificationTemplateDto } from './dto/staff-actions.dto'
+import type {
+  DecideCompensationDto,
+  DeliveryLogQueryDto,
+  StaffComplaintListQueryDto,
+  UpdateNotificationTemplateDto,
+} from './dto/staff-actions.dto'
 import { clockTime, dayMonth } from './display-time'
 import { placeholdersFor, unknownPlaceholders } from './notification-placeholders'
 import type { InboundEventInput } from './notification-events'
@@ -161,6 +166,13 @@ export interface StaffChartsResponse {
     count: number
     latest: boolean
   }[]
+}
+
+export interface StaffComplaintCounts {
+  withSupervisor: number
+  assigned: number
+  resolved: number
+  closed: number
 }
 
 export interface DeliveryLogRowView {
@@ -560,18 +572,22 @@ export class CustomerServiceService {
 
   // ── Staff ────────────────────────────────────────────────────────────────
 
-  async listForStaff(userId: string): Promise<ComplaintView[]> {
+  async listForStaff(userId: string, query: StaffComplaintListQueryDto = {}): Promise<ComplaintView[]> {
     await this.staffIdFor(userId)
+    // A search finds a case by number or contact email, so one past STAFF_LIST_LIMIT can still be opened.
+    const search = query.search?.trim()
+    const contains = { contains: search, mode: 'insensitive' as const }
+    const match: Prisma.complaint_caseWhereInput = search ? { OR: [{ case_number: contains }, { contact_email: contains }] } : {}
     // Queued separately so old open cases are never pushed out of the limit by newer finished ones.
     const [open, finished] = await Promise.all([
       this.db.complaint_case.findMany({
-        where: { status: { in: ['with_supervisor', 'assigned'] } },
+        where: { status: { in: ['with_supervisor', 'assigned'] }, ...match },
         include: CASE_INCLUDE,
         orderBy: { opened_at: 'desc' },
         take: STAFF_LIST_LIMIT,
       }),
       this.db.complaint_case.findMany({
-        where: { status: { in: ['resolved', 'closed'] } },
+        where: { status: { in: ['resolved', 'closed'] }, ...match },
         include: CASE_INCLUDE,
         orderBy: { opened_at: 'desc' },
         take: STAFF_LIST_LIMIT,
@@ -582,6 +598,19 @@ export class CustomerServiceService {
     const assigned = open.filter((c) => c.status !== 'with_supervisor')
     const now = this.clock.now()
     return [...unassigned, ...assigned, ...finished].map((row) => toComplaintView(row, now))
+  }
+
+  /** Cases per status over every case: the inbox list is capped, so its counters cannot come from it. */
+  async countsForStaff(userId: string): Promise<StaffComplaintCounts> {
+    await this.staffIdFor(userId)
+    const groups = await this.db.complaint_case.groupBy({ by: ['status'], _count: { _all: true } })
+    const count = (status: CaseStatus) => groups.find((g) => g.status === status)?._count._all ?? 0
+    return {
+      withSupervisor: count('with_supervisor'),
+      assigned: count('assigned'),
+      resolved: count('resolved'),
+      closed: count('closed'),
+    }
   }
 
   async getForStaff(userId: string, id: string): Promise<ComplaintView> {

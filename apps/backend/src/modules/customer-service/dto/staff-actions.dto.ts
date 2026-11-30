@@ -45,6 +45,15 @@ export class DecideCompensationDto {
   reason!: string
 }
 
+/** `GET /staff/complaints` search: a case number or contact email, so a case past the list limit can still be opened. */
+export class StaffComplaintListQueryDto {
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(200)
+  search?: string
+}
+
 /** `GET /staff/complaints/delivery-log` filters. Applied in the database, so the row cap applies after filtering. */
 export class DeliveryLogQueryDto {
   @IsOptional()

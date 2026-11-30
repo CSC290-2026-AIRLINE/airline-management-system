@@ -108,7 +108,7 @@ describe('CustomerServiceService', () => {
     customer: { findFirst: jest.fn() },
     staff: { findFirst: jest.fn(), findMany: jest.fn() },
     $queryRaw: jest.fn(),
-    complaint_case: { findFirst: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
+    complaint_case: { findFirst: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), groupBy: jest.fn() },
     case_event: { create: jest.fn() },
     booking_segment: { findFirst: jest.fn() },
     lost_bag_report: { findUnique: jest.fn() },
@@ -661,6 +661,28 @@ describe('CustomerServiceService', () => {
       expect(db.complaint_case.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { status: { in: ['with_supervisor', 'assigned'] } } }),
       )
+    })
+
+    it('finds a finished case past the list limit by its case number', async () => {
+      db.complaint_case.findMany.mockResolvedValue([])
+      await service.listForStaff(USER_ID, { search: 'CS-2026-000007' })
+      const contains = { contains: 'CS-2026-000007', mode: 'insensitive' }
+      expect(db.complaint_case.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: { in: ['resolved', 'closed'] }, OR: [{ case_number: contains }, { contact_email: contains }] },
+        }),
+      )
+    })
+  })
+
+  describe('countsForStaff', () => {
+    it('counts every case per status, not only the listed ones', async () => {
+      db.complaint_case.groupBy.mockResolvedValue([
+        { status: 'closed', _count: { _all: 520 } },
+        { status: 'resolved', _count: { _all: 10 } },
+        { status: 'with_supervisor', _count: { _all: 3 } },
+      ])
+      expect(await service.countsForStaff(USER_ID)).toEqual({ withSupervisor: 3, assigned: 0, resolved: 10, closed: 520 })
     })
   })
 

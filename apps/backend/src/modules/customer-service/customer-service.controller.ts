@@ -23,6 +23,7 @@ import {
   AssignCaseOwnerDto,
   DecideCompensationDto,
   DeliveryLogQueryDto,
+  StaffComplaintListQueryDto,
   UpdateCaseStatusDto,
   UpdateNotificationTemplateDto,
 } from './dto/staff-actions.dto'
@@ -78,8 +79,14 @@ export class StaffComplaintsController {
   }
 
   @Get()
-  list(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.listForStaff(user.id)
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: StaffComplaintListQueryDto) {
+    return this.service.listForStaff(user.id, query)
+  }
+
+  /** Cases per status over every case, for the inbox counters (the list itself is capped). */
+  @Get('counts')
+  getCounts(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.countsForStaff(user.id)
   }
 
   @Get('charts')

@@ -78,6 +78,14 @@ export function humanize(code: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** `GET /staff/complaints/counts`: cases per status over every case. */
+export interface StaffComplaintCounts {
+  withSupervisor: number
+  assigned: number
+  resolved: number
+  closed: number
+}
+
 export interface StaffChartsResponse {
   totalComplaints: number
   openNow: number
