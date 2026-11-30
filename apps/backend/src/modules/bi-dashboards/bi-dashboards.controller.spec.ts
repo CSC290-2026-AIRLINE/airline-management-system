@@ -6,8 +6,8 @@ jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 jest.mock('./bi-query.service', () => ({ BiQueryService: class {} }))
 jest.mock('./bi-panels.service', () => ({ BiPanelsService: class {} }))
 
-function setup() {
-  const etl = { staffIdForUser: jest.fn(), refresh: jest.fn(), refreshWhenFree: jest.fn(), simulationNow: () => '2026-10-05T00:00:00Z' }
+function setup(simulationNow = '2026-10-05T00:00:00Z') {
+  const etl = { staffIdForUser: jest.fn(), refresh: jest.fn(), refreshWhenFree: jest.fn(), simulationNow: () => simulationNow }
   const query = {
     dailyMetrics: jest.fn().mockResolvedValue([]),
     bookingsByRoute: jest.fn().mockResolvedValue([]),
@@ -17,7 +17,14 @@ function setup() {
     delayCauses: jest.fn().mockResolvedValue([]),
   }
   const finance = { forMonth: jest.fn(), upcomingPayments: jest.fn() }
-  return { etl, query, finance, controller: new BiDashboardsController(etl as never, query as never, finance as never) }
+  const panels = { aircraftUse: jest.fn().mockResolvedValue({ aircraft: [], weeks: [], downtime: [] }) }
+  return {
+    etl,
+    query,
+    finance,
+    panels,
+    controller: new BiDashboardsController(etl as never, query as never, finance as never, panels as never, {} as never),
+  }
 }
 
 describe('BI endpoint contracts', () => {
@@ -39,6 +46,16 @@ describe('BI endpoint contracts', () => {
     const { controller, finance } = setup()
     await controller.upcomingPayments()
     expect(finance.upcomingPayments).toHaveBeenCalledWith('2026-10-05')
+  })
+
+  it('takes "today" as the Bangkok date, which turns 7 hours before the UTC date', async () => {
+    // 2026-11-30T20:00Z is 03:00 on 1 December in Bangkok.
+    const { controller, finance, panels } = setup('2026-11-30T20:00:00Z')
+    await controller.upcomingPayments()
+    expect(finance.upcomingPayments).toHaveBeenCalledWith('2026-12-01')
+
+    await controller.aircraftUse({})
+    expect(panels.aircraftUse).toHaveBeenCalledWith(expect.objectContaining({ from: '2026-12-01', to: '2026-12-01' }))
   })
 
   it('exports the booking-date rows with the selected route and dates', async () => {

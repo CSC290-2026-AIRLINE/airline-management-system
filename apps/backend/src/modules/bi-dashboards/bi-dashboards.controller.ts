@@ -26,7 +26,7 @@ import { BiPanelsService, type BiPanelRange } from './bi-panels.service'
 import { AircraftService } from '@backend/modules/aircraft-management/aircraft.service'
 import { CreateBiMaintenanceDto } from './dto/bi-maintenance.dto'
 import { toFlightDto, type FlightDto } from './bi-flight-rows'
-import { periodOf, seriesByPeriod } from './bi-period'
+import { bangkokDate, periodOf, seriesByPeriod } from './bi-period'
 import { aircraftUseCsv, extraRevenueCsv, metricsCsv, noShowsCsv, toCsv } from './bi-csv'
 import { BiFilterDto, BiFinanceQueryDto } from './dto/bi-filter.dto'
 import type { BiDailyMetric, BiKpis, BiRouteMetric, BiRunSummary } from './dto/bi-dashboards.types'
@@ -57,9 +57,14 @@ export class BiDashboardsController {
     private readonly aircraft: AircraftService,
   ) {}
 
+  /** The simulation clock's date in Bangkok; the UTC date is still yesterday until 07:00 Bangkok. */
+  private today(): string {
+    return bangkokDate(new Date(this.etl.simulationNow()))
+  }
+
   /** The panel window: the filter's dates, or the simulation's current month up to today when none are given. */
   private panelRange(filter: BiFilterDto): BiPanelRange {
-    const today = this.etl.simulationNow().slice(0, 10)
+    const today = this.today()
     return { from: filter.from ?? `${today.slice(0, 7)}-01`, to: filter.to ?? today, route_id: filter.route_id, group: filter.group }
   }
 
@@ -264,7 +269,7 @@ export class BiDashboardsController {
   @Get('finance/payments')
   @BiScreens(BI_FINANCE_SCREEN)
   upcomingPayments(): Promise<BiScheduledPayment[]> {
-    return this.financeService.upcomingPayments(this.etl.simulationNow().slice(0, 10))
+    return this.financeService.upcomingPayments(this.today())
   }
 
   /** The finance lines as CSV, with the change against the previous month. */
