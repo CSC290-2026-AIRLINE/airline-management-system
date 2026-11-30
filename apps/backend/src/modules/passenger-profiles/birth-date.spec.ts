@@ -30,11 +30,15 @@ describe('DOB validation with a supplied today', () => {
     expect(isValidBirthDate('2026-01-02', today)).toBe(false)
     expect(isValidBirthDate('2026-01-02', new Date('2026-01-02T00:00:00Z'))).toBe(true)
   })
-  it('compares calendar days at UTC midnight and leaves today unchanged', () => {
-    const midnight = new Date('2026-01-01T00:00:00Z')
+  it('compares Bangkok calendar days and leaves today unchanged', () => {
+    const midnight = new Date('2025-12-31T17:00:00Z') // 00:00 on 1 Jan in Bangkok
     expect(isValidBirthDate('2026-01-01', midnight)).toBe(true)
-    expect(isValidBirthDate('2026-01-02', new Date('2026-01-01T23:59:59.999Z'))).toBe(false)
-    expect(midnight.toISOString()).toBe('2026-01-01T00:00:00.000Z')
+    expect(isValidBirthDate('2026-01-01', new Date('2025-12-31T16:59:59.999Z'))).toBe(false)
+    expect(midnight.toISOString()).toBe('2025-12-31T17:00:00.000Z')
+  })
+  it("accepts today's Bangkok date before 07:00 Bangkok, while UTC is still on the day before", () => {
+    // 03:00 on 5 Mar in Bangkok is 20:00 on 4 Mar in UTC.
+    expect(isValidBirthDate('2026-03-05', new Date('2026-03-04T20:00:00Z'))).toBe(true)
   })
   it('rejects an invalid reference day', () => {
     expect(isValidBirthDate('2000-01-01', new Date('invalid'))).toBe(false)

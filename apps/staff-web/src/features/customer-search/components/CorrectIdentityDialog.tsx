@@ -92,11 +92,11 @@ export function CorrectIdentityDialog({ person, variant, saving = false, saveErr
       // are the rest of the Artifact's DOB rule, and the backend enforces them too.
       //
       // `parsedDate` is a zero-padded `yyyy-mm-dd`, so comparing the strings orders the
-      // dates exactly as comparing the `Date`s would. "Today" is UTC to match the
-      // backend, which compares a UTC-midnight date of birth against `Date.now()`.
+      // dates exactly as comparing the `Date`s would. "Today" is the Bangkok calendar day,
+      // the same day the backend checks against.
       if (parsedDate < `${EARLIEST_DATE_OF_BIRTH_YEAR}-01-01`) {
         next.dateOfBirth = `Date of birth cannot be earlier than ${EARLIEST_DATE_OF_BIRTH_YEAR}.`
-      } else if (parsedDate > todayUtc()) {
+      } else if (parsedDate > todayBangkok()) {
         next.dateOfBirth = 'Date of birth cannot be in the future.'
       }
     }
@@ -323,9 +323,7 @@ function currentGender(person: Person): string {
   return person.gender ? `${person.gender} · ${genderLabel(person.gender)}` : EM_DASH
 }
 
-/** Today's date as `yyyy-mm-dd` in UTC, for the "not in the future" check. */
-function todayUtc(): string {
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}`
+/** Today's date as `yyyy-mm-dd` in Bangkok (UTC+7, no daylight saving), for the "not in the future" check. */
+function todayBangkok(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date())
 }

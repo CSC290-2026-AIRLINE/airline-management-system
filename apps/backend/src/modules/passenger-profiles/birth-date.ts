@@ -8,8 +8,13 @@ export function birthDateError(value: unknown, today: Date): BirthDateError | nu
   const date = new Date(Date.UTC(year, month - 1, day))
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return 'invalid'
   if (year < 1900) return 'too_early'
-  const latestDay = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())
-  return date.getTime() > latestDay ? 'future' : null
+  // "Today" is the airline's home (Bangkok) calendar day; both are zero-padded yyyy-mm-dd, so the strings order as dates.
+  return value > bangkokDateKey(today) ? 'future' : null
+}
+
+/** `yyyy-mm-dd` in Bangkok (UTC+7, no daylight saving). */
+function bangkokDateKey(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(date)
 }
 
 /** Validate against a caller-supplied day; no clock or database access here. */
