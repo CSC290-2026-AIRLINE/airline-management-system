@@ -70,6 +70,7 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
             <CrewProfileView
               crew={crew}
               expiryWarningDays={state.expiryWarningDays}
+              today={state.today}
               onEditProfile={() => {
                 state.clearSaveError()
                 setEditingProfile(true)
@@ -122,6 +123,7 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
                   <div className="mt-4">
                     <CrewDirectoryTable
                       crew={state.visibleCrew}
+                      today={state.today}
                       onSelect={(id) => navigate({ to: '/setup-crew/$crewId', params: { crewId: id } })}
                       empty={<NoCrewMatchState searchTerm={state.filters.search} onClear={state.clearFilters} />}
                     />
@@ -148,6 +150,7 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
           languages={state.languages}
           suggestedEmployeeNo={state.suggestedEmployeeNo}
           takenNumbers={state.employeeNumbersInUse(null)}
+          today={state.today}
           saveError={state.saveError}
           onCancel={() => {
             state.clearSaveError()
@@ -168,6 +171,7 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
           languages={state.languages}
           suggestedEmployeeNo={crew.employeeNo}
           takenNumbers={state.employeeNumbersInUse(crew.id)}
+          today={state.today}
           saveError={state.saveError}
           onCancel={() => {
             state.clearSaveError()
@@ -184,6 +188,7 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
           mode="add"
           certification={null}
           fleets={state.fleets}
+          today={state.today}
           onCancel={() => setAddingCertification(false)}
           onSubmit={handleCertificationSubmit}
         />
@@ -194,6 +199,7 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
           mode="edit"
           certification={editingCertification}
           fleets={state.fleets}
+          today={state.today}
           onCancel={() => setEditingCertification(null)}
           onSubmit={handleCertificationSubmit}
           onRemove={async () => {

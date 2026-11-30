@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { formatHours, formatHoursCompact, formatLanguages, fullName, licenceWarning } from '../types/format'
-import type { CrewMember } from '../types/types'
+import type { CrewMember, LocalDate } from '../types/types'
 import { EmptyFaceIcon, RoleBadge } from '../../shared/ui'
 
 const COLUMNS = ['Name', 'Employee no.', 'Role', 'Base', 'Languages', 'Hours (28 days)'] as const
@@ -15,10 +15,13 @@ const COLUMNS = ['Name', 'Employee no.', 'Role', 'Base', 'Languages', 'Hours (28
  */
 export function CrewDirectoryTable({
   crew,
+  today,
   onSelect,
   empty,
 }: {
   crew: readonly CrewMember[]
+  /** Today in Bangkok on the simulation clock, which licence expiry is judged against. */
+  today: LocalDate
   onSelect: (crewId: string) => void
   /** Shown instead of rows when `crew` is empty. */
   empty?: ReactNode
@@ -39,7 +42,7 @@ export function CrewDirectoryTable({
           </thead>
           <tbody>
             {crew.map((member) => (
-              <CrewTableRow key={member.id} crew={member} onSelect={onSelect} />
+              <CrewTableRow key={member.id} crew={member} today={today} onSelect={onSelect} />
             ))}
           </tbody>
         </table>
@@ -53,7 +56,7 @@ export function CrewDirectoryTable({
         ) : (
           <ul className="flex flex-col gap-3">
             {crew.map((member) => (
-              <CrewListCard key={member.id} crew={member} onSelect={onSelect} />
+              <CrewListCard key={member.id} crew={member} today={today} onSelect={onSelect} />
             ))}
           </ul>
         )}
@@ -62,8 +65,8 @@ export function CrewDirectoryTable({
   )
 }
 
-function CrewTableRow({ crew, onSelect }: { crew: CrewMember; onSelect: (crewId: string) => void }) {
-  const warning = licenceWarning(crew.licenceExpiresOn)
+function CrewTableRow({ crew, today, onSelect }: { crew: CrewMember; today: LocalDate; onSelect: (crewId: string) => void }) {
+  const warning = licenceWarning(crew.licenceExpiresOn, today)
 
   return (
     <tr
@@ -99,8 +102,8 @@ function CrewTableRow({ crew, onSelect }: { crew: CrewMember; onSelect: (crewId:
 }
 
 /** Phone stand-in for a table row: the name and number, then one line of everything else. */
-function CrewListCard({ crew, onSelect }: { crew: CrewMember; onSelect: (crewId: string) => void }) {
-  const warning = licenceWarning(crew.licenceExpiresOn)
+function CrewListCard({ crew, today, onSelect }: { crew: CrewMember; today: LocalDate; onSelect: (crewId: string) => void }) {
+  const warning = licenceWarning(crew.licenceExpiresOn, today)
 
   return (
     <li>

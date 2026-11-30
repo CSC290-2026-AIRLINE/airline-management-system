@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppAuth } from '../../../../auth/AuthProvider'
 import { createSetupCrewApi, type SetupCrewOptions } from './api'
-import { DEFAULT_EXPIRY_WARNING_DAYS, fullName } from './format'
-import type { CertificationInput, CrewFilters, CrewMember, CrewMetrics, CrewProfileInput, PageNotice } from './types'
+import { useSimNow } from '../../shared/use-sim-now'
+import { DEFAULT_EXPIRY_WARNING_DAYS, fullName, rosterToday } from './format'
+import type { CertificationInput, CrewFilters, CrewMember, CrewMetrics, CrewProfileInput, LocalDate, PageNotice } from './types'
 import { PILOT_ROLES } from './types'
 
 export type LoadState = 'idle' | 'loading' | 'error'
@@ -24,6 +25,8 @@ export interface SetupCrewState {
   notice: PageNotice | null
   /** Days before expiry that a licence or certification shows as expiring soon (`crew_setting`). */
   expiryWarningDays: number
+  /** Today in Bangkok on the simulation clock (the browser's clock until it answers): what every expiry is judged against. */
+  today: LocalDate
   /** Employee number the create modal pre-fills, e.g. `EMP-2202`. */
   suggestedEmployeeNo: string
   /** Employee numbers not owned by `crewId`, for the edit form's uniqueness check. */
@@ -66,6 +69,7 @@ export function useSetupCrew(): SetupCrewState {
   }, [fetchWithAuth])
   const getApi = useCallback(() => createSetupCrewApi(fetchRef.current), [])
   const signedIn = accessToken !== null
+  const today = rosterToday(useSimNow())
 
   const [crew, setCrew] = useState<CrewMember[]>([])
   const [options, setOptions] = useState<SetupCrewOptions>(NO_OPTIONS)
@@ -210,6 +214,7 @@ export function useSetupCrew(): SetupCrewState {
     loadState,
     notice,
     expiryWarningDays,
+    today,
     suggestedEmployeeNo,
     employeeNumbersInUse: (crewId) => crew.filter((member) => member.id !== crewId).map((member) => member.employeeNo),
     setSearch: (value) => setFilters((current) => ({ ...current, search: value })),

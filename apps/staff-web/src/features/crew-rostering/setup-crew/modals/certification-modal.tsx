@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { EMPTY_CERTIFICATION_FORM, hasErrors, validateCertification } from '../types/crew-form'
-import type { Certification, CertificationErrors, CertificationInput } from '../types/types'
+import type { Certification, CertificationErrors, CertificationInput, LocalDate } from '../types/types'
 import { BaseModalOverlay, Button, DateField, InputField, SelectDropdown } from '../../shared/ui'
 
 /**
@@ -18,6 +18,7 @@ export function CertificationModal({
   mode,
   certification,
   fleets,
+  today,
   onCancel,
   onSubmit,
   onRemove,
@@ -26,6 +27,8 @@ export function CertificationModal({
   /** The certification being edited, or null when adding. */
   certification: Certification | null
   fleets: readonly string[]
+  /** Today in Bangkok on the simulation clock: a rating that ends before it is already expired. */
+  today: LocalDate
   onCancel: () => void
   onSubmit: (input: CertificationInput) => void | Promise<void>
   /** Only the edit variant renders `Remove`, so only it has to supply this. */
@@ -39,7 +42,7 @@ export function CertificationModal({
   const [errors, setErrors] = useState<CertificationErrors>({})
 
   function handleSubmit() {
-    const found = validateCertification(form)
+    const found = validateCertification(form, today)
     setErrors(found)
     if (!hasErrors(found)) onSubmit(form)
   }

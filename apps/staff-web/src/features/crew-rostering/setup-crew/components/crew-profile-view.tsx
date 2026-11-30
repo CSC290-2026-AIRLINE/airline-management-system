@@ -11,7 +11,7 @@ import {
   localCrewEligibility,
   optionalDate,
 } from '../types/format'
-import { PILOT_ROLES, type Certification, type CrewMember, type UpcomingDuty } from '../types/types'
+import { PILOT_ROLES, type Certification, type CrewMember, type LocalDate, type UpcomingDuty } from '../types/types'
 import { Button, PencilIcon, TagPill } from '../../shared/ui'
 import { CrewAvatar, Field, ProfileCard } from './profile-card'
 
@@ -27,6 +27,7 @@ type LicenceView = ReturnType<typeof licenceState>
 export function CrewProfileView({
   crew,
   expiryWarningDays,
+  today,
   onEditProfile,
   onAddCertification,
   onEditCertification,
@@ -34,14 +35,16 @@ export function CrewProfileView({
   crew: CrewMember
   /** Days before expiry that a licence or certification shows as expiring soon. */
   expiryWarningDays: number
+  /** Today in Bangkok on the simulation clock, which every expiry is judged against. */
+  today: LocalDate
   onEditProfile: () => void
   onAddCertification: () => void
   onEditCertification: (certification: Certification) => void
 }) {
-  const licence = licenceState(crew.licenceExpiresOn, expiryWarningDays)
+  const licence = licenceState(crew.licenceExpiresOn, today, expiryWarningDays)
   // Only pilots hold type ratings; cabin crew and Flight Police get a certifications card without the pilot wording.
   const isPilot = PILOT_ROLES.includes(crew.role)
-  const certifications = <CertificationList crew={crew} warningDays={expiryWarningDays} onEdit={onEditCertification} />
+  const certifications = <CertificationList crew={crew} today={today} warningDays={expiryWarningDays} onEdit={onEditCertification} />
 
   return (
     <div className="flex flex-col gap-5">
@@ -191,10 +194,12 @@ function LicencePill({ state }: { state: LicenceView }) {
 
 function CertificationList({
   crew,
+  today,
   warningDays,
   onEdit,
 }: {
   crew: CrewMember
+  today: LocalDate
   warningDays: number
   onEdit: (certification: Certification) => void
 }) {
@@ -208,7 +213,7 @@ function CertificationList({
   return (
     <ul className="mt-4 flex flex-col gap-2.5">
       {crew.certifications.map((certification) => {
-        const tag = certificationTag(certification, warningDays)
+        const tag = certificationTag(certification, today, warningDays)
         return (
           <li key={certification.id} className="flex items-center gap-3 rounded-xl bg-page-bg px-4 py-3.5">
             <div className="min-w-0 flex-1">
@@ -219,7 +224,7 @@ function CertificationList({
               <p
                 className={`mt-0.5 text-xs lg:text-sm ${tag === 'invalid' ? 'font-medium text-invalid' : tag ? 'font-medium text-amber-ink' : 'text-primary-text/55'}`}
               >
-                {describeCertification(certification, warningDays)}
+                {describeCertification(certification, today, warningDays)}
               </p>
             </div>
             <button

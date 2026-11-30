@@ -1,5 +1,12 @@
-import type { Certification, CertificationErrors, CertificationInput, CrewFormErrors, CrewMember, CrewProfileInput } from './types'
-import { SIMULATION_TODAY } from './format'
+import type {
+  Certification,
+  CertificationErrors,
+  CertificationInput,
+  CrewFormErrors,
+  CrewMember,
+  CrewProfileInput,
+  LocalDate,
+} from './types'
 
 /** Seed values for the create modal. `role` and `base` have to be real options. */
 export const EMPTY_CREW_FORM: CrewProfileInput = {
@@ -54,10 +61,14 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  */
 export function validateCrewForm(
   form: CrewProfileInput,
-  takenNumbers: readonly string[] = [],
-  /** `requireTypeRating`: the create form, where a new pilot's type rating is asked for with the profile. */
-  options: { requireTypeRating?: boolean } = {},
+  takenNumbers: readonly string[],
+  /**
+   * `today`: the simulation clock's Bangkok date (`rosterToday`), which expiry and birth dates are checked against.
+   * `requireTypeRating`: the create form, where a new pilot's type rating is asked for with the profile.
+   */
+  options: { today: LocalDate; requireTypeRating?: boolean },
 ): CrewFormErrors {
+  const { today } = options
   const errors: CrewFormErrors = {}
 
   if (!form.firstName.trim()) errors.firstName = 'Required.'
@@ -69,15 +80,15 @@ export function validateCrewForm(
 
   if (!form.licenceNumber.trim()) errors.licenceNumber = 'Required.'
   if (!form.licenceExpiresOn) errors.licenceExpiresOn = 'Required.'
-  else if (form.licenceExpiresOn < SIMULATION_TODAY) errors.licenceExpiresOn = 'Already expired.'
+  else if (form.licenceExpiresOn < today) errors.licenceExpiresOn = 'Already expired.'
 
-  if (form.dateOfBirth && form.dateOfBirth >= SIMULATION_TODAY) errors.dateOfBirth = 'Must be in the past.'
+  if (form.dateOfBirth && form.dateOfBirth >= today) errors.dateOfBirth = 'Must be in the past.'
   if (form.email && !EMAIL_PATTERN.test(form.email)) errors.email = 'Enter a valid email address.'
 
   // A new pilot without a type rating could not be rostered, so creating one asks for it.
   if (options.requireTypeRating && isPilotRole(form.role)) {
     if (!form.typeRatingExpiresOn) errors.typeRatingExpiresOn = 'Required for a pilot.'
-    else if (form.typeRatingExpiresOn < SIMULATION_TODAY) errors.typeRatingExpiresOn = 'Already expired.'
+    else if (form.typeRatingExpiresOn < today) errors.typeRatingExpiresOn = 'Already expired.'
   }
 
   return errors
@@ -94,11 +105,11 @@ export function hasErrors(errors: CrewFormErrors | CertificationErrors): boolean
 }
 
 /** Checks the compact certification overlay. */
-export function validateCertification(form: CertificationInput): CertificationErrors {
+export function validateCertification(form: CertificationInput, today: LocalDate): CertificationErrors {
   const errors: CertificationErrors = {}
   if (!form.name.trim()) errors.name = 'Required.'
   if (!form.expiresOn) errors.expiresOn = 'Required.'
-  else if (form.expiresOn < SIMULATION_TODAY) errors.expiresOn = 'Already expired.'
+  else if (form.expiresOn < today) errors.expiresOn = 'Already expired.'
   return errors
 }
 

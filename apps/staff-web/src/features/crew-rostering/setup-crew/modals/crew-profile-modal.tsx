@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { EMPTY_CREW_FORM, hasErrors, isPilotRole, toCrewForm, validateCrewForm } from '../types/crew-form'
-import type { CrewFormErrors, CrewMember, CrewProfileInput } from '../types/types'
+import type { CrewFormErrors, CrewMember, CrewProfileInput, LocalDate } from '../types/types'
 import { ALL_ROLES } from '../types/types'
 import { BaseModalOverlay, Button, CloseIcon, DateField, InputField, MultiSelect, SelectDropdown } from '../../shared/ui'
 
@@ -45,6 +45,7 @@ export function CrewProfileModal({
   languages,
   suggestedEmployeeNo,
   takenNumbers,
+  today,
   saveError = null,
   onCancel,
   onSubmit,
@@ -56,6 +57,8 @@ export function CrewProfileModal({
   languages: readonly { code: string; label: string }[]
   suggestedEmployeeNo: string
   takenNumbers: readonly string[]
+  /** Today in Bangkok on the simulation clock: a licence or type rating that ends before it is already expired. */
+  today: LocalDate
   /** Why the backend refused the last save. Shown beside the button, because the page notice is hidden behind the modal. */
   saveError?: string | null
   onCancel: () => void
@@ -82,7 +85,7 @@ export function CrewProfileModal({
   const asksTypeRating = mode === 'create' && isPilotRole(shown.role)
 
   function handleSubmit() {
-    const found = validateCrewForm(shown, takenNumbers, { requireTypeRating: mode === 'create' })
+    const found = validateCrewForm(shown, takenNumbers, { today, requireTypeRating: mode === 'create' })
     setErrors(found)
     if (!hasErrors(found)) onSubmit(asksTypeRating ? shown : { ...shown, typeRatingExpiresOn: null })
   }

@@ -1,19 +1,19 @@
+import { localDateKey } from '../../build-pairings/types/format'
 import type { Certification, CrewMember, LicenceState, LocalDate } from './types'
 
 /** The roster is read in Bangkok time; a backend response would carry the same zone. */
 export const ROSTER_TIME_ZONE = 'Asia/Bangkok'
 
 /**
- * "Today" for every expiry calculation.
- *
- * The whole app runs against a fixed simulation date, so a certificate that is
- * "in 14 days" must not drift as the machine's clock moves. The mock data and
- * the simulation clock agree on this value.
+ * "Today" for every expiry calculation: the Bangkok date of the simulation clock's `now` (`useSimNow`), or of the
+ * browser's clock until the server has answered.
  */
-export const SIMULATION_TODAY: LocalDate = '2026-09-14'
+export function rosterToday(now: Date | null): LocalDate {
+  return localDateKey((now ?? new Date()).toISOString())
+}
 
-/** Whole days between the simulation clock and a date. Negative once past. */
-export function daysUntil(date: LocalDate, from: LocalDate = SIMULATION_TODAY): number {
+/** Whole days from `from` (today, see `rosterToday`) to a date. Negative once past. */
+export function daysUntil(date: LocalDate, from: LocalDate): number {
   const target = new Date(`${date}T00:00:00.000Z`).getTime()
   const start = new Date(`${from}T00:00:00.000Z`).getTime()
   return Math.round((target - start) / 86_400_000)
@@ -105,24 +105,28 @@ export function localCrewEligibility(crew: Pick<CrewMember, 'baseCountry'>): str
 export const DEFAULT_EXPIRY_WARNING_DAYS = 30
 
 /** Licence health: expired, expiring within `warningDays`, or valid. */
-export function licenceState(expiresOn: LocalDate, warningDays: number = DEFAULT_EXPIRY_WARNING_DAYS): LicenceState {
-  const remaining = daysUntil(expiresOn)
+export function licenceState(expiresOn: LocalDate, today: LocalDate, warningDays: number = DEFAULT_EXPIRY_WARNING_DAYS): LicenceState {
+  const remaining = daysUntil(expiresOn, today)
   if (remaining < 0) return 'expired'
   if (remaining <= warningDays) return 'expiring-soon'
   return 'valid'
 }
 
 /** `Licence expired`, appended to the hours column when a licence has lapsed. */
-export function licenceWarning(expiresOn: LocalDate): string | null {
-  return licenceState(expiresOn) === 'expired' ? 'Licence expired' : null
+export function licenceWarning(expiresOn: LocalDate, today: LocalDate): string | null {
+  return licenceState(expiresOn, today) === 'expired' ? 'Licence expired' : null
 }
 
 /**
  * `Valid until 15 Jan 2028` for a healthy rating, `Expires 28 Sep 2026 · in 14
  * days` when it is close. Past ones say `Expired on …`.
  */
-export function describeCertification(certification: Certification, warningDays: number = DEFAULT_EXPIRY_WARNING_DAYS): string {
-  const remaining = daysUntil(certification.expiresOn)
+export function describeCertification(
+  certification: Certification,
+  today: LocalDate,
+  warningDays: number = DEFAULT_EXPIRY_WARNING_DAYS,
+): string {
+  const remaining = daysUntil(certification.expiresOn, today)
   if (remaining < 0) return `Expired on ${formatDate(certification.expiresOn)}`
   if (remaining === 0) return `Expires today · ${formatDate(certification.expiresOn)}`
   if (remaining <= warningDays) return `Expires ${formatDate(certification.expiresOn)} · in ${remaining} days`
@@ -132,17 +136,22 @@ export function describeCertification(certification: Certification, warningDays:
 /** `EXPIRING SOON` / `EXPIRED` tag for a certification, or null when healthy. */
 export function certificationTag(
   certification: Certification,
+  today: LocalDate,
   warningDays: number = DEFAULT_EXPIRY_WARNING_DAYS,
 ): 'warning' | 'invalid' | null {
-  const remaining = daysUntil(certification.expiresOn)
+  const remaining = daysUntil(certification.expiresOn, today)
   if (remaining < 0) return 'invalid'
   if (remaining <= warningDays) return 'warning'
   return null
 }
 
 /** Tone of the warning text under a certification. */
-export function certificationIsUrgent(certification: Certification, warningDays: number = DEFAULT_EXPIRY_WARNING_DAYS): boolean {
-  return certificationTag(certification, warningDays) !== null
+export function certificationIsUrgent(
+  certification: Certification,
+  today: LocalDate,
+  warningDays: number = DEFAULT_EXPIRY_WARNING_DAYS,
+): boolean {
+  return certificationTag(certification, today, warningDays) !== null
 }
 
 /** `64 / 100 h`, the directory's hours column. */
