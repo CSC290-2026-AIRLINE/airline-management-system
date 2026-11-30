@@ -7667,7 +7667,9 @@ async function seedFlight(
   override?: string,
 ): Promise<{ id: string }> {
   const arrival = new Date(departure.getTime() + flight.blockTimeMin * 60_000)
-  const serviceDate = new Date(`${departure.toISOString().slice(0, 10)}T00:00:00.000Z`)
+  // Both demo flights leave Bangkok, so the service day is the Bangkok date of the departure, not the UTC one.
+  const bangkokDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(departure)
+  const serviceDate = new Date(`${bangkokDay}T00:00:00.000Z`)
   const existing = await prisma.flight.findFirst({ where: { flight_number: flight.flightNumber } })
   if (existing) {
     // A flight that already left is yesterday's demo: it is moved to today, so the check-in window is open again.
