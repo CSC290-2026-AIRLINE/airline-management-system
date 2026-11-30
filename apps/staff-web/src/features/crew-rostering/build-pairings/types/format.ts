@@ -201,12 +201,12 @@ export function formatDurationSpaced(minutes: number): string {
 }
 
 /**
- * Today and tomorrow, as `YYYY-MM-DD` in the browser's clock: the window Build pairings opens on, so the operator picks from
- * "now" instead of a fixed date. Feature 1's simulation clock replaces `now` when it is wired in.
+ * Today and tomorrow of `now`, as `YYYY-MM-DD` in roster (Bangkok) time, whatever zone the browser is in: the window the
+ * wizard pages open on, so the operator picks from "now" instead of a fixed date. Build pairings passes the simulation clock.
  */
 export function todayAndTomorrow(now: Date = new Date()): { dateFrom: string; dateTo: string } {
-  const key = (date: Date): string =>
-    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-  return { dateFrom: key(now), dateTo: key(tomorrow) }
+  const today = localDateKey(now.toISOString())
+  const tomorrow = new Date(`${today}T00:00:00.000Z`)
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+  return { dateFrom: today, dateTo: tomorrow.toISOString().slice(0, 10) }
 }
