@@ -5530,6 +5530,7 @@ async function seedFeature17Cargo(
 
   const cargoMap = new Map<string, { id: string; ref: string; customerId: string; quotedCharge: number; awbNumber: string }>()
 
+  const earlier = (a: Date, b: Date) => (a < b ? a : b)
   for (const s of specs) {
     const { comm, rate } = pickRate(s.code, s.flight.distanceKm)
     const volWeight = Math.ceil(s.volM3 * 167 * 2) / 2
@@ -5537,7 +5538,9 @@ async function seedFeature17Cargo(
     const rateNum = Number(rate.rate_per_kg)
     const minChargeNum = Number(rate.min_charge)
     const quotedCharge = Number(Math.max(chargeableKg * rateNum, minChargeNum).toFixed(2))
-    const bookedAt = addMinutes(s.flight.depAt, -48 * 60)
+    // Booked 48 h before departure, but never in the future: an upcoming flight's booking was made an hour ago, and the
+    // open hold was made now so it lapses after the usual 15 minutes like a live one.
+    const bookedAt = s.finalStage === 'held' ? NOW : earlier(addMinutes(s.flight.depAt, -48 * 60), addMinutes(NOW, -60))
 
     const existing = await prisma.cargo_booking.findUnique({ where: { booking_ref: s.ref } })
     const cb =
@@ -5655,7 +5658,7 @@ async function seedFeature17Cargo(
           statusAfter: 'accepted',
           actorType: 'staff',
           airport: originAirport,
-          occurredAt: addMinutes(s.flight.depAt, -6 * 60),
+          occurredAt: earlier(addMinutes(s.flight.depAt, -6 * 60), addMinutes(NOW, -15)),
           measured: true,
           note: 'Weighed and inspected at origin cargo terminal',
         })
@@ -6370,7 +6373,9 @@ async function seedFeature5PaymentsAndF12Orders(
     if (key === 'cg_held') continue
     const payId = sid('p05', cargoPayIdx++)
     if (!(await prisma.payment.findUnique({ where: { id: payId } }))) {
-      const paidAt = utcDateTime(-3, 5)
+      // Paid when the booking was confirmed (its 'confirmed' event is 5 minutes after booking), never before it was booked.
+      const { booked_at } = await prisma.cargo_booking.findUniqueOrThrow({ where: { id: cg.id }, select: { booked_at: true } })
+      const paidAt = addMinutes(booked_at, 5)
       await prisma.payment.create({
         data: {
           id: payId,
