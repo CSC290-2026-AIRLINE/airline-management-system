@@ -4617,6 +4617,15 @@ async function seedFeature10Baggage(
     create: { report_id: sid('r10', 1), expense_id: bagExpenseId2, kind: 'forwarding' },
   })
 
+  // The reports above use fixed case numbers, so move the case sequence past them or new cases would reuse one.
+  // Never moves the sequence backwards, so re-seeding a used database is safe.
+  await prisma.$executeRaw`
+    SELECT setval('lost_bag_case_seq', GREATEST(
+      (SELECT COALESCE(max(right(case_number, 6)::int), 1) FROM lost_bag_report),
+      (SELECT last_value FROM lost_bag_case_seq)
+    ))
+  `
+
   return { lostReportIdForF13: sid('r10', 4) }
 }
 
