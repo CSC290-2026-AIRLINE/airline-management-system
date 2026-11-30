@@ -77,7 +77,7 @@ export function ScreeningReview({
   const matchDetail =
     record.matchReason === 'passport_and_nationality'
       ? 'passport + nationality'
-      : record.matchReason === 'passport'
+      : record.matchReason === 'passport_only'
         ? 'passport; nationality differs/missing'
         : record.matchReason === 'name_and_dob'
           ? 'name + DOB'
