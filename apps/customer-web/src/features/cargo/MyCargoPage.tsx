@@ -428,25 +428,29 @@ function BookingsTab() {
             ))}
           </div>
 
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
-              <span>
-                Page {page} of {totalPages} ({total} total)
-              </span>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-                  <ChevronLeft className="mr-1 h-3 w-3" /> Previous
-                </Button>
-                <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>
-                  Next <ChevronRight className="ml-1 h-3 w-3" />
-                </Button>
-              </div>
-            </div>
-          )}
+          <Pager page={page} totalPages={totalPages} total={total} onPage={setPage} />
         </>
       )}
     </>
+  )
+}
+
+function Pager({ page, totalPages, total, onPage }: { page: number; totalPages: number; total: number; onPage: (page: number) => void }) {
+  if (totalPages <= 1) return null
+  return (
+    <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
+      <span>
+        Page {page} of {totalPages} ({total} total)
+      </span>
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          <ChevronLeft className="mr-1 h-3 w-3" /> Previous
+        </Button>
+        <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => onPage(page + 1)}>
+          Next <ChevronRight className="ml-1 h-3 w-3" />
+        </Button>
+      </div>
+    </div>
   )
 }
 
@@ -457,18 +461,41 @@ function ClaimsTab() {
   const navigate = useNavigate()
   const [claimable, setClaimable] = useState<ClaimableBooking[]>([])
   const [claimWindowDays, setClaimWindowDays] = useState(14)
+  const [claimableLoading, setClaimableLoading] = useState(true)
   const [claims, setClaims] = useState<ClaimListItem[]>([])
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .listClaimable()
+      .then((cl) => {
+        if (cancelled) return
+        setClaimable(cl.data)
+        setClaimWindowDays(cl.claimWindowDays)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setClaimableLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     let cancelled = false
     async function load() {
       try {
-        const [cl, cr] = await Promise.all([api.listClaimable(), api.listMyClaims({})])
+        const cr = await api.listMyClaims({ page })
         if (!cancelled) {
-          setClaimable(cl.data)
-          setClaimWindowDays(cl.claimWindowDays)
           setClaims(cr.data)
+          setTotal(cr.total)
+          setTotalPages(cr.totalPages)
         }
       } catch {
         // ignore
@@ -481,9 +508,9 @@ function ClaimsTab() {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [page])
 
-  if (loading)
+  if (loading || claimableLoading)
     return (
       <div className="grid gap-2 py-4">
         <Skeleton className="h-10 w-full" />
@@ -603,6 +630,8 @@ function ClaimsTab() {
                 </Card>
               ))}
             </div>
+
+            <Pager page={page} totalPages={totalPages} total={total} onPage={setPage} />
           </>
         )}
       </div>
@@ -633,14 +662,25 @@ function NoticesTab({ onCountChange }: { onCountChange: (n: number) => void }) {
   const api = useCustomerCargoApi()
   const navigate = useNavigate()
   const [notices, setNotices] = useState<NoticeItem[]>([])
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [total, setTotal] = useState(0)
+  // The server's count covers every page, not only the notices loaded here.
+  const [unreadCount, setUnreadCount] = useState(0)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let cancelled = false
     async function load() {
       try {
-        const r = await api.listMyNotices({ pageSize: 100 })
-        if (!cancelled) setNotices(r.data)
+        const r = await api.listMyNotices({ page })
+        if (!cancelled) {
+          setNotices(r.data)
+          setTotal(r.total)
+          setTotalPages(r.totalPages)
+          setUnreadCount(r.unreadCount)
+          onCountChange(r.unreadCount)
+        }
       } catch {
         // ignore
       } finally {
@@ -652,14 +692,15 @@ function NoticesTab({ onCountChange }: { onCountChange: (n: number) => void }) {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [page])
 
-  const hasUnread = notices.some((n) => !n.readAt)
+  const hasUnread = unreadCount > 0
 
   async function markAllRead() {
     try {
       await api.markAllNoticesRead()
       setNotices((prev) => prev.map((n) => (n.readAt ? n : { ...n, readAt: new Date().toISOString() })))
+      setUnreadCount(0)
       onCountChange(0)
     } catch {
       // ignore
@@ -671,7 +712,9 @@ function NoticesTab({ onCountChange }: { onCountChange: (n: number) => void }) {
       try {
         await api.markNoticeRead(notice.id)
         setNotices((prev) => prev.map((n) => (n.id === notice.id ? { ...n, readAt: new Date().toISOString() } : n)))
-        onCountChange(Math.max(0, notices.filter((n) => !n.readAt).length - 1))
+        const remaining = Math.max(0, unreadCount - 1)
+        setUnreadCount(remaining)
+        onCountChange(remaining)
       } catch {
         // ignore
       }
@@ -696,8 +739,9 @@ function NoticesTab({ onCountChange }: { onCountChange: (n: number) => void }) {
     )
   }
 
-  const latest = notices.slice(0, 3)
-  const earlier = notices.slice(3)
+  // Only the first page holds the newest notices.
+  const latest = page === 1 ? notices.slice(0, 3) : []
+  const earlier = page === 1 ? notices.slice(3) : notices
 
   return (
     <div>
@@ -734,6 +778,8 @@ function NoticesTab({ onCountChange }: { onCountChange: (n: number) => void }) {
           </div>
         </div>
       )}
+
+      <Pager page={page} totalPages={totalPages} total={total} onPage={setPage} />
     </div>
   )
 }
