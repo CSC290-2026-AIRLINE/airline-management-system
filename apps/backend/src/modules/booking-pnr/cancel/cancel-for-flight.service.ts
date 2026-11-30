@@ -19,7 +19,7 @@ interface LockedBooking {
 }
 
 // B14: applies a flight cancellation's booking and coupon policy inside C7's transaction. It never touches inventory,
-// seats, refunds or the event bus; C7 releases the seats, records the receipt and publishes after commit.
+// seats, refunds or the event bus; C7 releases an expired hold's inventory and seats, records the receipt and publishes after commit.
 @Injectable()
 export class CancelForFlightService implements CancelForFlightPort {
   constructor(

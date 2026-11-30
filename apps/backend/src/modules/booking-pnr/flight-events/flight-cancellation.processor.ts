@@ -2,17 +2,28 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 import {
   BOOKING_CLOCK,
   CANCEL_FOR_FLIGHT_PORT,
+  INVENTORY_PORT,
   type BookingClock,
   type BookingTransaction,
   type CancelForFlightPort,
   type FlightEvent,
+  type InventoryKey,
+  type InventoryPort,
 } from '../contracts'
+
+function inventoryKeys(segments: Array<{ flight_id: string; cabin: string }>): InventoryKey[] {
+  const keys = new Map<string, InventoryKey>()
+  for (const segment of segments)
+    keys.set(`${segment.flight_id}\u0000${segment.cabin}`, { flightId: segment.flight_id, cabin: segment.cabin })
+  return [...keys.values()]
+}
 
 @Injectable()
 export class FlightCancellationProcessor {
   constructor(
     @Inject(CANCEL_FOR_FLIGHT_PORT) private readonly cancellation: CancelForFlightPort,
     @Inject(BOOKING_CLOCK) private readonly clock: BookingClock,
+    @Inject(INVENTORY_PORT) private readonly inventory: InventoryPort,
   ) {}
 
   // The caller owns the transaction and publishes notifications only after commit.
@@ -39,8 +50,20 @@ export class FlightCancellationProcessor {
     const result = await this.cancellation.cancelBookingsForFlight(tx, event.flightId, event)
     const expiredBookings = await tx.booking.findMany({
       where: { id: { in: result.affectedBookingIds }, status: 'expired' },
-      select: { id: true },
+      select: {
+        id: true,
+        payment_type: true,
+        booking_passenger: { select: { passenger_type: true } },
+        booking_segment: { select: { flight_id: true, cabin: true } },
+      },
     })
+    // A hold that B14 expired gives its held seats back on every flight, the same as a normal expiry (B2).
+    for (const booking of expiredBookings) {
+      const keys = inventoryKeys(booking.booking_segment)
+      const seated = booking.booking_passenger.filter((passenger) => passenger.passenger_type !== 'infant').length
+      await this.inventory.lock(tx, keys)
+      await this.inventory.release(tx, keys, seated, booking.payment_type === 'miles')
+    }
     const now = this.clock.now()
     await tx.seat_assignment.updateMany({
       where: {

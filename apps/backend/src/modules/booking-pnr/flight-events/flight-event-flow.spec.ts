@@ -73,7 +73,7 @@ describe('flight cancellation event flow', () => {
     }
     const publish = jest.fn().mockResolvedValue(undefined)
     const clock = { now: () => now }
-    const cancellation = new FlightCancellationProcessor(policy, clock)
+    const cancellation = new FlightCancellationProcessor(policy, clock, {} as InventoryPort)
     const notifications = new FlightEventNotificationsService(
       read as unknown as BookingReadPort,
       { publish } as unknown as BookingEventBus,
