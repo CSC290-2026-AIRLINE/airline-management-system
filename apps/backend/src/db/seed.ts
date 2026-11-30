@@ -1274,6 +1274,7 @@ async function seedOperationalFlights(
     depMinUtc?: number
     status: 'scheduled' | 'delayed' | 'holding' | 'diverted' | 'cancelled' | 'departed' | 'arrived'
     delayMin?: number
+    holdMin?: number // a hold happens in the air, so it extends only the arrival
     actualDest?: string
     cabins: Array<{ cabin: string; capacity: number; awardLimit: number }>
   }> = [
@@ -1410,7 +1411,7 @@ async function seedOperationalFlights(
       dayOffset: 0,
       depHourUtc: 4,
       status: 'holding',
-      delayMin: 20,
+      holdMin: 20,
       cabins: [{ cabin: 'economy', capacity: 180, awardLimit: 12 }],
     },
     // Upcoming searchable multi-cabin flights (+2 to +11 days, powering F3 search/booking, F4 quotes, F7 screening queue, F11 award seats, F12 pre-orders, F17 cargo)
@@ -1602,7 +1603,7 @@ async function seedOperationalFlights(
     const schedDep = utcDateTime(s.dayOffset, s.depHourUtc, s.depMinUtc ?? 0)
     const schedArr = addMinutes(schedDep, route.block_time_min)
     const depAt = s.delayMin ? addMinutes(schedDep, s.delayMin) : schedDep
-    const arrAt = s.delayMin ? addMinutes(schedArr, s.delayMin) : schedArr
+    const arrAt = addMinutes(s.delayMin ? addMinutes(schedArr, s.delayMin) : schedArr, s.holdMin ?? 0)
 
     const existing = await prisma.flight.findFirst({
       where: {
@@ -1766,9 +1767,11 @@ async function seedOperationalFlights(
       type: 'holding',
       disruption_reason_code: 'ATC',
       hold_minutes: 20,
+      old_arr_at: addMinutes(fTodayHold.arrAt, -20),
+      new_arr_at: fTodayHold.arrAt,
       note: 'Holding pattern due to BKK arrival congestion',
       actor_id: opsStaffId,
-      occurred_at: addMinutes(fTodayHold.depAt, -30),
+      occurred_at: addMinutes(fTodayHold.arrAt, -35), // in the air: 15 min before the original arrival
     },
   ]
 
@@ -1924,7 +1927,7 @@ async function seedOperationalFlights(
       purpose: 'new_flight',
       route_id: routeBkkNrt.id,
       flight_number: 'XX509',
-      service_date: utcDate(16),
+      service_date: utcDate(17), // 18:00 UTC on day 16 is 01:00 on day 17 in Bangkok, the departure's local date
       aircraft_id: xw1Id,
       proposed_dep_at: utcDateTime(16, 18),
       proposed_arr_at: addMinutes(utcDateTime(16, 18), 390),
