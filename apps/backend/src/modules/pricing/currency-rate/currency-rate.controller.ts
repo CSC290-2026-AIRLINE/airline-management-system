@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Put, UsePipes } from '@nestjs/common'
+import { Body, Controller, Get, Param, Put, UseGuards, UsePipes } from '@nestjs/common'
+import { PricingStaffGuard } from '../pricing.guard'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { ParseCurrencyCodePipe } from './currency-code.pipe'
@@ -8,6 +9,7 @@ import { pricingValidationPipe } from '../pricing.pipes'
 
 // No DELETE: the table has no deleted_at, and staff change a rate instead of removing it.
 @Controller('staff/currency-rates')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class CurrencyRateController {
   constructor(private readonly currencyRateService: CurrencyRateService) {}
