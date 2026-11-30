@@ -38,8 +38,14 @@ export class AssistanceService implements ServiceRequestPort {
       throw new BookingError('INVALID_BOOKING_STATE', 'Invalid assistance status', 422)
     const note = decisionNote?.trim()
     if (next === 'rejected' && !note) throw new BookingError('INVALID_BOOKING_STATE', 'A rejection reason is required', 422)
-    const current = await tx.booking_service_request.findUnique({ where: { id: requestId }, select: { id: true, status: true } })
+    const current = await tx.booking_service_request.findUnique({
+      where: { id: requestId },
+      select: { id: true, status: true, booking_passenger: { select: { booking: { select: { status: true } } } } },
+    })
     if (!current) throw new BookingError('INVALID_BOOKING_STATE', 'Assistance request not found', 404)
+    // A request on an expired or cancelled booking has no flight to serve any more.
+    if (!['held', 'confirmed'].includes(current.booking_passenger.booking.status))
+      throw new BookingError('INVALID_BOOKING_STATE', 'The booking of this request is no longer active', 409)
     const expected = next === 'completed' ? 'accepted' : 'requested'
     if (current.status !== expected) throw new BookingError('INVALID_BOOKING_STATE', 'This request cannot move to that status', 409)
     const now = this.clock.now()

@@ -36,7 +36,7 @@ describe('AssistanceService', () => {
     seat.findMany.mockResolvedValue([])
     requests.create.mockResolvedValue({})
     requests.findFirst.mockResolvedValue(null)
-    requests.findUnique.mockResolvedValue({ id: 'request', status: 'requested' })
+    requests.findUnique.mockResolvedValue({ id: 'request', status: 'requested', booking_passenger: { booking: { status: 'confirmed' } } })
     requests.updateMany.mockResolvedValue({ count: 1 })
   })
 
@@ -137,5 +137,11 @@ describe('AssistanceService', () => {
   it('detects a request changed concurrently', async () => {
     requests.updateMany.mockResolvedValue({ count: 0 })
     await expect(service.reviewRequest(tx, 'request', 'staff', 'accepted')).rejects.toThrow('changed by someone else')
+  })
+
+  it.each(['expired', 'cancelled'])('refuses to review a request on a %s booking', async (status) => {
+    requests.findUnique.mockResolvedValue({ id: 'request', status: 'requested', booking_passenger: { booking: { status } } })
+    await expect(service.reviewRequest(tx, 'request', 'staff', 'accepted')).rejects.toMatchObject({ status: 409 })
+    expect(requests.updateMany).not.toHaveBeenCalled()
   })
 })
