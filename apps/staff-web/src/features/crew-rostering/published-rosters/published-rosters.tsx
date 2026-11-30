@@ -9,6 +9,7 @@
 import { Fragment, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { formatDateRange, formatFullDay, formatTime } from '../build-pairings/types/format'
+import { CancellationsNote } from '../fix-publish/components/cancellations-note'
 import { RosterTable } from '../fix-publish/components/roster-table'
 import { RemoveMemberModal } from '../fix-publish/modals/remove-member-modal'
 import { SickCallModal } from '../fix-publish/modals/sick-call-modal'
@@ -118,6 +119,9 @@ export function PublishedRostersPage() {
                     onToggle={() => state.toggle(run.id)}
                     onOpen={() => openFix(run, false)}
                     onFindCover={() => openFix(run, true)}
+                    onOpenBuildPairings={() =>
+                      void navigate({ to: '/build-pairings', search: { dateFrom: run.dateFrom, dateTo: run.dateTo, base: run.base } })
+                    }
                     onSickCall={(assignment) => setPicking({ runId: run.id, assignment })}
                   />
                 </li>
@@ -165,6 +169,7 @@ function RoundCard({
   onToggle,
   onOpen,
   onFindCover,
+  onOpenBuildPairings,
   onSickCall,
 }: {
   run: PublishedRunSummary
@@ -174,6 +179,7 @@ function RoundCard({
   onToggle: () => void
   onOpen: () => void
   onFindCover: () => void
+  onOpenBuildPairings: () => void
   onSickCall: (assignment: LegAssignment) => void
 }) {
   const bodyId = `round-${run.id}`
@@ -224,6 +230,9 @@ function RoundCard({
           )}
           {roster?.state === 'ready' && (
             <Fragment>
+              <div className="mb-4 empty:hidden">
+                <CancellationsNote cancellations={roster.data.cancellations ?? []} onOpenBuildPairings={onOpenBuildPairings} />
+              </div>
               <RosterTable
                 embedded
                 assignments={roster.data.assignments}

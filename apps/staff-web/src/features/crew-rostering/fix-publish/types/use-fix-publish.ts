@@ -139,11 +139,22 @@ export function useFixPublish(): FixPublishState {
     busyRef.current = isBusy
   }, [isBusy])
   useEffect(() => {
+    // A tab switch fires `visibilitychange`; a window beside this one never hides it, so coming back to it only fires `focus`.
+    // A tab switch fires both, so the second one inside a moment is skipped.
+    let last = 0
     const onShow = () => {
-      if (document.visibilityState === 'visible' && !busyRef.current) setReturnedAt(Date.now())
+      if (document.visibilityState !== 'visible' || busyRef.current) return
+      const now = Date.now()
+      if (now - last < 1500) return
+      last = now
+      setReturnedAt(now)
     }
     document.addEventListener('visibilitychange', onShow)
-    return () => document.removeEventListener('visibilitychange', onShow)
+    window.addEventListener('focus', onShow)
+    return () => {
+      document.removeEventListener('visibilitychange', onShow)
+      window.removeEventListener('focus', onShow)
+    }
   }, [])
 
   useEffect(() => {
