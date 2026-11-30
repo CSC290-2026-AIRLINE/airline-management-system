@@ -9,9 +9,16 @@ import { FlightOperationsService, type OperationResult } from './flight-operatio
 
 const STATUSES = ['open', 'resolved', 'dismissed', 'superseded']
 
+function parseStatus(raw: string | undefined) {
+  const status = raw ?? 'open'
+  if (!STATUSES.includes(status)) throw new BadRequestException(`status must be one of ${STATUSES.join(', ')}`)
+  return status
+}
+
 export interface ListConflictsQueryDto {
   status?: string // default open
   flight_id?: string
+  cursor?: string // id of the last conflict on the previous page
   limit?: string
 }
 
@@ -62,16 +69,27 @@ export class ConflictService {
     @Inject(FLIGHT_CLOCK) private readonly clock: FlightClock,
   ) {}
 
+  /** One page of conflicts, newest first; pass `nextCursor` back as `cursor` for the next page. */
   async list(query: ListConflictsQueryDto) {
-    const status = query.status ?? 'open'
-    if (!STATUSES.includes(status)) throw new BadRequestException(`status must be one of ${STATUSES.join(', ')}`)
+    const status = parseStatus(query.status)
     if (query.flight_id !== undefined && !UUID.test(query.flight_id)) throw new BadRequestException('flight_id must be a UUID')
-    return this.db.schedule_conflict.findMany({
+    if (query.cursor !== undefined && !UUID.test(query.cursor)) throw new BadRequestException('cursor must be a UUID')
+    const limit = parseLimit(query.limit)
+    // Fetch one extra row to learn whether another page exists.
+    const rows = await this.db.schedule_conflict.findMany({
       where: { status, ...(query.flight_id && { flight_id: query.flight_id }) },
       orderBy: [{ detected_at: 'desc' }, { id: 'asc' }],
-      take: parseLimit(query.limit),
+      take: limit + 1,
+      ...(query.cursor && { cursor: { id: query.cursor }, skip: 1 }),
       select: CONFLICT_SELECT,
     })
+    const data = rows.slice(0, limit)
+    return { data, nextCursor: rows.length > limit ? data[data.length - 1].id : null }
+  }
+
+  /** How many conflicts have this status (default open), for the Conflicts tab badge. Not capped like a page of the list. */
+  async count(query: { status?: string }) {
+    return { count: await this.db.schedule_conflict.count({ where: { status: parseStatus(query.status) } }) }
   }
 
   async get(id: string) {

@@ -151,6 +151,11 @@ export class FlightOperationsController {
     return this.conflicts.list(query)
   }
 
+  @Get('conflicts/count')
+  countConflicts(@Query() query: Pick<ListConflictsQueryDto, 'status'>) {
+    return this.conflicts.count(query)
+  }
+
   @Get('conflicts/:id/options')
   conflictOptions(@Param('id') id: string) {
     return this.conflicts.options(id)

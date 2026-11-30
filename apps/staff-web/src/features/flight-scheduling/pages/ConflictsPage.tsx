@@ -18,7 +18,7 @@ import { useAircraft } from '../hooks/useAircraft'
 import { useDisruptionReasons } from '../hooks/useDisruptionReasons'
 import { emitChange } from '../hooks/fsChange'
 import { useNotice } from '../hooks/useNotice'
-import { BASE, errorMessage } from '../hooks/usePagedList'
+import { BASE, errorMessage, usePagedList } from '../hooks/usePagedList'
 import { useResource } from '../hooks/useResource'
 import type { ConflictOptions, ConflictRow, FlightImpact, Resolution } from '../types'
 import '../flight-scheduling.css'
@@ -39,14 +39,14 @@ const RESOLUTION: Record<Mode, Resolution> = {
 const kindLabel = (kind: string) => capitalize(kind.replace(/_/g, ' '))
 const utc = (iso: string) => `${formatDateTime(iso, 'UTC')} UTC`
 
-// Open conflicts from GET /conflicts. Which resolutions can be applied comes from GET /conflicts/:id/options: one the backend cannot
+// Open conflicts from GET /conflicts, a page at a time. Which resolutions can be applied comes from GET /conflicts/:id/options: one the backend cannot
 // apply yet (it needs feature 9, the approval tables or partner routes) shows the reason instead of a form.
 export function ConflictsPage() {
   const { fetchWithAuth } = useAppAuth()
   const { partnersFor } = usePartners(fetchWithAuth)
   const { reasons } = useDisruptionReasons()
   const { aircraft: fleet } = useAircraft(fetchWithAuth)
-  const conflicts = useResource<ConflictRow[]>('/conflicts', fetchWithAuth)
+  const conflicts = usePagedList<ConflictRow>('/conflicts?limit=100', fetchWithAuth)
   const [activeId, setActiveId] = useState<string | null>(null)
   const options = useResource<ConflictOptions>(activeId && `/conflicts/${activeId}/options`, fetchWithAuth)
   const [mode, setMode] = useState<Mode>('Cancel and refund')
@@ -59,7 +59,7 @@ export function ConflictsPage() {
   const [dismissReason, setDismissReason] = useState('')
   const [notice, say] = useNotice()
 
-  const open = conflicts.data ?? []
+  const open = conflicts.rows
   // The panel opens under the list, so bring it into view when a conflict is chosen.
   useEffect(() => {
     if (activeId) panel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -169,6 +169,11 @@ export function ConflictsPage() {
             </TableBody>
           </Table>
         </TableWrap>
+      )}
+      {conflicts.hasMore && (
+        <Button type="button" variant="outline" className="mt-4" onClick={() => void conflicts.loadMore()} disabled={conflicts.loadingMore}>
+          {conflicts.loadingMore ? 'Loading…' : 'Load more'}
+        </Button>
       )}
 
       {active && (

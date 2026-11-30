@@ -60,7 +60,8 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
   const airports = usePagedList<AirportRow>('/airports?is_active=true&limit=100', fetchWithAuth)
   const flight = useResource<FlightDetail>(`/flights/${flightId}`, fetchWithAuth)
   const events = useResource<FlightEventRow[]>(`/flights/${flightId}/events`, fetchWithAuth)
-  const conflicts = useResource<ConflictRow[]>(`/conflicts?flight_id=${flightId}`, fetchWithAuth)
+  // One open conflict per kind, so the first page holds all of a flight's open conflicts.
+  const conflicts = useResource<{ data: ConflictRow[] }>(`/conflicts?flight_id=${flightId}`, fetchWithAuth)
   const pattern = useResource<TimetableRow>(flight.data?.pattern_id ? `/patterns/${flight.data.pattern_id}` : null, fetchWithAuth)
 
   const estimate = useResource<CostEstimate>(CONNECTED.costEstimate ? `/flights/${flightId}/cost-estimate` : null, fetchWithAuth)
@@ -263,7 +264,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
       ...(originFees.data?.data ?? []).filter((x) => x.applies_on === 'departure' && inForce(x)),
       ...(destinationFees.data?.data ?? []).filter((x) => x.applies_on === 'arrival' && inForce(x)),
     ]
-    const open = conflicts.data ?? []
+    const open = conflicts.data?.data ?? []
     const partners = partnersFor(origin, destination)
     const cost = estimate.data
     const money = (n: number, currency: string) => `${Math.round(n).toLocaleString('en-US')} ${currency}`

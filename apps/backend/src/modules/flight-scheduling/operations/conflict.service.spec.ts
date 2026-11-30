@@ -27,7 +27,7 @@ const SIM_NOW = new Date('2026-11-02T06:00:00Z')
 describe('ConflictService', () => {
   const tx = { schedule_conflict: { findUnique: jest.fn(), update: jest.fn() } }
   const db = {
-    schedule_conflict: { findMany: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
+    schedule_conflict: { findMany: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn(), count: jest.fn() },
     partner_airline_route: { count: jest.fn() },
     $transaction: jest.fn((fn: (t: unknown) => unknown) => fn(db)),
   }
@@ -68,6 +68,33 @@ describe('ConflictService', () => {
 
     it('rejects an unknown status', async () => {
       await expect(service.list({ status: 'closed' })).rejects.toThrow(BadRequestException)
+    })
+
+    it('pages past the limit with a cursor instead of hiding the older conflicts', async () => {
+      const rows = ['c1', 'c2', 'c3'].map((id) => ({ id }))
+      db.schedule_conflict.findMany.mockResolvedValue(rows)
+      await expect(service.list({ limit: '2' })).resolves.toEqual({ data: rows.slice(0, 2), nextCursor: 'c2' })
+      expect(db.schedule_conflict.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 3 }))
+
+      db.schedule_conflict.findMany.mockResolvedValue([{ id: 'c3' }])
+      await expect(service.list({ limit: '2', cursor: CONFLICT })).resolves.toEqual({ data: [{ id: 'c3' }], nextCursor: null })
+      expect(db.schedule_conflict.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: { id: CONFLICT }, skip: 1 }))
+    })
+
+    it('rejects a cursor that is not a UUID', async () => {
+      await expect(service.list({ cursor: 'c2' })).rejects.toThrow(BadRequestException)
+    })
+  })
+
+  describe('count', () => {
+    it('counts every open conflict, not one page of them', async () => {
+      db.schedule_conflict.count.mockResolvedValue(57)
+      await expect(service.count({})).resolves.toEqual({ count: 57 })
+      expect(db.schedule_conflict.count).toHaveBeenCalledWith({ where: { status: 'open' } })
+    })
+
+    it('rejects an unknown status', async () => {
+      await expect(service.count({ status: 'closed' })).rejects.toThrow(BadRequestException)
     })
   })
 
