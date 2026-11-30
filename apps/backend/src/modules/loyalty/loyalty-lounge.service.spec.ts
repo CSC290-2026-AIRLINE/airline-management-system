@@ -65,9 +65,9 @@ function makeSvc() {
     },
   }
   const clock = new SimulationClock()
-  jest.spyOn(clock, 'now').mockReturnValue(NOW)
+  const now = jest.spyOn(clock, 'now').mockReturnValue(NOW)
   const dbService = db as unknown as DbService
-  return { svc: new LoyaltyLoungeService(dbService, new LoyaltyDataService(dbService), clock), db }
+  return { svc: new LoyaltyLoungeService(dbService, new LoyaltyDataService(dbService), clock), db, now }
 }
 
 describe('LoyaltyLoungeService', () => {
@@ -168,9 +168,17 @@ describe('LoyaltyLoungeService', () => {
       },
     ])
     expect(await svc.visitsToday()).toEqual([
-      { id: 'use-1', time: '04:12', memberName: 'Anna Lee', tierName: 'Gold', flightNumber: 'FY 308', guests: 1 },
+      { id: 'use-1', time: '11:12', memberName: 'Anna Lee', tierName: 'Gold', flightNumber: 'FY 308', guests: 1 },
     ])
     const [{ where }] = db.loyalty_benefit_use.findMany.mock.calls[0] as [{ where: { used_at: { gte: Date } } }]
-    expect(where.used_at.gte).toEqual(new Date('2026-11-09T00:00:00Z'))
+    expect(where.used_at.gte).toEqual(new Date('2026-11-08T17:00:00Z')) // 00:00 on 9 Nov in Bangkok
+  })
+
+  it('starts today at Bangkok midnight, so a visit before 07:00 Bangkok still counts', async () => {
+    const { svc, db, now } = makeSvc()
+    now.mockReturnValue(new Date('2026-11-08T18:00:00Z')) // 01:00 on 9 Nov in Bangkok, still 8 Nov in UTC
+    await svc.visitsToday()
+    const [{ where }] = db.loyalty_benefit_use.findMany.mock.calls[0] as [{ where: { used_at: { gte: Date } } }]
+    expect(where.used_at.gte).toEqual(new Date('2026-11-08T17:00:00Z'))
   })
 })

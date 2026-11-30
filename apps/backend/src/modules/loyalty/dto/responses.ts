@@ -104,10 +104,10 @@ export type LoungeResultDto =
   | { outcome: 'admitted'; member: LoungeMemberDto; flightNumber: string; guests: number }
   | { outcome: 'refused'; reason: 'too_many_guests' | 'no_ticket' | 'no_tier' | 'already_visited'; member: LoungeMemberDto }
 
-/** `GET /staff/loyalty/lounge-visits`: visits on the current simulated day, newest first. */
+/** `GET /staff/loyalty/lounge-visits`: visits on the current simulated Bangkok day, newest first. */
 export interface LoungeVisitDto {
   id: string
-  time: string // HH:mm, UTC
+  time: string // HH:mm, Bangkok
   memberName: string
   tierName: string
   flightNumber: string
