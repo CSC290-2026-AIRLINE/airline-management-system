@@ -127,6 +127,8 @@ export interface CrewProfileInput {
   dateOfBirth: LocalDate | null
   email: string | null
   phone: string | null
+  /** Create only, pilots only: the profile is created with a type rating for its fleet that expires on this date. */
+  typeRatingExpiresOn?: LocalDate | null
 }
 
 /** Field-level messages, keyed by form field. Absent keys mean "no problem". */

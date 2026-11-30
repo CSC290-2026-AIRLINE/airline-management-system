@@ -87,9 +87,9 @@ export function formatCrewRoute(origin: string, destination: string): string {
   return `${origin} → ${destination}`
 }
 
-/** `EMP-0018 · Captain · Base CNX · Fleet A320`, the profile header sub-line. */
+/** `EMP-0018 · Captain · Base CNX`, the profile header sub-line. */
 export function formatProfileMeta(crew: CrewMember): string {
-  return `${crew.employeeNo} · ${crew.role} · Base ${crew.base} · Fleet ${crew.fleet}`
+  return `${crew.employeeNo} · ${crew.role} · Base ${crew.base}`
 }
 
 /**

@@ -12,7 +12,7 @@
  * into a fixed bottom bar.
  */
 import { useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouter } from '@tanstack/react-router'
 import { RosterRunBadge, WizardSteps } from '../shared/app-shell'
 import { NotCrewedNote } from '../shared/not-crewed-note'
 import { ArrowLeftIcon, ArrowRightIcon, Button, ChevronLeftIcon } from '../shared/ui'
@@ -20,6 +20,8 @@ import { BreakChips } from './components/break-chips'
 import { BreakList, SeatRules } from './components/break-list'
 import { ClosedList } from './components/closed-list'
 import { FixPanel } from './components/fix-panel'
+import { CancellationsNote } from './components/cancellations-note'
+import { FlightChangesNote } from './components/flight-changes'
 import { NoticeStrip } from './components/notice-strip'
 import { ProgressHeader } from './components/progress-header'
 import { PublishChecks } from './components/publish-checks'
@@ -36,6 +38,10 @@ import type { FixBreak, LegAssignment } from './types/types'
 export function FixPublishPage() {
   const state = useFixPublish()
   const navigate = useNavigate()
+  const router = useRouter()
+  // Another team's page (a flight to reschedule) or another step (a crew profile to add) opens in a new tab: those pages have no way
+  // back here, and this tab keeps the fix in progress. The hook reloads the roster when this tab is shown again.
+  const openInNewTab = (href: string) => void window.open(href, '_blank', 'noopener')
   const [overriding, setOverriding] = useState<FixBreak | null>(null)
   const [picking, setPicking] = useState<LegAssignment | null>(null)
   const [removing, setRemoving] = useState<{ assignment: LegAssignment; memberId: string } | null>(null)
@@ -69,6 +75,11 @@ export function FixPublishPage() {
     onSwap: state.swapIn,
     isPublished,
     onLeaveUncovered: () => setFixing(false),
+    flightChanges: state.flightChanges,
+    onOpenFlight: (flightId: string) => openInNewTab(router.buildLocation({ to: '/flights/$flightId', params: { flightId } }).href),
+    onAddCrew: () => openInNewTab(router.buildLocation({ to: '/setup-crew' }).href),
+    onMoveToNextRound: state.moveToNextRound,
+    onRemovePairing: state.removePairing,
   }
 
   function pickAbsent(assignment: LegAssignment, memberId: string) {
@@ -185,6 +196,13 @@ export function FixPublishPage() {
 
         {!isPublished && <NotCrewedNote pairings={state.notCrewed} />}
 
+        <FlightChangesNote changes={state.flightChanges} />
+
+        <CancellationsNote
+          cancellations={state.cancellations}
+          onOpenBuildPairings={() => openInNewTab(router.buildLocation({ to: '/build-pairings', search: windowSearch }).href)}
+        />
+
         {/* What the last fix did. Wide screens print it at the top of the panel; on a phone it is a strip. */}
         {state.fixNotice && showFix && (
           <div className="lg:hidden">
@@ -225,6 +243,7 @@ export function FixPublishPage() {
                     selectedId={state.selectedBreak?.id ?? null}
                     onSelect={state.selectBreak}
                     title={isPublished ? 'Open seats' : 'Rule breaks'}
+                    changes={state.flightChanges}
                   />
                   <SeatRules />
                 </div>
@@ -238,6 +257,7 @@ export function FixPublishPage() {
                 selectedId={state.selectedBreak?.id ?? null}
                 onSelect={state.selectBreak}
                 title={isPublished ? 'Open seats' : 'Rule breaks'}
+                changes={state.flightChanges}
               />
               <SeatRules />
               <FixPanel {...panelProps} notice={state.fixNotice} />

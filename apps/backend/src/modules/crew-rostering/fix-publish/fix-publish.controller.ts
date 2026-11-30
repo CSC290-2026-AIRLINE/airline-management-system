@@ -4,6 +4,7 @@ import { rosteringValidationPipe, uuidParam } from '@backend/modules/crew-roster
 import { WindowQueryDto } from '@backend/modules/crew-rostering/dto/window-query.dto'
 import { RosteringExceptionFilter } from '@backend/modules/crew-rostering/rostering-error'
 import { StaffOnlyGuard } from '@backend/modules/crew-rostering/staff-only.guard'
+import { BuildPairingService } from '@backend/modules/crew-rostering/build-pairing/build-pairing.service'
 import { OverrideDto, SickCallDto, SwapDto } from './dto/fix-publish.dto'
 import { FixPublishService, type FixOutcome, type FixPublishState, type PublishedRunSummary } from './fix-publish.service'
 
@@ -18,7 +19,10 @@ import { FixPublishService, type FixOutcome, type FixPublishState, type Publishe
 @UseFilters(RosteringExceptionFilter)
 @UsePipes(rosteringValidationPipe)
 export class FixPublishController {
-  constructor(private readonly fixPublishService: FixPublishService) {}
+  constructor(
+    private readonly fixPublishService: FixPublishService,
+    private readonly buildPairing: BuildPairingService,
+  ) {}
 
   /** The run for this base and window, with its breaks, roster and publish checks. */
   @Get('state')
@@ -38,9 +42,13 @@ export class FixPublishController {
     return this.fixPublishService.getRun(rosterRunId)
   }
 
-  /** Re-reads the flights and re-checks every rule, for when feature 2 has moved something. */
+  /**
+   * Re-reads the flights and re-checks every rule, for when feature 2 has moved something. A flight it cancelled comes off its
+   * pairing first, in case the listener missed the event (the server was down, or the roster is older than the listener).
+   */
   @Post('runs/:rosterRunId/check')
   async check(@Param('rosterRunId', uuidParam('rosterRunId')) rosterRunId: string): Promise<FixPublishState> {
+    await this.buildPairing.releaseCancelledFlights({ rosterRunId })
     return this.fixPublishService.check(rosterRunId)
   }
 
@@ -61,6 +69,12 @@ export class FixPublishController {
     @CurrentUser() user: { id: string },
   ): Promise<FixOutcome> {
     return this.fixPublishService.override(breakId, body.reason, user?.id)
+  }
+
+  /** Takes everyone off the break's pairing, so it waits for the next round instead of blocking this one. Draft runs only. */
+  @Post('breaks/:breakId/next-round')
+  async moveToNextRound(@Param('breakId', uuidParam('breakId')) breakId: string, @CurrentUser() user: { id: string }): Promise<FixOutcome> {
+    return this.fixPublishService.moveToNextRound(breakId, user?.id)
   }
 
   @Post('runs/:rosterRunId/sick-calls')

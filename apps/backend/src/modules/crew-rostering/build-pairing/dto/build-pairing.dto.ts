@@ -6,7 +6,7 @@ import { Trim } from '@backend/modules/crew-rostering/dto/validation'
 
 /** One flight in a pairing. `addedManually` marks a leg Ops added by hand rather than the generator. */
 export class LegDto implements SaveLegInput {
-  @IsUUID('all', { message: 'flightId must be a UUID' })
+  @IsUUID('loose', { message: 'flightId must be a UUID' })
   flightId!: string
 
   @IsOptional()
