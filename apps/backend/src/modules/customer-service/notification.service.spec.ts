@@ -1024,6 +1024,25 @@ describe('NotificationService', () => {
       ])
     })
   })
+  describe("Feature 2's flight events (handleFlightStatusEvent)", () => {
+    it('prints the new departure in Bangkok time, not UTC', async () => {
+      db.booking_segment.findMany.mockResolvedValue([])
+      const handleEvent = jest.spyOn(service, 'handleEvent').mockResolvedValue({ ignored: false })
+      await (service as any).handleFlightStatusEvent({
+        event_id: 'ev-2',
+        type: 'flight.rescheduled',
+        flight_id: 'f-1',
+        flight_number: 'FY308',
+        service_date: '2026-11-20',
+        new_dep_at: '2026-11-20T03:00:00.000Z', // 10:00 in Bangkok
+        delay_minutes: null,
+        new_destination: null,
+      })
+      expect(handleEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ eventType: 'flight_rescheduled', payload: expect.objectContaining({ new_departure: '10:00' }) }),
+      )
+    })
+  })
   describe("Feature 3's booking events (handleBookingEvent)", () => {
     const AT = new Date('2026-11-12T07:00:00Z')
     const event = (overrides: Record<string, unknown> = {}) => ({

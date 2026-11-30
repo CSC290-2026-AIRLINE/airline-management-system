@@ -14,6 +14,7 @@ import type { Prisma } from '@backend/db/generated/prisma/client'
 import { SimulationClock } from '../admin-console/simulation-clock'
 import { FlightEventBus, type FlightStatusEvent } from '../flight-scheduling/operations/flight-event-bus'
 import { BOOKING_EVENT_BUS, type BookingEvent, type BookingEventBus } from '../booking-pnr/contracts'
+import { clockTime } from './display-time'
 import {
   SECURITY_AUTHORITY_EMAIL,
   type EventRecipient,
@@ -29,18 +30,11 @@ export function renderTemplate(template: string | null, data: Record<string, any
   })
 }
 
-/** Formats ISO string into HH:mm or return as is. */
+/** Formats an ISO instant as HH:mm in the airline's home time zone (like every other F13 label), or returns it as is. */
 function formatTime(isoStr: string | null | undefined): string {
   if (!isoStr) return ''
-  try {
-    const d = new Date(isoStr)
-    if (isNaN(d.getTime())) return isoStr
-    const hh = String(d.getUTCHours()).padStart(2, '0')
-    const mm = String(d.getUTCMinutes()).padStart(2, '0')
-    return `${hh}:${mm}`
-  } catch {
-    return isoStr
-  }
+  const d = new Date(isoStr)
+  return isNaN(d.getTime()) ? isoStr : clockTime(d)
 }
 
 /** Feature 3's booking events and the notification type each one sends. */
