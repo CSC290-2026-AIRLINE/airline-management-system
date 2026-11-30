@@ -1,7 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { Prisma } from '@backend/db/generated/prisma/client'
-import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
 import { AuditService, type AuditWriteInput } from '@backend/modules/admin-console/audit/audit.service'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import {
@@ -394,8 +393,6 @@ export class FixPublishService {
     private readonly assignCrew: AssignCrewService,
     private readonly audit: AuditService,
     private readonly clock: SimulationClock,
-    /** Feature 15's audit reader, for the cancellations Build pairings logged against this run. */
-    private readonly adminConsole: AdminConsoleService,
   ) {}
 
   /** One Feature 8 audit row, written with the caller's transaction client so it commits or rolls back with the change. */
@@ -854,16 +851,20 @@ export class FixPublishService {
 
   /**
    * The cancellations `BuildPairingService.releaseCancelledFlights` handled for this run. It logs one system row per pairing with the
-   * run's id in `before`, and nothing else in Feature 8 writes as the system, so those rows are the whole list.
+   * run's id in `before`, and nothing else in Feature 8 writes as the system, so those rows are the whole list. The run is matched in
+   * the query: a capped page of the feature's newest system rows would lose an older run's cancellations once other runs logged more.
    */
   private async cancellations(rosterRunId: string): Promise<CancellationRow[]> {
-    const page = await this.adminConsole.listAudit({ source_feature: '8', actor_type: 'system', limit: 200 })
-    return page.items
-      .filter((item) => {
-        const before = item.before as { rosterRunId?: unknown } | null
-        return item.entity_type === 'pairing' && before?.rosterRunId === rosterRunId
-      })
-      .map((item) => ({ occurredAt: item.occurred_at, summary: item.summary ?? '', pairingRemoved: item.action === 'delete' }))
+    const rows = await this.db.audit_log.findMany({
+      where: { source_feature: '8', actor_type: 'system', entity_type: 'pairing', before: { path: ['rosterRunId'], equals: rosterRunId } },
+      orderBy: { seq: 'desc' },
+      select: { occurred_at: true, summary: true, action: true },
+    })
+    return rows.map((row) => ({
+      occurredAt: row.occurred_at.toISOString(),
+      summary: row.summary ?? '',
+      pairingRemoved: row.action === 'delete',
+    }))
   }
 
   /**

@@ -1,6 +1,5 @@
 import { ConflictException } from '@nestjs/common'
 import type { DbService } from '@backend/db/db.service'
-import type { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
 import type { AuditService } from '@backend/modules/admin-console/audit/audit.service'
 import type { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type { AssignCrewService } from '@backend/modules/crew-rostering/assign-crew/assign-crew.service'
@@ -14,9 +13,6 @@ jest.mock('@backend/db/generated/prisma/client', () => ({ Prisma: { PrismaClient
 const RUN = '7c1b9d2e-3a44-4c1f-8f0a-5b6d7e8f9a00'
 
 const fakeClock = () => ({ now: () => new Date() })
-
-/** Stands in for Feature 15's audit reader: no flight of these runs was cancelled. */
-const noAuditLog = { listAudit: () => Promise.resolve({ items: [], next_cursor: null, has_more: false }) }
 
 /** Stands in for Feature 15's `AuditService`: the actor is resolved up front and every row goes through `write`. */
 function fakeAudit() {
@@ -68,7 +64,6 @@ function setupPublish(
     assign as unknown as AssignCrewService,
     audit as unknown as AuditService,
     fakeClock() as unknown as SimulationClock,
-    noAuditLog as unknown as AdminConsoleService,
   )
   jest
     .spyOn(service as unknown as { buildState: () => Promise<unknown> }, 'buildState')
@@ -116,7 +111,6 @@ function swapSetup(
     {} as AssignCrewService,
     audit as unknown as AuditService,
     fakeClock() as unknown as SimulationClock,
-    noAuditLog as unknown as AdminConsoleService,
   )
   const internals = service as unknown as Record<'readBreak' | 'loadWorld' | 'planFor' | 'candidateFor', unknown>
   jest.spyOn(internals as { readBreak: () => Promise<unknown> }, 'readBreak').mockResolvedValue(named)
@@ -226,7 +220,6 @@ describe('FixPublishService cover rules', () => {
       {} as AssignCrewService,
       {} as AuditService,
       fakeClock() as unknown as SimulationClock,
-      noAuditLog as unknown as AdminConsoleService,
     )
     const candidateFor = (
       service as unknown as {
@@ -245,7 +238,6 @@ describe('FixPublishService cover rules', () => {
       {} as AssignCrewService,
       {} as AuditService,
       fakeClock() as unknown as SimulationClock,
-      noAuditLog as unknown as AdminConsoleService,
     )
     const seoul = { ...leg, international: true, destinationCountry: 'kr', localLanguages: ['ko'] }
     const home = { ...leg, id: 'leg-home', international: true, destinationCountry: 'th', localLanguages: ['th'] }
@@ -368,7 +360,6 @@ describe('FixPublishService swap, who comes off', () => {
       {} as AssignCrewService,
       {} as AuditService,
       fakeClock() as unknown as SimulationClock,
-      noAuditLog as unknown as AdminConsoleService,
     )
     return (service as unknown as Internals).leavingRows(plan, { ...world, ...over }).map((item) => item.id)
   }
@@ -472,7 +463,6 @@ describe('FixPublishService.moveToNextRound', () => {
       {} as AssignCrewService,
       audit as unknown as AuditService,
       fakeClock() as unknown as SimulationClock,
-      noAuditLog as unknown as AdminConsoleService,
     )
     const internals = service as unknown as Record<'readBreak' | 'loadWorld', unknown>
     jest.spyOn(internals as { readBreak: () => Promise<unknown> }, 'readBreak').mockResolvedValue({
@@ -524,13 +514,7 @@ describe('FixPublishService.moveToNextRound', () => {
 
   it('offers the move only on an open item of a draft run whose pairing and another one are crewed', () => {
     type Internals = { otherCrewedPairing: (pairingId: string, world: unknown) => string | null }
-    const service = new FixPublishService(
-      {} as DbService,
-      {} as AssignCrewService,
-      {} as AuditService,
-      fakeClock() as never,
-      noAuditLog as unknown as AdminConsoleService,
-    )
+    const service = new FixPublishService({} as DbService, {} as AssignCrewService, {} as AuditService, fakeClock() as never)
     const other = (pairingId: string, world: unknown) => (service as unknown as Internals).otherCrewedPairing(pairingId, world)
 
     expect(other('p-1', crewedOn('p-1', 'p-2'))).toBe('p-2')
@@ -561,7 +545,6 @@ describe('FixPublishService.raiseSickCall', () => {
       {} as AssignCrewService,
       fakeAudit() as unknown as AuditService,
       { now: () => NOW } as unknown as SimulationClock,
-      noAuditLog as unknown as AdminConsoleService,
     )
     jest.spyOn(service, 'check').mockResolvedValue({} as never)
     return { service, tx }
@@ -592,7 +575,6 @@ describe('FixPublishService.seatsToFill', () => {
     {} as unknown as AssignCrewService,
     fakeAudit() as unknown as AuditService,
     fakeClock() as unknown as SimulationClock,
-    noAuditLog as unknown as AdminConsoleService,
   )
   const seatsToFill = (plan: unknown, world: unknown): number =>
     (service as unknown as { seatsToFill: (plan: unknown, world: unknown) => number }).seatsToFill(plan, world)
@@ -672,7 +654,6 @@ describe('FixPublishService history', () => {
       {} as unknown as AssignCrewService,
       fakeAudit() as unknown as AuditService,
       fakeClock() as unknown as SimulationClock,
-      noAuditLog as unknown as AdminConsoleService,
     )
     return { service, db }
   }
@@ -789,7 +770,6 @@ describe('FixPublishService.flightChanges', () => {
       {} as AssignCrewService,
       fakeAudit() as unknown as AuditService,
       fakeClock() as unknown as SimulationClock,
-      noAuditLog as unknown as AdminConsoleService,
     )
     const run = (w: unknown) =>
       (service as unknown as { flightChanges: (w: unknown) => Promise<Record<string, unknown>[]> }).flightChanges(w)
@@ -900,13 +880,7 @@ describe('FixPublishService empty seats are per pairing', () => {
     candidateFor: (member: unknown, plan: unknown, world: unknown) => { allowed: boolean; checks: { label: string; ok: boolean }[] }
   }
   const internals = () =>
-    new FixPublishService(
-      {} as DbService,
-      {} as AssignCrewService,
-      {} as AuditService,
-      fakeClock() as never,
-      noAuditLog as unknown as AdminConsoleService,
-    ) as unknown as Internals
+    new FixPublishService({} as DbService, {} as AssignCrewService, {} as AuditService, fakeClock() as never) as unknown as Internals
 
   it('fills a seat on every leg of the pairing that is short of it, not on one flight', () => {
     expect(
@@ -1024,5 +998,38 @@ describe('FixPublishService empty seats are per pairing', () => {
         expect.objectContaining({ pairing_leg_id: 'leg-back', crew_id: 'cap-new', role: 'captain' }),
       ],
     })
+  })
+})
+
+describe('FixPublishService cancellations', () => {
+  it("asks the audit log for this run's cancellation rows instead of filtering a capped page", async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      { occurred_at: new Date('2026-11-20T03:00:00Z'), summary: 'FD210 cancelled: P-12 taken out', action: 'delete' },
+      { occurred_at: new Date('2026-11-19T03:00:00Z'), summary: null, action: 'update' },
+    ])
+    const service = new FixPublishService(
+      { audit_log: { findMany } } as unknown as DbService,
+      {} as AssignCrewService,
+      fakeAudit() as unknown as AuditService,
+      fakeClock() as unknown as SimulationClock,
+    )
+
+    const rows = await (service as unknown as { cancellations: (id: string) => Promise<unknown> }).cancellations(RUN)
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          source_feature: '8',
+          actor_type: 'system',
+          entity_type: 'pairing',
+          before: { path: ['rosterRunId'], equals: RUN },
+        },
+      }),
+    )
+    expect(findMany.mock.calls[0][0]).not.toHaveProperty('take')
+    expect(rows).toEqual([
+      { occurredAt: '2026-11-20T03:00:00.000Z', summary: 'FD210 cancelled: P-12 taken out', pairingRemoved: true },
+      { occurredAt: '2026-11-19T03:00:00.000Z', summary: '', pairingRemoved: false },
+    ])
   })
 })
