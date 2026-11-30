@@ -332,8 +332,13 @@ export class CancelService {
     )
   }
 
+  /**
+   * B6: only the booking's own customer. A staff token gets 404 here and uses B7, which needs a reason and writes the
+   * Feature 15 entry.
+   */
   private async loadOwnedBooking(reference: string, userId: string): Promise<BookingDetail> {
-    const detail = await this.read.getBookingForUser(reference, userId)
+    const customer = await this.db.customer.findUnique({ where: { user_id: userId }, select: { id: true } })
+    const detail = customer ? await this.read.getBookingDetail(reference, { customerId: customer.id }) : null
     if (!detail) {
       throw new NotFoundException(`Booking ${reference} was not found.`)
     }

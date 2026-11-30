@@ -170,9 +170,15 @@ function makeHarness() {
   const db = {
     $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
     check_in: { findFirst: jest.fn(() => Promise.resolve(blockingCheckIn)) },
+    // Only user-1 has a customer profile; a staff account has none.
+    customer: {
+      findUnique: jest.fn(({ where }: { where: { user_id: string } }) =>
+        Promise.resolve(where.user_id === 'user-1' ? { id: 'customer-1' } : null),
+      ),
+    },
   }
 
-  const read = { getBookingForUser: jest.fn(() => Promise.resolve(detail)), getBooking: jest.fn(() => Promise.resolve(detail)) }
+  const read = { getBookingDetail: jest.fn(() => Promise.resolve(detail)), getBooking: jest.fn(() => Promise.resolve(detail)) }
   const release = {
     releaseBooking: jest.fn().mockResolvedValue({ bookingId: BOOKING_ID, reference: REFERENCE, status: 'expired' }),
   }
@@ -248,7 +254,7 @@ describe('CancelService.getPreview', () => {
 
     const result = await h.service.getPreview(REFERENCE, 'user-1')
 
-    expect(h.read.getBookingForUser).toHaveBeenCalledWith(REFERENCE, 'user-1')
+    expect(h.read.getBookingDetail).toHaveBeenCalledWith(REFERENCE, { customerId: 'customer-1' })
     expect(h.db.check_in.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -299,6 +305,13 @@ describe('CancelService.getPreview', () => {
     h.setDetail(null)
 
     await expect(h.service.getPreview(REFERENCE, 'other-user')).rejects.toBeInstanceOf(NotFoundException)
+  })
+
+  it('returns 404 for a staff token, which must use the staff route', async () => {
+    const h = makeHarness()
+
+    await expect(h.service.getPreview(REFERENCE, 'staff-user')).rejects.toBeInstanceOf(NotFoundException)
+    expect(h.read.getBookingDetail).not.toHaveBeenCalled()
   })
 })
 
@@ -487,6 +500,15 @@ describe('CancelService.cancelBooking', () => {
 
     await expect(h.service.cancelBooking(REFERENCE, 'other-user')).rejects.toBeInstanceOf(NotFoundException)
     expect(h.release.releaseBooking).not.toHaveBeenCalled()
+  })
+
+  it('does not let a staff token cancel without a reason or an audit entry', async () => {
+    const h = makeHarness()
+
+    await expect(h.service.cancelBooking(REFERENCE, 'staff-user')).rejects.toBeInstanceOf(NotFoundException)
+    expect(h.read.getBookingDetail).not.toHaveBeenCalled()
+    expect(h.release.releaseBooking).not.toHaveBeenCalled()
+    expect(h.db.$transaction).not.toHaveBeenCalled()
   })
 })
 

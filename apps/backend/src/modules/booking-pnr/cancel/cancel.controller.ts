@@ -23,7 +23,8 @@ function toStaffValidationError(errors: ValidationError[]): BadRequestException 
 }
 
 /**
- * B6: the customer cancellation preview and cancel. A customer asking for another customer's booking gets 404.
+ * B6: the customer cancellation preview and cancel. A customer asking for another customer's booking gets 404, and
+ * so does a staff token, which must use B7's route.
  * B7: the staff cancel routes, which share B6's cancellation and write the Feature 15 entry.
  *
  * The class has no path of its own, so every route spells its full path: the work split keeps the staff-cancel route
