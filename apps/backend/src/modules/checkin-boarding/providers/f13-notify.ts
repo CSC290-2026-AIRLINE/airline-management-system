@@ -9,8 +9,9 @@ import type { NotifyProvider, SettingsProvider } from './providers'
 
 type NotifyEvent = Parameters<NotifyProvider['send']>[0]
 
-/** F13 templates print times as HH:mm in UTC, the same as its own flight-delay messages. */
-const toUtcTime = (value: Date): string => value.toISOString().slice(11, 16)
+/** HH:mm in Bangkok time: the boarding pass and the F6 screens print the boarding time that way. */
+const BANGKOK_TIME = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Bangkok' })
+const toBangkokTime = (value: Date): string => BANGKOK_TIME.format(value)
 
 /** The payload is untyped: an id or a gate code is a string, anything else is treated as missing. */
 const textOf = (value: unknown): string | null => (typeof value === 'string' ? value : null)
@@ -113,7 +114,7 @@ export class F13Notify implements NotifyProvider {
       ...common,
       eventType: event,
       seat: row.boarding_pass.seat_code,
-      boardingTime: toUtcTime(boardingAt),
+      boardingTime: toBangkokTime(boardingAt),
     })
   }
 

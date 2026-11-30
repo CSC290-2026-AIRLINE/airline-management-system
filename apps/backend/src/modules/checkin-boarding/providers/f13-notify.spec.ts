@@ -87,13 +87,13 @@ describe('F13Notify', () => {
 
     await notify.send('boarding_pass_issued', { checkInId: CHECK_IN_ID, reference: 'ABC123', flightNumber: 'AM101' })
 
-    // 10:00 departure less the default 40 minute boarding lead.
+    // 10:00 UTC (17:00 Bangkok) departure less the default 40 minute boarding lead, in Bangkok time like the pass.
     expect(notifications.publish).toHaveBeenCalledWith(
       expect.objectContaining({
         sourceEventId: `boarding_pass_issued:${CHECK_IN_ID}`,
         eventType: 'boarding_pass_issued',
         seat: '12A',
-        boardingTime: '09:20',
+        boardingTime: '16:20',
         passengerName: 'Ada Lovelace',
       }),
     )
