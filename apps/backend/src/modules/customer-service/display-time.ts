@@ -34,6 +34,13 @@ export function clockTime(d: Date): string {
   return `${p.hour}:${p.minute}`
 }
 
+const YEAR = new Intl.DateTimeFormat('en-CA', { timeZone: DISPLAY_TIME_ZONE, year: 'numeric' })
+
+/** `2026`: the year in Bangkok, so a case filed early on 1 January gets the new year. */
+export function displayYear(d: Date): string {
+  return YEAR.format(d)
+}
+
 /** `12 Nov`. */
 export function dayMonth(d: Date): string {
   const p = parts(d)

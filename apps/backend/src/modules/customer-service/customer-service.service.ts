@@ -23,7 +23,7 @@ import type {
   StaffComplaintListQueryDto,
   UpdateNotificationTemplateDto,
 } from './dto/staff-actions.dto'
-import { clockTime, dayMonth } from './display-time'
+import { clockTime, dayMonth, displayYear } from './display-time'
 import { placeholdersFor, unknownPlaceholders } from './notification-placeholders'
 import type { InboundEventInput } from './notification-events'
 import { NotificationService } from './notification.service'
@@ -316,7 +316,7 @@ export class CustomerServiceService {
     const contactPhone = customer.phone?.trim() || null
     const { caseNumber, caseId, eventId, passengerName, contactEmail } = await this.db.$transaction(async (tx) => {
       const [{ n }] = await tx.$queryRaw<{ n: bigint }[]>`SELECT nextval('complaint_case_seq') AS n`
-      const case_number = `CS-${now.getUTCFullYear()}-${String(n).padStart(6, '0')}`
+      const case_number = `CS-${displayYear(now)}-${String(n).padStart(6, '0')}`
       const p = await tx.passenger.findUnique({
         where: { id: customer.passenger_id },
         select: { first_name: true, last_name: true },
@@ -419,7 +419,7 @@ export class CustomerServiceService {
     try {
       saved = await this.db.$transaction(async (tx) => {
         const [{ n }] = await tx.$queryRaw<{ n: bigint }[]>`SELECT nextval('complaint_case_seq') AS n`
-        const case_number = `CS-${now.getUTCFullYear()}-${String(n).padStart(6, '0')}`
+        const case_number = `CS-${displayYear(now)}-${String(n).padStart(6, '0')}`
         const row = await tx.complaint_case.create({
           data: {
             case_number,

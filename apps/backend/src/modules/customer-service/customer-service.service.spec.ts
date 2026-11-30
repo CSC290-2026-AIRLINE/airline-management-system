@@ -162,6 +162,20 @@ describe('CustomerServiceService', () => {
       expect(view.caseNumber).toBe('CS-2026-000042')
     })
 
+    it('takes the case number year from the Bangkok date', async () => {
+      // 02:00 on 1 Jan 2027 in Bangkok, still 31 Dec 2026 in UTC.
+      const newYear = { now: () => new Date('2026-12-31T19:00:00Z') }
+      const svc = new CustomerServiceService(
+        db as unknown as DbService,
+        newYear as unknown as SimulationClock,
+        audit as unknown as AuditService,
+      )
+      await svc.create(USER_ID, 'pax@example.com', { type: 'employee', location: 'gate', description: DESCRIPTION })
+      expect(tx.complaint_case.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ case_number: 'CS-2027-000042' }) }),
+      )
+    })
+
     it('links a flight complaint to the flight found by number and date', async () => {
       db.$queryRaw.mockResolvedValue([{ id: 'flight-1', dep_at: FLOWN }])
       db.booking_segment.findFirst.mockResolvedValue({ id: 'seg-1' })
