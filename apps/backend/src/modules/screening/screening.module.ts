@@ -1,4 +1,4 @@
-import { BookingsPort, StubBookingsPort, ScreeningRescreenService } from './screening-rescreen.service'
+import { BookingsPort, DbBookingsPort, ScreeningRescreenService } from './screening-rescreen.service'
 import { Module } from '@nestjs/common'
 import { ScreeningAudit, ScreeningClock, ScreeningContext, SystemScreeningClock } from './screening.context'
 import { ScreeningMatcher } from './screening.matcher'
@@ -12,7 +12,7 @@ import { CheckPipe, QueuePipe, ReviewPipe } from './dto/screening.dto'
   controllers: [ScreeningController, ScreeningCheckController],
   providers: [
     ScreeningRescreenService,
-    { provide: BookingsPort, useClass: StubBookingsPort },
+    { provide: BookingsPort, useClass: DbBookingsPort },
     ScreeningAudit,
     ScreeningContext,
     ScreeningMatcher,

@@ -44,6 +44,8 @@ describe('Watchlist HTTP contract', () => {
   const tx = {
     watchlist_entry: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
     audit_log: { create: jest.fn() },
+    // Feature 3's upcoming coupons for re-screening: none booked in these tests.
+    $queryRaw: jest.fn(),
   }
   const db = { staff: { findFirst: jest.fn() }, $transaction: jest.fn() }
   const payload = {
@@ -91,6 +93,7 @@ describe('Watchlist HTTP contract', () => {
     tx.watchlist_entry.create.mockImplementation(({ data }: { data: Partial<watchlist_entry> }) => Promise.resolve({ ...row, ...data }))
     tx.watchlist_entry.update.mockImplementation(({ data }: { data: Partial<watchlist_entry> }) => Promise.resolve({ ...row, ...data }))
     tx.audit_log.create.mockResolvedValue({ id: 'audit' })
+    tx.$queryRaw.mockResolvedValue([])
   })
   afterAll(async () => {
     await app?.close()
@@ -159,7 +162,7 @@ describe('Watchlist HTTP contract', () => {
       lastName: 'JAIDEE',
       nationality: 'th',
       passportNumber: 'AB1239037',
-      screeningStatus: 'not_connected',
+      screeningStatus: 'completed',
     })
     expect(tx.watchlist_entry.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ created_by_staff_id: staffId, listed_at: now }),

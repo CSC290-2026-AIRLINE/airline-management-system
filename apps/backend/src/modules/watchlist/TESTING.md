@@ -103,7 +103,7 @@ Prisma Studio displays the full passport stored in the database. Masking happens
 | Clearing the same entry twice                                | 409             |
 | Valid UUID with no matching entry                            | 404             |
 
-Verify that rejected requests do not create or modify the target `watchlist_entry`. Flight re-screening is not connected. Create and update responses therefore include `screeningStatus: "not_connected"`; this does not mean the database write failed.
+Verify that rejected requests do not create or modify the target `watchlist_entry`. Create and update of an active entry re-screen booked passengers on upcoming flights and return `screeningStatus: "completed"`; clearing an entry returns `screeningStatus: "not_connected"`, which does not mean the database write failed.
 
 ## Automated tests
 
