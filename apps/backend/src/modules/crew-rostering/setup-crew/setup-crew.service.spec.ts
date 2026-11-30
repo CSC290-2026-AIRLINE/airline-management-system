@@ -44,8 +44,8 @@ function assignment(crewId: string, legId: string, depUtc = '2026-09-17T01:00:00
       flight: {
         flight_number: 'TX301',
         service_date: new Date('2026-09-17'),
-        scheduled_dep_at: new Date(depUtc),
-        scheduled_arr_at: new Date(arrUtc),
+        dep_at: new Date(depUtc),
+        arr_at: new Date(arrUtc),
         route: {
           origin: 'BKK',
           destination: 'XTK',
@@ -59,7 +59,7 @@ function assignment(crewId: string, legId: string, depUtc = '2026-09-17T01:00:00
 
 /** Just enough of `DbService` for `listCrew`. The two assignment reads are told apart by whether the window has an upper bound. */
 function setup(crew: ReturnType<typeof member>[], assignments: ReturnType<typeof assignment>[]) {
-  const reads: { where: { pairing_leg: { flight: { scheduled_dep_at: { gte: Date; lte?: Date } } } } }[] = []
+  const reads: { where: { pairing_leg: { flight: { dep_at: { gte: Date; lte?: Date } } } } }[] = []
   const db = {
     crew: { findMany: jest.fn().mockResolvedValue(crew) },
     crew_setting: { findUnique: jest.fn().mockResolvedValue({ value: '100' }) },
@@ -99,11 +99,11 @@ describe('SetupCrewService.listCrew', () => {
 
     await service.listCrew({})
 
-    const bounded = reads.filter((read) => read.where.pairing_leg.flight.scheduled_dep_at.lte !== undefined)
-    const upcoming = reads.filter((read) => read.where.pairing_leg.flight.scheduled_dep_at.lte === undefined)
+    const bounded = reads.filter((read) => read.where.pairing_leg.flight.dep_at.lte !== undefined)
+    const upcoming = reads.filter((read) => read.where.pairing_leg.flight.dep_at.lte === undefined)
     expect(bounded).toHaveLength(1)
     expect(upcoming).toHaveLength(1)
-    const { gte, lte } = bounded[0].where.pairing_leg.flight.scheduled_dep_at
+    const { gte, lte } = bounded[0].where.pairing_leg.flight.dep_at
     expect(lte!.getTime() - gte.getTime()).toBe(28 * 86_400_000)
   })
 
@@ -129,6 +129,19 @@ describe('SetupCrewService.listCrew', () => {
     const { crew } = await service.listCrew({})
 
     expect(crew[0].upcomingDuties[0]).toMatchObject({ origin: 'BKK', departureLocal: '08:00', destination: 'XTK', arrivalLocal: '17:00' })
+  })
+
+  it('reads the live (delayed) times, the ones Assign crew checks, not the original schedule', async () => {
+    // Scheduled 01:00 UTC; Feature 2 delayed it four hours, to 05:00 UTC (12:00 Bangkok), landing 12:00 UTC (21:00 Tokyo).
+    const delayed = assignment('a', 'leg-1', '2026-09-17T05:00:00Z', '2026-09-17T12:00:00Z')
+    const flight = { ...delayed.pairing_leg.flight, scheduled_dep_at: new Date('2026-09-17T01:00:00Z') }
+    const { service, reads } = setup([member('a')], [{ ...delayed, pairing_leg: { ...delayed.pairing_leg, flight } }])
+
+    const { crew } = await service.listCrew({})
+
+    expect(reads.every((read) => 'dep_at' in read.where.pairing_leg.flight)).toBe(true)
+    expect(crew[0].upcomingDuties[0]).toMatchObject({ departureLocal: '12:00', arrivalLocal: '21:00' })
+    expect(crew[0].hours28d).toBe(7)
   })
 
   it('answers with no duties and 0 hours for someone with none', async () => {

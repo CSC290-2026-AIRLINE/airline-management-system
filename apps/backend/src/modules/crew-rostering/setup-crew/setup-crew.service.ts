@@ -639,14 +639,15 @@ export class SetupCrewService {
    * Upcoming flights for every crew member asked about, in one read.
    *
    * Times are on the wall clock of the airport they happen at: a departure at the origin's, an
-   * arrival at the destination's.
+   * arrival at the destination's. They are the live times (`dep_at` / `arr_at`, moved by a Feature 2
+   * delay), the ones Assign crew checks legality on, not the original schedule.
    */
   private async dutiesByCrew(crewIds: string[]): Promise<Map<string, UpcomingDutyRow[]>> {
     const duties = new Map<string, UpcomingDutyRow[]>()
     if (crewIds.length === 0) return duties
 
     const rows = await this.db.pairing_leg_assignment.findMany({
-      where: { crew_id: { in: crewIds }, unassigned_at: null, pairing_leg: { flight: { scheduled_dep_at: { gte: this.clock.now() } } } },
+      where: { crew_id: { in: crewIds }, unassigned_at: null, pairing_leg: { flight: { dep_at: { gte: this.clock.now() } } } },
       select: {
         crew_id: true,
         pairing_leg_id: true,
@@ -657,8 +658,8 @@ export class SetupCrewService {
               select: {
                 flight_number: true,
                 service_date: true,
-                scheduled_dep_at: true,
-                scheduled_arr_at: true,
+                dep_at: true,
+                arr_at: true,
                 route: {
                   select: {
                     origin: true,
@@ -672,7 +673,7 @@ export class SetupCrewService {
           },
         },
       },
-      orderBy: { pairing_leg: { flight: { scheduled_dep_at: 'asc' } } },
+      orderBy: { pairing_leg: { flight: { dep_at: 'asc' } } },
     })
 
     for (const row of rows) {
@@ -683,8 +684,8 @@ export class SetupCrewService {
         flightNumber: flight.flight_number,
         origin: flight.route.origin,
         destination: flight.route.destination,
-        departureLocal: localTime(flight.scheduled_dep_at, flight.route.airport_route_originToairport.timezone),
-        arrivalLocal: localTime(flight.scheduled_arr_at, flight.route.airport_route_destinationToairport.timezone),
+        departureLocal: localTime(flight.dep_at, flight.route.airport_route_originToairport.timezone),
+        arrivalLocal: localTime(flight.arr_at, flight.route.airport_route_destinationToairport.timezone),
         pairingId: pairing.code,
         rosterStatus: pairing.roster_run_pairing?.roster_run.status === 'published' ? 'Published' : 'Draft',
       }
@@ -696,7 +697,8 @@ export class SetupCrewService {
   /**
    * Block hours flown in the rolling window, summed across every leg still assigned, for
    * everyone asked about in one read. Only flights that have already left count: a duty
-   * next week is not hours flown, and would push someone over the cap on paper.
+   * next week is not hours flown, and would push someone over the cap on paper. Live times, as
+   * Assign crew's HOURS_28D uses: a delayed flight has not left at its scheduled time.
    */
   private async hoursByCrew(crewIds: string[]): Promise<Map<string, number>> {
     const hours = new Map<string, number>()
@@ -705,13 +707,13 @@ export class SetupCrewService {
     const now = this.clock.now()
     const since = new Date(now.getTime() - HOURS_WINDOW_DAYS * 86_400_000)
     const rows = await this.db.pairing_leg_assignment.findMany({
-      where: { crew_id: { in: crewIds }, unassigned_at: null, pairing_leg: { flight: { scheduled_dep_at: { gte: since, lte: now } } } },
-      select: { crew_id: true, pairing_leg: { select: { flight: { select: { scheduled_dep_at: true, scheduled_arr_at: true } } } } },
+      where: { crew_id: { in: crewIds }, unassigned_at: null, pairing_leg: { flight: { dep_at: { gte: since, lte: now } } } },
+      select: { crew_id: true, pairing_leg: { select: { flight: { select: { dep_at: true, arr_at: true } } } } },
     })
 
     for (const row of rows) {
-      const { scheduled_dep_at, scheduled_arr_at } = row.pairing_leg.flight
-      hours.set(row.crew_id, (hours.get(row.crew_id) ?? 0) + hoursBetween(scheduled_dep_at, scheduled_arr_at))
+      const { dep_at, arr_at } = row.pairing_leg.flight
+      hours.set(row.crew_id, (hours.get(row.crew_id) ?? 0) + hoursBetween(dep_at, arr_at))
     }
     for (const [crewId, total] of hours) hours.set(crewId, Math.round(total * 10) / 10)
     return hours
