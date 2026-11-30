@@ -215,7 +215,8 @@ export interface CommitDraft {
 }
 
 export interface CommitResult {
-  rosterRun: RosterRunRow
+  /** The draft run the pairings went into; when nothing was stored, the window's run as it was (or null), since no run is opened. */
+  rosterRun: RosterRunRow | null
   /** The pairings this call stored and put in the run, with the code each one was given. */
   committed: { ref: string; code: string }[]
   /** Refs of drafts that failed a legality check, and so were not stored. */
@@ -780,6 +781,10 @@ export class BuildPairingService {
         for (const row of rows) claimed.add(row.id)
       }
     }
+
+    // Nothing passed: opening a run now would leave an empty draft, which Assign crew and Fix & publish would pick over the published one.
+    if (ready.length === 0)
+      return { rosterRun: await this.findRun(params), committed: [], skippedInvalid, skippedOutsideWindow, skippedTaken }
 
     const { run, committed } = await this.mapUniqueViolation(
       () =>

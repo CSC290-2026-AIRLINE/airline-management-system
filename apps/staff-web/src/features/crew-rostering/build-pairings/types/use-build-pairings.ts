@@ -359,17 +359,6 @@ export function useBuildPairings(): BuildPairingsState {
             legs: pairing.legs.map((leg) => ({ flightId: leg.flightId, addedManually: leg.addedManually })),
           })),
         )
-        setRosterRun(result.rosterRun)
-        setWindowRun(result.rosterRun)
-        const stored = new Map(result.committed.map((row) => [row.ref, row.code]))
-        setPairings((current) =>
-          current.map((pairing) =>
-            !pairing.deleted && pairing.rosterRunId == null && stored.has(pairing.code)
-              ? { ...pairing, code: stored.get(pairing.code) ?? pairing.code, rosterRunId: result.rosterRun.id, rosterRunStatus: 'draft' }
-              : pairing,
-          ),
-        )
-
         const skipped = [
           result.skippedInvalid.length > 0 ? `${result.skippedInvalid.join(', ')} failed the server's legality check` : '',
           result.skippedOutsideWindow.length > 0
@@ -379,10 +368,22 @@ export function useBuildPairings(): BuildPairingsState {
         ].filter(Boolean)
         const skippedText = skipped.length > 0 ? ` ${skipped.join('; ')}.` : ''
 
-        if (result.committed.length === 0) {
+        // Nothing stored: the backend opened no run, so the page keeps the run it already shows.
+        const run = result.rosterRun
+        if (result.committed.length === 0 || run === null) {
           setNotice({ tone: 'warning', message: `Nothing was committed.${skippedText}` })
           return
         }
+        setRosterRun(run)
+        setWindowRun(run)
+        const stored = new Map(result.committed.map((row) => [row.ref, row.code]))
+        setPairings((current) =>
+          current.map((pairing) =>
+            !pairing.deleted && pairing.rosterRunId == null && stored.has(pairing.code)
+              ? { ...pairing, code: stored.get(pairing.code) ?? pairing.code, rosterRunId: run.id, rosterRunStatus: 'draft' }
+              : pairing,
+          ),
+        )
         setNotice({
           tone: skipped.length > 0 ? 'warning' : 'success',
           message: `${result.committed.map((row) => row.code).join(', ')} committed to the draft roster run.${skippedText}`,

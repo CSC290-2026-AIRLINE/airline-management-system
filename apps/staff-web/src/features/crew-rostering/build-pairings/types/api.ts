@@ -64,7 +64,8 @@ export interface CommitDraft {
 }
 
 export interface CommitResult {
-  rosterRun: RosterRun
+  /** The draft run the pairings went into, or the window's run as it was (or null) when nothing was stored. */
+  rosterRun: RosterRun | null
   /** The pairings that were stored, with the code each one was given. */
   committed: { ref: string; code: string }[]
   /** Refs of drafts that failed a legality check on the server. */

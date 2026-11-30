@@ -73,7 +73,11 @@ function setup(options: { flights: ReturnType<typeof flight>[]; runs?: { id: str
         { iata_code: 'ICN', country: 'KR', timezone: 'Asia/Seoul' },
       ]),
     },
-    roster_run: { findMany: jest.fn().mockResolvedValue(options.runs ?? []) },
+    roster_run: {
+      findMany: jest.fn().mockResolvedValue(options.runs ?? []),
+      // `findRun`: the window's draft first, then a published one.
+      findFirst: jest.fn().mockResolvedValue([...(options.runs ?? [])].sort((a, b) => a.status.localeCompare(b.status))[0] ?? null),
+    },
     flight: { findMany: jest.fn().mockResolvedValue(options.flights) },
     $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) => run(tx)),
   }
@@ -133,7 +137,19 @@ describe('BuildPairingService.commitPairings', () => {
     const { service, tx } = setup({ flights: [out, back], runs: [{ id: 'run-1', status: 'draft' }] })
     const result = await service.commitPairings(params, [{ ref: 'P-108', legs: [leg('1'), leg('2')] }])
     expect(tx.roster_run.create).not.toHaveBeenCalled()
-    expect(result.rosterRun.id).toBe('run-1')
+    expect(result.rosterRun?.id).toBe('run-1')
+  })
+
+  it('opens no run when every draft is left out, so an empty draft does not hide the published one', async () => {
+    const taken = flight('1', 'BKK', 'NRT', 5.5, 11.5, { pairing_leg: { pairing_id: 'other' } })
+    const { service, tx } = setup({ flights: [taken, back], runs: [{ id: 'run-published', status: 'published' }] })
+
+    const result = await service.commitPairings(params, [{ ref: 'P-108', legs: [leg('1'), leg('2')] }])
+
+    expect(result.skippedTaken).toEqual(['P-108'])
+    expect(result.committed).toEqual([])
+    expect(tx.roster_run.create).not.toHaveBeenCalled()
+    expect(result.rosterRun).toMatchObject({ id: 'run-published', status: 'published' })
   })
 
   it('re-checks legality and leaves out a draft that does not come home, without storing it', async () => {
