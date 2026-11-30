@@ -454,8 +454,8 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
     }
   }
 
-  const resumablePayment = existingOrders.find((order) =>
-    order.flightId === selectedFlightId && order.status === 'pending_payment' && order.paymentId,
+  const resumablePayment = existingOrders.find(
+    (order) => order.flightId === selectedFlightId && order.status === 'pending_payment' && order.paymentId,
   )
   const paymentToContinue = checkoutPaymentId ?? resumablePayment?.paymentId ?? null
 
