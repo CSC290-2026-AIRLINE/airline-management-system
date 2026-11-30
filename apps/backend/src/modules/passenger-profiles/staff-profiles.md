@@ -149,27 +149,13 @@ airport's own time, which is why it does not move with the server's timezone.
 `flight.dep_at` decides whether the flight is still ahead of us, and a flight that is
 cancelled, departed or arrived is not one to check in for whatever its timestamps say.
 
-#### Where the flight comes from — and what it is not
+#### Where the flight comes from
 
-The passenger-to-flight link is `screening_check`, the only foreign-key-backed one
-in the schema: every check records the (passenger, flight) pair it was run against.
-
-**This is the screening history, not the booked ticket.** Feature 3b's booking tables
-are not in this schema yet — `product_order.booking_id` and
-`product_order_line.booking_passenger_id` are ids held without a foreign key, and
-nothing in the backend reads either table — so there is no booked-flight record to
-order by. The consequence is honest and worth stating plainly:
-
-- a passenger with a booked flight but no screening history is **not** in the first
-  half of the list; they fall into the surname half with everyone else;
-- a passenger whose flight was cancelled, or who was screened for a flight they later
-  did not take, still carries that flight until the booking data replaces this.
-
-What would fix it is F3b's `booking` and `booking_passenger` tables carrying
-`passenger_id` and `flight_id`: the statement below is then joined to those instead,
-and nothing else about the ordering moves. `BookingsPort.listUpcomingPassengerFlights`
-is the module-level contract for the same list and is a stub that returns nothing
-today. See _Blockers_ — needs another team_.
+The passenger-to-flight link is Feature 3b's live ticket: a `booking_coupon` that is
+`held` or `confirmed` is one person on one flight. A cancelled or expired coupon drops
+out, so a passenger whose booking was cancelled, or who was moved to another flight,
+no longer carries the old one. (`screening_check` was used before the booking tables
+existed; it is append-only and keeps a flight after its booking is cancelled.)
 
 The order is the database's, not the browser's. One statement reads the people who
 are flying, already ordered by check-in date and then by surname:
@@ -178,9 +164,10 @@ are flying, already ordered by check-in date and then by surname:
 WITH earliest AS (
   SELECT DISTINCT ON (c.passenger_id)
          c.passenger_id, f.service_date, f.dep_at, f.flight_number
-    FROM screening_check c
+    FROM booking_coupon c
     JOIN flight f ON f.id = c.flight_id
-   WHERE f.dep_at >= $1
+   WHERE c.status IN ('held', 'confirmed')
+     AND f.dep_at >= $1
      AND f.status NOT IN ('cancelled', 'departed', 'arrived')
    ORDER BY c.passenger_id, f.service_date ASC, f.dep_at ASC, f.id ASC
 )
@@ -423,7 +410,7 @@ rather than a Postgres cast failure.
 - **The search reads the flight list on every request.** Ordering the list by
   check-in date needs a second read, because Prisma cannot order a passenger by a
   field of one of its flights. That statement is indexed on both sides
-  (`flight.dep_at`, `screening_check.flight_id`) and answers with one row per
+  (`flight.dep_at`, `booking_coupon.passenger_id`) and answers with one row per
   passenger who has a flight ahead of them, so its cost scales with the number of
   departing passengers rather than with the size of the table.
 
@@ -463,27 +450,6 @@ rather than a Postgres cast failure.
   changed here: `src/db/` is the Database Team's (see `apps/backend/CLAUDE.md`), and a seed
   that faked passports would also make review item 6's normalisation rule untestable against
   realistic values.
-- **The check-in order is read from the screening history, because F3b's booking tables are
-  not in the schema yet.** Ordering the list by check-in date needs a passenger-to-flight
-  link, and the only one this schema carries with a foreign key is `screening_check` — every
-  check records the (passenger, flight) pair it was run against.
-  **This is a screening record, not a booked ticket.** A check row proves the passenger was
-  screened for that flight; it carries no booking id, no check-in timestamp, and no way to
-  tell a live booking from one that was later cancelled or changed. So:
-  - on a database with no screening rows nobody has a flight ahead of them, and the list
-    falls back to the surname order alone — correct, but only because there is nothing to
-    sort by;
-  - a passenger with a booked flight and no screening history sits in the surname half of
-    the list, not the check-in half;
-  - a passenger whose flight was cancelled still carries it until the booking data arrives.
-    **What would resolve it:** F3b's `booking` and `booking_passenger` tables, carrying
-    `passenger_id` and `flight_id` (and, if the check-in day differs from the flight's
-    operating day, the check-in date itself). The lookup in _The order of the list_ is then
-    joined to those tables instead, and the ordering itself does not change.
-    `BookingsPort.listUpcomingPassengerFlights` is already the codebase's abstraction for
-    "the passenger-flight pairs still ahead of us" — it is bound to a stub that returns
-    nothing today, and the order does not read through it. Until that lands, the order is a
-    proxy for the booked flight, and this entry is where that is recorded.
 
 ## Not in this module
 

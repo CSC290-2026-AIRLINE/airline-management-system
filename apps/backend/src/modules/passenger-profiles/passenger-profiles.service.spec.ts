@@ -299,8 +299,19 @@ describe('Customer Search — the order of the list', () => {
     await service.search({ q: '', type: 'all', page: 1, size: 20 })
 
     const { sql, values } = rawSqlAt()
-    expect(sql).toContain('WHERE f.dep_at >= $1')
+    expect(sql).toContain('AND f.dep_at >= $1')
     expect(values[0]).toBeInstanceOf(Date)
+  })
+
+  it('reads live tickets, so a cancelled booking or a rebooked passenger loses the old flight', async () => {
+    rawReturnsUpcomingFlights([])
+    await service.search({ q: '', type: 'all', page: 1, size: 20 })
+
+    // screening_check is append-only and keeps a flight after the booking is cancelled.
+    const { sql } = rawSqlAt()
+    expect(sql).toContain('FROM booking_coupon c JOIN flight f ON f.id = c.flight_id')
+    expect(sql).toContain("WHERE c.status IN ('held', 'confirmed')")
+    expect(sql).not.toContain('screening_check')
   })
 
   it('leaves out the flights that are not being flown', async () => {
@@ -474,7 +485,7 @@ function rawSqlAt(call = 0): { sql: string; values: unknown[] } {
  * passenger would be handed a flight that does not exist.
  */
 function isUpcomingFlightLookup(statement: string): boolean {
-  return statement.includes('screening_check')
+  return statement.includes('FROM booking_coupon')
 }
 
 /**

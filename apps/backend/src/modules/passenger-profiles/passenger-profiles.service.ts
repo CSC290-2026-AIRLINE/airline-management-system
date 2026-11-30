@@ -771,19 +771,11 @@ export class PassengerProfilesService {
   /**
    * The people who have a flight to check in for, in the order the list shows them.
    *
-   * **Where the flight comes from.** `screening_check` is the only foreign-key-backed link
-   * between a passenger and a flight in this schema: every check records the pair it was run
-   * against, and `flight_id` points at the flight the person was screened for. A ticket
-   * booking would answer this better, but Feature 3b's tables are not here yet —
-   * `product_order.booking_id` is an id held without a foreign key, and no code in this
-   * repository reads that table — so the screening history is what holds the link.
-   *
-   * That makes this a proxy, not a booking record: a passenger who has a booked flight but no
-   * screening history does not appear in the first half of the list. What would fix it is
-   * F3b's `booking` and `booking_passenger` tables, carrying `passenger_id` and `flight_id`;
-   * this statement is then replaced by a join on those, and nothing else in the ordering
-   * moves. `BookingsPort.listUpcomingPassengerFlights` is the module-level contract for the
-   * same thing, and it is a stub that returns nothing today.
+   * **Where the flight comes from.** Feature 3b's live tickets: a `booking_coupon` that is
+   * `held` or `confirmed` is one person on one flight. A cancelled or expired coupon drops out,
+   * so a cancelled booking or a passenger moved to another flight no longer shows the old
+   * flight. (`screening_check` was used before the booking tables existed; it is append-only
+   * and keeps a flight after the booking is cancelled, so it is not a booking record.)
    *
    * **Which flight is "upcoming".** `flight.dep_at` says whether the flight is still ahead of
    * us, and a flight that has been cancelled, departed or arrived is not one to check in for
@@ -799,9 +791,10 @@ export class PassengerProfilesService {
       text: `WITH earliest AS (
   SELECT DISTINCT ON (c.passenger_id)
          c.passenger_id, f.service_date, f.dep_at, f.flight_number
-    FROM screening_check c
+    FROM booking_coupon c
     JOIN flight f ON f.id = c.flight_id
-   WHERE f.dep_at >= ?
+   WHERE c.status IN ('held', 'confirmed')
+     AND f.dep_at >= ?
      AND f.status NOT IN ('cancelled', 'departed', 'arrived')
    ORDER BY c.passenger_id, f.service_date ASC, f.dep_at ASC, f.id ASC
 )
