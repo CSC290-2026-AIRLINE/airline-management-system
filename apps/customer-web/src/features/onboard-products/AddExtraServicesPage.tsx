@@ -26,7 +26,15 @@ import { Button } from '@customer-web/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@customer-web/components/ui/card'
 import { Skeleton } from '@customer-web/components/ui/skeleton'
 import { useAppAuth } from '../../auth/AuthProvider'
-import { fetchBooking, fetchProductOrdersForBooking, fetchShop, openOrderCheckout, placeOrder, reportPayment } from './api'
+import {
+  cancelProductOrder,
+  fetchBooking,
+  fetchProductOrdersForBooking,
+  fetchShop,
+  openOrderCheckout,
+  placeOrder,
+  reportPayment,
+} from './api'
 import { CabinInfoStrip } from './CabinInfoStrip'
 import { CategoryTabs } from './CategoryTabs'
 import { CountdownBanner } from './CountdownBanner'
@@ -291,7 +299,14 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
   const shop = catalogState.kind === 'ready' && catalogState.flightId === selectedFlightId ? catalogState : null
   const cutoffAt =
     shop?.cutoffAt || (selectedFlight ? (selectedFlight.cutoffAt ?? defaultCutoffFor(selectedFlight.scheduledDeparture)) : null)
-  const isOpen = Boolean(shop?.setting.preorderEnabled && shop.orderWindowOpen)
+  // The server's answer is only refreshed now and then, so also close the window live against the server's clock.
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 5_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const pastCutoff = Boolean(shop?.cutoffAt) && nowMs + (shop?.clockOffsetMs ?? 0) >= new Date(shop?.cutoffAt ?? 0).getTime()
+  const isOpen = Boolean(shop?.setting.preorderEnabled && shop.orderWindowOpen && !pastCutoff)
 
   const catalog: { kind: 'loading' | 'error' | 'ready'; products: Product[]; setting: CabinSetting | null; error: string | null } =
     catalogState.kind === 'ready' && catalogState.flightId === selectedFlightId
@@ -304,21 +319,26 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
 
   // Meals already ordered on this flight (active orders only), by passenger.
   const orderedMeals: Record<string, string> = {}
+  const orderedMealIds: Record<string, string> = {}
   for (const order of existingOrders) {
     if (order.flightId !== selectedFlightId) continue
     if (order.status !== 'confirmed' && order.status !== 'pending_payment') continue
     for (const line of order.lines) {
-      if (line.category === 'meal' && line.passengerId) orderedMeals[line.passengerId] = line.productName
+      if (line.category === 'meal' && line.passengerId) {
+        orderedMeals[line.passengerId] = line.productName
+        orderedMealIds[line.passengerId] = line.productId
+      }
     }
   }
   const selectedHasMeal = selectedPassengerId != null && orderedMeals[selectedPassengerId] != null
 
-  const selectedMealProductId = useMemo(() => {
+  const selectedMealProductId = (() => {
     if (!selectedPassengerId) return null
-    const lines = cart[selectedPassengerId] ?? []
-    const mealLine = lines.find((l) => l.category === 'meal')
+    // A meal already ordered shows as the ticked choice (the list is locked in that case).
+    if (orderedMealIds[selectedPassengerId]) return orderedMealIds[selectedPassengerId]
+    const mealLine = (cart[selectedPassengerId] ?? []).find((l) => l.category === 'meal')
     return mealLine ? mealLine.productId : DEFAULT_MEAL_PRODUCT_ID
-  }, [selectedPassengerId, cart])
+  })()
 
   const quantities = useMemo(() => {
     const m = new Map<string, number>()
@@ -458,6 +478,24 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
     (order) => order.flightId === selectedFlightId && order.status === 'pending_payment' && order.paymentId,
   )
   const paymentToContinue = checkoutPaymentId ?? resumablePayment?.paymentId ?? null
+
+  // An unpaid order from an earlier try holds stock and is what "Continue to payment" pays, so the cart is locked while
+  // it exists. Cancelling it releases the stock and lets the cart be changed and placed as a new order.
+  const [isCancellingPending, setIsCancellingPending] = useState(false)
+  async function cancelPendingOrder() {
+    if (!resumablePayment) return
+    setIsCancellingPending(true)
+    setAlert(null)
+    try {
+      const cancelled = await cancelProductOrder(resumablePayment.id, fetchWithAuth, readyBooking)
+      setExistingOrders((orders) => orders.map((o) => (o.id === cancelled.id ? cancelled : o)))
+      setCheckoutPaymentId(null)
+    } catch (error) {
+      setAlert(error instanceof Error ? error.message : 'Could not cancel the pending order')
+    } finally {
+      setIsCancellingPending(false)
+    }
+  }
 
   async function continuePayment() {
     if (!paymentToContinue) return
@@ -614,18 +652,35 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
             ) : products.length === 0 ? (
               <p className="px-6 pb-5 text-sm text-muted-foreground">No {tabLabel(activeTab).toLowerCase()} offered on this flight.</p>
             ) : (
-              <ProductList
-                products={products}
-                selectedMealProductId={selectedMealProductId}
-                quantities={quantities}
-                currency={shop?.currency ?? 'USD'}
-                onSelectMeal={handleSelectMeal}
-                onAddOne={handleAddOne}
-                onRemoveOne={handleRemoveOne}
-                disabled={
-                  !isOpen || pendingOrderId !== null || paymentFailed || orderConfirmed || (activeTab === 'meals' && selectedHasMeal)
-                }
-              />
+              <>
+                {activeTab === 'meals' && selectedHasMeal && selectedPassengerId ? (
+                  <div className="px-6">
+                    <Alert role="status">
+                      <AlertDescription className="col-start-2">
+                        {selectedPassenger?.firstName ?? 'This passenger'} already ordered {orderedMeals[selectedPassengerId]} for this
+                        flight. Cancel that order to choose a different meal.
+                      </AlertDescription>
+                    </Alert>
+                  </div>
+                ) : null}
+                <ProductList
+                  products={products}
+                  selectedMealProductId={selectedMealProductId}
+                  quantities={quantities}
+                  currency={shop?.currency ?? 'USD'}
+                  onSelectMeal={handleSelectMeal}
+                  onAddOne={handleAddOne}
+                  onRemoveOne={handleRemoveOne}
+                  disabled={
+                    !isOpen ||
+                    pendingOrderId !== null ||
+                    resumablePayment != null ||
+                    paymentFailed ||
+                    orderConfirmed ||
+                    (activeTab === 'meals' && selectedHasMeal)
+                  }
+                />
+              </>
             )}
           </Card>
         </div>
@@ -643,6 +698,8 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
             isResolvingF5={isResolvingF5}
             pendingOrderId={pendingOrderId ?? resumablePayment?.id ?? null}
             onContinuePayment={paymentToContinue ? continuePayment : undefined}
+            onCancelPending={resumablePayment ? cancelPendingOrder : undefined}
+            isCancellingPending={isCancellingPending}
             paymentFailed={paymentFailed}
             orderConfirmed={orderConfirmed}
             confirmedOrderId={confirmedOrderId}

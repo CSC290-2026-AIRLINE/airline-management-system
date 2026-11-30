@@ -32,6 +32,8 @@ interface Props {
   onPlaceOrder: () => void
   pendingOrderId: string | null
   onContinuePayment?: () => void
+  onCancelPending?: () => void
+  isCancellingPending?: boolean
   isResolvingF5: boolean
   onF5ReportsPaid: () => void
   onF5ReportsFailed: () => void
@@ -169,6 +171,7 @@ export function OrderSummary(props: Props) {
               <AlertDescription className="col-start-2 text-amber-800">
                 <span>
                   <strong className="font-semibold">Payment pending.</strong> Your stock is reserved.
+                  {props.onCancelPending ? ' Items cannot be changed until you pay or cancel this order.' : ''}
                 </span>
               </AlertDescription>
             </Alert>
@@ -192,6 +195,17 @@ export function OrderSummary(props: Props) {
                   F5 reports: failed
                 </Button>
               </>
+            ) : null}
+            {props.onCancelPending ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={props.onCancelPending}
+                disabled={props.isCancellingPending || props.isResolvingF5}
+                className="w-full"
+              >
+                {props.isCancellingPending ? 'Cancelling…' : 'Cancel pending order'}
+              </Button>
             ) : null}
           </>
         ) : (
