@@ -19,7 +19,7 @@ import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import { CargoStaffGuard } from './guards/cargo-staff.guard'
 import { CargoDeskService } from './cargo-desk.service'
 import { CargoOperationsService } from './cargo-operations.service'
-import { isIsoDate, ParseIsoDatePipe } from './cargo-input'
+import { isIsoDate, localDateStr, ParseIsoDatePipe } from './cargo-input'
 
 class AcceptanceDto {
   @IsNumber()
@@ -154,7 +154,7 @@ export class CargoDeskController {
     @Query('to', new ParseIsoDatePipe({ optional: true })) to?: string,
     @Query('route_id') routeId?: string,
   ) {
-    const today = new Date().toISOString().slice(0, 10)
+    const today = localDateStr(new Date(), 'Asia/Bangkok')
     return this.desk.listFlightsWithCargo(from || today, to || today, routeId && UUID_RE.test(routeId) ? routeId : undefined)
   }
 

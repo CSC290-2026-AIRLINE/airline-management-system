@@ -40,8 +40,9 @@ function fmtDuration(mins: number) {
   return m > 0 ? `${h} h ${m} m` : `${h} h`
 }
 
+/** Today in Bangkok, the day flight.service_date uses (not the UTC date, which lags until 07:00). */
 function todayStr() {
-  return new Date().toISOString().slice(0, 10)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date())
 }
 
 function plusDays(iso: string, n: number) {
