@@ -3878,6 +3878,10 @@ async function seedCrewRosteringFull(
     })
   }
 
+  // P-901..P-903 are written as fixed codes, so `pairing_code_seq` never handed them out. Move it past them, or Generate would
+  // one day propose P-901 again and every commit would fail on the unique code. GREATEST keeps a re-run from moving it back.
+  await prisma.$queryRaw`SELECT setval('pairing_code_seq', GREATEST((SELECT last_value FROM pairing_code_seq), 903))`
+
   return { completedPairingIds: [p1Id, p2Id], crewByEmp }
 }
 
