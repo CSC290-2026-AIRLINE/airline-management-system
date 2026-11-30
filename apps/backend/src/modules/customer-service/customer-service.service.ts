@@ -132,10 +132,15 @@ function dayMonthLabel(d: Date): string {
   return `${d.getUTCDate()} ${MONTHS_SHORT[d.getUTCMonth()]}`
 }
 
-/** Midnight UTC on the Monday of d's week. */
-function startOfUtcWeek(d: Date): Date {
-  const daysSinceMonday = (d.getUTCDay() + 6) % 7
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - daysSinceMonday * DAY_MS)
+/** Bangkok is UTC+7 all year (no daylight saving). */
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000
+
+/** 00:00 Bangkok time on the Monday of d's week in Bangkok, like every other F13 label. */
+function startOfBangkokWeek(d: Date): Date {
+  const local = new Date(d.getTime() + BANGKOK_OFFSET_MS) // its UTC fields read as Bangkok wall-clock time
+  const daysSinceMonday = (local.getUTCDay() + 6) % 7
+  const localMidnight = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate())
+  return new Date(localMidnight - daysSinceMonday * DAY_MS - BANGKOK_OFFSET_MS)
 }
 
 export interface StaffChartsResponse {
@@ -1168,13 +1173,13 @@ export class CustomerServiceService {
       .sort((a, b) => b.cases - a.cases)
       .slice(0, 5)
 
-    // The last WEEKS_IN_CHART weeks (Monday to Sunday, UTC) up to the current one, counted by opened_at.
-    const thisWeekStart = startOfUtcWeek(this.clock.now())
+    // The last WEEKS_IN_CHART weeks (Monday to Sunday, Bangkok time) up to the current one, counted by opened_at.
+    const thisWeekStart = startOfBangkokWeek(this.clock.now())
     const weeklyData = Array.from({ length: WEEKS_IN_CHART }, (_, i) => {
       const start = new Date(thisWeekStart.getTime() - (WEEKS_IN_CHART - 1 - i) * WEEK_MS)
       const end = start.getTime() + WEEK_MS
       const count = cases.filter((c) => c.opened_at.getTime() >= start.getTime() && c.opened_at.getTime() < end).length
-      return { week: dayMonthLabel(start), count, latest: i === WEEKS_IN_CHART - 1 }
+      return { week: dayMonth(start), count, latest: i === WEEKS_IN_CHART - 1 }
     })
 
     return {

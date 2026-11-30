@@ -887,7 +887,7 @@ describe('CustomerServiceService', () => {
     })
 
     it('counts cases into Monday-start weeks by opened_at and labels flights by their own date', async () => {
-      // NOW is Thursday 12 Nov 2026, so this week starts Monday 9 Nov.
+      // NOW is Thursday 12 Nov 2026, so this week starts Monday 9 Nov 00:00 Bangkok time (8 Nov 17:00 UTC).
       const flight = {
         id: 'f1',
         flight_number: 'FY308',
@@ -895,15 +895,17 @@ describe('CustomerServiceService', () => {
         route: { origin: 'BKK', destination: 'NRT' },
       }
       db.complaint_case.findMany.mockResolvedValue([
-        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-09T00:00:00Z') }), case_compensation: [], food_complaint: { flight } },
-        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-08T23:59:00Z') }), case_compensation: [], food_complaint: { flight } },
+        // Monday 9 Nov 00:00 and 03:00 Bangkok (still Sunday in UTC) count in this week; Sunday 23:59 Bangkok in the last.
+        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-08T17:00:00Z') }), case_compensation: [], food_complaint: { flight } },
+        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-08T20:00:00Z') }), case_compensation: [], food_complaint: { flight } },
+        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-08T16:59:00Z') }), case_compensation: [], food_complaint: { flight } },
       ])
       const charts = await service.getChartsForStaff(USER_ID)
       expect(charts.weeklyData.slice(-2)).toEqual([
         { week: '2 Nov', count: 1, latest: false },
-        { week: '9 Nov', count: 1, latest: true },
+        { week: '9 Nov', count: 2, latest: true },
       ])
-      expect(charts.topFlights).toEqual([{ flight: 'FY308', date: '3 Nov', route: 'BKK → NRT', type: 'Food', cases: 2 }])
+      expect(charts.topFlights).toEqual([{ flight: 'FY308', date: '3 Nov', route: 'BKK → NRT', type: 'Food', cases: 3 }])
     })
   })
 
