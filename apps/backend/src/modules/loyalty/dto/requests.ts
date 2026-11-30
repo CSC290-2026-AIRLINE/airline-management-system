@@ -188,7 +188,7 @@ export class UpdateAwardDto {
   milesCost?: number
 }
 
-/** `GET /staff/loyalty/awards?from=&to=`: flights departing in the window (default: yesterday to 90 days ahead). */
+/** `GET /staff/loyalty/awards?from=&to=&page=`: flights departing in the window (default: yesterday to 90 days ahead), 20 a page. */
 export class AwardFlightsQueryDto {
   @IsOptional()
   @IsDateString()
@@ -197,4 +197,10 @@ export class AwardFlightsQueryDto {
   @IsOptional()
   @IsDateString()
   to?: string
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number
 }

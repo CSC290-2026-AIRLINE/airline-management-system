@@ -55,6 +55,7 @@ function makeSvc(opts: { inventory?: AwardInventory | null; balance?: number } =
     flight: {
       findUnique: jest.fn().mockResolvedValue(flightRow()),
       findMany: jest.fn().mockResolvedValue([{ id: FLIGHT_ID, flight_number: 'FY 811', dep_at: DEP, status: 'scheduled' }]),
+      count: jest.fn().mockResolvedValue(0),
     },
     loyalty_award_release: {
       findUnique: jest.fn().mockResolvedValue({ miles_cost: 8000 }),
@@ -111,7 +112,9 @@ describe('LoyaltyAwardService', () => {
     it('shows released cabins as released / redeemed, the cabins on the aircraft, and the cutoff state', async () => {
       const { svc, db } = makeSvc()
       db.flight.findMany.mockResolvedValueOnce([flightRow(), flightRow({ id: 'f-late', dep_at: new Date('2026-11-09T02:00:00Z') })])
-      const [open, late] = await svc.listFlights()
+      const {
+        flights: [open, late],
+      } = await svc.listFlights()
       expect(open).toEqual({
         flightId: FLIGHT_ID,
         flightNumber: 'FY 811',
@@ -123,6 +126,18 @@ describe('LoyaltyAwardService', () => {
         returnedToCash: false,
       })
       expect(late.returnedToCash).toBe(true)
+    })
+
+    it('lists every flight in the range, 20 a page, with the total', async () => {
+      const { svc, db } = makeSvc()
+      db.flight.count.mockResolvedValueOnce(45)
+      db.flight.findMany.mockResolvedValueOnce([])
+      const from = new Date('2026-12-01T00:00:00Z')
+      const to = new Date('2027-03-31T23:59:59.999Z')
+      expect(await svc.listFlights(from, to, 3)).toEqual({ flights: [], page: 3, pageSize: 20, total: 45 })
+      const where = { dep_at: { gte: from, lte: to }, seat_inventory: { some: {} } }
+      expect(db.flight.count).toHaveBeenCalledWith({ where })
+      expect(db.flight.findMany).toHaveBeenCalledWith(expect.objectContaining({ where, skip: 40, take: 20 }))
     })
   })
 

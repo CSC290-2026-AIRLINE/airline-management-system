@@ -194,6 +194,14 @@ export interface AwardFlightDto {
   returnedToCash: boolean
 }
 
+/** `GET /staff/loyalty/awards`: one page of the flights in the date range, and how many there are in all. */
+export interface AwardFlightPageDto {
+  flights: AwardFlightDto[]
+  page: number
+  pageSize: number
+  total: number
+}
+
 /** `awardAvailability` (feature 3a): the miles price and award seats left for one flight and cabin. */
 export interface AwardAvailabilityDto {
   flightId: string

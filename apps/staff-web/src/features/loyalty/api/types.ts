@@ -71,6 +71,14 @@ export interface AwardFlight {
   returnedToCash: boolean // the cutoff passed: unredeemed seats went back to cash sale and the release is locked
 }
 
+// GET /staff/loyalty/awards: one page of the flights in the date range, and how many there are in all.
+export interface AwardFlightPage {
+  flights: AwardFlight[]
+  page: number
+  pageSize: number
+  total: number
+}
+
 export interface MemberListItem {
   id: string
   memberNumber: string
@@ -124,8 +132,8 @@ export interface StaffLoyaltyApi {
   updateTierBenefits(code: TierCode, benefits: TierBenefits): Promise<TierBenefits>
   setEarnMultiplier(fareClassId: string, multiplier: string): Promise<EarnRuleRow>
   updateSettings(settings: LoyaltySettings): Promise<LoyaltySettings>
-  /** Flights departing from `from` to `to`, both 'YYYY-MM-DD' and inclusive. */
-  getAwardFlights(from: string, to: string): Promise<AwardFlight[]>
+  /** Flights departing from `from` to `to`, both 'YYYY-MM-DD' and inclusive, 20 a page (`page` from 1). */
+  getAwardFlights(from: string, to: string, page: number): Promise<AwardFlightPage>
   saveRelease(flightId: string, cabin: CabinCode, released: number, milesCost: number): Promise<AwardFlight>
   searchMembers(query: string): Promise<MemberListItem[]>
   getMember(id: string): Promise<MemberDetail>
