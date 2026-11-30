@@ -86,7 +86,7 @@ describe('SetupCrewService.listCrew', () => {
     const people = ['a', 'b', 'c', 'd', 'e'].map((id) => member(id))
     const { service, db } = setup(people, [assignment('a', 'leg-1')])
 
-    const result = await service.listCrew({})
+    const result = await service.listCrew()
 
     expect(result.crew).toHaveLength(5)
     expect(db.crew.findMany).toHaveBeenCalledTimes(1)
@@ -97,7 +97,7 @@ describe('SetupCrewService.listCrew', () => {
   it('only counts flights that have already left in the window, not duties still to come', async () => {
     const { service, reads } = setup([member('a')], [])
 
-    await service.listCrew({})
+    await service.listCrew()
 
     const bounded = reads.filter((read) => read.where.pairing_leg.flight.dep_at.lte !== undefined)
     const upcoming = reads.filter((read) => read.where.pairing_leg.flight.dep_at.lte === undefined)
@@ -114,7 +114,7 @@ describe('SetupCrewService.listCrew', () => {
       [assignment('a', 'leg-1'), assignment('a', 'leg-2', '2026-09-18T09:00:00Z', '2026-09-18T11:30:00Z'), assignment('b', 'leg-3')],
     )
 
-    const { crew } = await service.listCrew({})
+    const { crew } = await service.listCrew()
     const byId = new Map(crew.map((row) => [row.id, row]))
 
     expect(byId.get('a')?.hours28d).toBe(9.5)
@@ -126,7 +126,7 @@ describe('SetupCrewService.listCrew', () => {
   it('prints each duty time on the clock of the airport it happens at', async () => {
     const { service } = setup([member('a')], [assignment('a', 'leg-1')])
 
-    const { crew } = await service.listCrew({})
+    const { crew } = await service.listCrew()
 
     expect(crew[0].upcomingDuties[0]).toMatchObject({ origin: 'BKK', departureLocal: '08:00', destination: 'XTK', arrivalLocal: '17:00' })
   })
@@ -137,7 +137,7 @@ describe('SetupCrewService.listCrew', () => {
     const flight = { ...delayed.pairing_leg.flight, scheduled_dep_at: new Date('2026-09-17T01:00:00Z') }
     const { service, reads } = setup([member('a')], [{ ...delayed, pairing_leg: { ...delayed.pairing_leg, flight } }])
 
-    const { crew } = await service.listCrew({})
+    const { crew } = await service.listCrew()
 
     expect(reads.every((read) => 'dep_at' in read.where.pairing_leg.flight)).toBe(true)
     expect(crew[0].upcomingDuties[0]).toMatchObject({ departureLocal: '12:00', arrivalLocal: '21:00' })
@@ -147,7 +147,7 @@ describe('SetupCrewService.listCrew', () => {
   it('answers with no duties and 0 hours for someone with none', async () => {
     const { service } = setup([member('a')], [])
 
-    const { crew } = await service.listCrew({})
+    const { crew } = await service.listCrew()
 
     expect(crew[0]).toMatchObject({ hours28d: 0, upcomingDuties: [] })
   })

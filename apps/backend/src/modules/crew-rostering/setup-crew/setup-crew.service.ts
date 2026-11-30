@@ -145,12 +145,6 @@ export interface LanguageOptionRow {
   label: string
 }
 
-export interface CrewListQuery {
-  search?: string
-  base?: string
-  role?: CrewRole
-}
-
 /** Shape of the row as it comes back from Prisma — kept private, never leaks out. */
 interface CrewDbRow {
   id: string
@@ -289,27 +283,17 @@ export class SetupCrewService {
   }
 
   /**
-   * The directory, filtered.
-   *
-   * `search` matches either name or employee number, case-insensitively. Filtering
-   * happens here rather than in the client so the metric cards can keep counting the
-   * whole roster — they are derived from the unfiltered set below, not from this list.
+   * The whole directory, with the metric cards' counts. The page filters by name, base and role on its own, so the
+   * cards keep counting the whole roster.
    */
-  async listCrew(query: CrewListQuery): Promise<CrewListResult> {
+  async listCrew(): Promise<CrewListResult> {
     const all = (await this.db.crew.findMany({
       where: { deleted_at: null },
       select: CREW_SELECT,
       orderBy: { last_name: 'asc' },
     })) as CrewDbRow[]
-    const term = query.search?.trim().toLowerCase() ?? ''
-    const matched = all.filter((row) => {
-      if (query.base && row.base_airport !== query.base) return false
-      if (query.role && row.role !== query.role) return false
-      if (!term) return true
-      return `${row.first_name} ${row.last_name}`.toLowerCase().includes(term) || row.employee_number.toLowerCase().includes(term)
-    })
 
-    const crew = await this.memberRows(matched)
+    const crew = await this.memberRows(all)
 
     const metrics: CrewMetricsRow = {
       totalCrew: all.length,
@@ -319,14 +303,6 @@ export class SetupCrewService {
     }
 
     return { crew, metrics, expiryWarningDays: await this.getExpiryWarningDays() }
-  }
-
-  /** One profile, certifications and upcoming duties included. */
-  async getCrew(crewId: string): Promise<CrewMemberRow> {
-    const row = await this.db.crew.findFirst({ where: { id: crewId, deleted_at: null }, select: CREW_SELECT })
-    if (!row) throw new NotFoundException(`Crew ${crewId} was not found`)
-
-    return (await this.memberRows([row]))[0]
   }
 
   /** The next free employee number, e.g. `EMP-2202`, for the create form to pre-fill. */

@@ -1,9 +1,9 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, UseFilters, UseGuards, UsePipes } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, UseFilters, UseGuards, UsePipes } from '@nestjs/common'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import { rosteringValidationPipe, uuidParam } from '@backend/modules/crew-rostering/dto/validation'
 import { RosteringExceptionFilter } from '@backend/modules/crew-rostering/rostering-error'
 import { StaffOnlyGuard } from '@backend/modules/crew-rostering/staff-only.guard'
-import { CertificationDto, CrewProfileDto, ListCrewQueryDto } from './dto/setup-crew.dto'
+import { CertificationDto, CrewProfileDto } from './dto/setup-crew.dto'
 import {
   SetupCrewService,
   type BaseOptionRow,
@@ -43,22 +43,13 @@ export class SetupCrewController {
   }
 
   @Get('crew')
-  async listCrew(@Query() query: ListCrewQueryDto): Promise<CrewListResult> {
-    return this.setupCrewService.listCrew(query)
+  async listCrew(): Promise<CrewListResult> {
+    return this.setupCrewService.listCrew()
   }
 
-  /**
-   * Declared before `:crewId` so the literal path wins — Nest matches handlers in
-   * declaration order, and `suggest-employee-no` would otherwise be read as an id.
-   */
   @Get('crew/suggest-employee-no')
   async suggestEmployeeNo(): Promise<{ employeeNo: string }> {
     return { employeeNo: await this.setupCrewService.suggestEmployeeNo() }
-  }
-
-  @Get('crew/:crewId')
-  async getCrew(@Param('crewId', uuidParam('crewId')) crewId: string): Promise<CrewMemberRow> {
-    return this.setupCrewService.getCrew(crewId)
   }
 
   @Post('crew')

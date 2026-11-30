@@ -6,7 +6,6 @@ import { StaffOnlyGuard } from '@backend/modules/crew-rostering/staff-only.guard
 import { CountryLanguageDto, CountryLimitDto, DefaultLimitsDto } from './dto/setup-rule.dto'
 import {
   SetupRuleService,
-  type CompanyRuleRow,
   type CountryLanguageRow,
   type CountryLimitRow,
   type CountryOptionRow,
@@ -34,19 +33,9 @@ export class SetupRuleController {
     return this.setupRuleService.getRuleSet()
   }
 
-  @Get('defaults')
-  async getDefaults(): Promise<DefaultLimitsRow> {
-    return this.setupRuleService.getDefaults()
-  }
-
   @Put('defaults')
   async updateDefaults(@Body() body: DefaultLimitsDto, @CurrentUser() user: { id: string }): Promise<DefaultLimitsRow> {
     return this.setupRuleService.updateDefaults(body, user?.id)
-  }
-
-  @Get('company-rules')
-  async listCompanyRules(): Promise<CompanyRuleRow[]> {
-    return (await this.setupRuleService.getRuleSet()).companyRules
   }
 
   @Get('countries')
@@ -57,11 +46,6 @@ export class SetupRuleController {
   @Get('languages')
   async listLanguages(): Promise<LanguageOptionRow[]> {
     return this.setupRuleService.listLanguages()
-  }
-
-  @Get('country-limits')
-  async listCountryLimits(): Promise<CountryLimitRow[]> {
-    return this.setupRuleService.listCountryLimits()
   }
 
   @Post('country-limits')
@@ -81,11 +65,6 @@ export class SetupRuleController {
   @Delete('country-limits/:countryCode')
   async deleteCountryLimit(@Param('countryCode') countryCode: string, @CurrentUser() user: { id: string }): Promise<void> {
     await this.setupRuleService.deleteCountryLimit(countryCode.trim(), user?.id)
-  }
-
-  @Get('country-languages')
-  async listCountryLanguages(): Promise<CountryLanguageRow[]> {
-    return this.setupRuleService.listCountryLanguages()
   }
 
   @Put('country-languages/:countryCode')

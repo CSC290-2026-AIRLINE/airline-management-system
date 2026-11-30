@@ -3,35 +3,12 @@ import { IsArray, IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, Matches } fro
 import {
   CREW_ROLES,
   type CertificationInput,
-  type CrewListQuery,
   type CrewProfileInput,
   type CrewRole,
 } from '@backend/modules/crew-rostering/setup-crew/setup-crew.service'
 import { BlankToNull, IsCalendarDate, LowerEach, Trim, TrimUpper } from '@backend/modules/crew-rostering/dto/validation'
 
 const ROLE_MESSAGE = `role must be one of ${CREW_ROLES.join(', ')}`
-
-/** `all` (the filter's "All" option) and blank both mean no filter. */
-const AllToUndefined = (): PropertyDecorator =>
-  Transform(({ value }) => (typeof value !== 'string' || value.trim() === '' || value === 'all' ? undefined : value.trim()))
-
-/** `GET crew?search=&base=&role=`. Every filter is optional. */
-export class ListCrewQueryDto implements CrewListQuery {
-  @IsOptional()
-  @AllToUndefined()
-  @IsString()
-  search?: string
-
-  @IsOptional()
-  @AllToUndefined()
-  @IsString()
-  base?: string
-
-  @IsOptional()
-  @AllToUndefined()
-  @IsIn(CREW_ROLES, { message: ROLE_MESSAGE })
-  role?: CrewRole
-}
 
 /** The whole crew profile form, for create and for update. */
 export class CrewProfileDto implements CrewProfileInput {

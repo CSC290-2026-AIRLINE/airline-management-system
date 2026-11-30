@@ -2,7 +2,7 @@ import { BadRequestException, type ArgumentMetadata } from '@nestjs/common'
 import { AutoAssignDto, AutoAssignQueryDto } from '@backend/modules/crew-rostering/assign-crew/dto/assign-crew.dto'
 import { CommitPairingsDto, SaveLegsDto } from '@backend/modules/crew-rostering/build-pairing/dto/build-pairing.dto'
 import { OverrideDto, SickCallDto } from '@backend/modules/crew-rostering/fix-publish/dto/fix-publish.dto'
-import { CertificationDto, CrewProfileDto, ListCrewQueryDto } from '@backend/modules/crew-rostering/setup-crew/dto/setup-crew.dto'
+import { CertificationDto, CrewProfileDto } from '@backend/modules/crew-rostering/setup-crew/dto/setup-crew.dto'
 import { CountryLanguageDto, DefaultLimitsDto } from '@backend/modules/crew-rostering/setup-rule/dto/setup-rule.dto'
 import { rosteringValidationPipe, uuidParam } from './validation'
 import { WindowQueryDto } from './window-query.dto'
@@ -87,17 +87,6 @@ describe('CrewProfileDto', () => {
 
   it('refuses a body that is not an object', async () => {
     await expect(validate(CrewProfileDto, 'text')).rejects.toBeInstanceOf(BadRequestException)
-  })
-})
-
-describe('ListCrewQueryDto', () => {
-  it('reads "all" and blank as no filter', async () => {
-    const query = await validate(ListCrewQueryDto, { search: '  ', base: 'all', role: 'all' }, 'query')
-    expect(query).toMatchObject({ search: undefined, base: undefined, role: undefined })
-  })
-
-  it('refuses an unknown role', async () => {
-    await expect(validate(ListCrewQueryDto, { role: 'pilot' }, 'query')).rejects.toBeInstanceOf(BadRequestException)
   })
 })
 
