@@ -708,7 +708,12 @@ export class FixPublishService {
     const actor = await this.audit.resolveActor(actorUserId)
     await this.db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM roster_run WHERE id = ${rosterRunId}::uuid FOR UPDATE`
-      await tx.pairing_leg_assignment.update({ where: { id: row.id }, data: { unassigned_at: this.clock.now(), reason: input.reason } })
+      // Re-read under the lock: an auto-assign may have replaced the row, or another sick call may have taken the person off already.
+      const { count } = await tx.pairing_leg_assignment.updateMany({
+        where: { id: row.id, unassigned_at: null },
+        data: { unassigned_at: this.clock.now(), reason: input.reason },
+      })
+      if (count === 0) throw new ConflictException(`${name} is no longer on ${flightNumber}: the roster changed. Reload and try again.`)
       await this.writeAudit(tx, actor, {
         action: 'update',
         entityType: 'pairing_leg_assignment',

@@ -527,8 +527,8 @@ describe('FixPublishService.moveToNextRound', () => {
 describe('FixPublishService.raiseSickCall', () => {
   const NOW = new Date('2026-11-21T00:00:00Z')
 
-  function sickCallSetup(depAt: Date) {
-    const tx = { $queryRaw: jest.fn(), pairing_leg_assignment: { update: jest.fn() } }
+  function sickCallSetup(depAt: Date, updated = 1) {
+    const tx = { $queryRaw: jest.fn(), pairing_leg_assignment: { updateMany: jest.fn().mockResolvedValue({ count: updated }) } }
     const db = {
       pairing_leg_assignment: {
         findFirst: jest.fn().mockResolvedValue({
@@ -555,17 +555,27 @@ describe('FixPublishService.raiseSickCall', () => {
     const { service, tx } = sickCallSetup(new Date('2026-11-02T12:30:00Z'))
 
     await expect(service.raiseSickCall(RUN, input, 'user-1')).rejects.toThrow('FD210 has already departed')
-    expect(tx.pairing_leg_assignment.update).not.toHaveBeenCalled()
+    expect(tx.pairing_leg_assignment.updateMany).not.toHaveBeenCalled()
   })
 
   it('takes the person off a leg that has not left yet', async () => {
     const { service, tx } = sickCallSetup(new Date('2026-11-22T12:30:00Z'))
 
     await service.raiseSickCall(RUN, input, 'user-1')
-    expect(tx.pairing_leg_assignment.update).toHaveBeenCalledWith({
-      where: { id: 'a-1' },
+    expect(tx.pairing_leg_assignment.updateMany).toHaveBeenCalledWith({
+      where: { id: 'a-1', unassigned_at: null },
       data: expect.objectContaining({ reason: 'Sick' }),
     })
+  })
+
+  it('answers 409 and writes no audit row when the assignment changed before the lock was taken', async () => {
+    const { service } = sickCallSetup(new Date('2026-11-22T12:30:00Z'), 0)
+    const writeAudit = jest.spyOn(service as unknown as { writeAudit: () => Promise<void> }, 'writeAudit')
+    const check = jest.spyOn(service, 'check')
+
+    await expect(service.raiseSickCall(RUN, input, 'user-1')).rejects.toBeInstanceOf(ConflictException)
+    expect(writeAudit).not.toHaveBeenCalled()
+    expect(check).not.toHaveBeenCalled()
   })
 })
 
