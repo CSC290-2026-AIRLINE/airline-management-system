@@ -1,4 +1,5 @@
-import { IsBoolean, IsNotEmpty, IsNumber, IsOptional, IsString, Min, Validate, ValidatorConstraint } from 'class-validator'
+import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min, Validate, ValidatorConstraint } from 'class-validator'
+import { HANDLING_CLASSES } from './create-commodity-type.dto'
 import type { ValidatorConstraintInterface, ValidationArguments } from 'class-validator'
 
 @ValidatorConstraint({ name: 'weightRange', async: false })
@@ -31,8 +32,7 @@ export class UpdateCommodityTypeDto {
   code?: string
 
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(HANDLING_CLASSES)
   handling_class?: string
 
   @IsOptional()

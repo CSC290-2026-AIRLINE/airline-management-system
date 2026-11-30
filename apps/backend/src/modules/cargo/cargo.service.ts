@@ -37,7 +37,11 @@ export class CargoService {
   }
 
   async updateCommodityType(id: string, dto: UpdateCommodityTypeDto) {
-    await this.requireCommodityType(id)
+    const current = await this.requireCommodityType(id)
+    // Bookings carry their type's handling class under a foreign key, so a type in use keeps its class.
+    if (dto.handling_class != null && dto.handling_class !== current.handling_class) {
+      if (await this.db.cargo_booking.count({ where: { commodity_type_id: id } })) throw handlingClassInUse()
+    }
 
     try {
       return await this.db.cargo_commodity_type.update({
@@ -60,6 +64,8 @@ export class CargoService {
       if (isPrismaUniqueViolation(err)) {
         throw new ConflictException({ error: { code: 'DUPLICATE', message: 'A commodity type with this code already exists' } })
       }
+      // A booking made since the check above.
+      if (isForeignKeyViolation(err)) throw handlingClassInUse()
       throw err
     }
   }
@@ -145,6 +151,19 @@ export class CargoService {
 
 function isPrismaUniqueViolation(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && (err as { code: string }).code === 'P2002'
+}
+
+function isForeignKeyViolation(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'code' in err && (err as { code: string }).code === 'P2003'
+}
+
+function handlingClassInUse() {
+  return new ConflictException({
+    error: {
+      code: 'HANDLING_CLASS_IN_USE',
+      message: 'This commodity type has bookings, so its handling class cannot change. Add a new commodity type instead.',
+    },
+  })
 }
 
 function isRecordNotFound(err: unknown): boolean {

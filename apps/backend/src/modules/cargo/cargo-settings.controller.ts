@@ -1,19 +1,18 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common'
 import { CargoStaffGuard } from './guards/cargo-staff.guard'
-import { IsNotEmpty, IsString } from 'class-validator'
+import { IsIn, IsNotEmpty, IsString } from 'class-validator'
 import { CargoOperationsService } from './cargo-operations.service'
 import { CargoSettingsService } from './cargo-settings.service'
+import { HANDLING_CLASSES } from './dto/create-commodity-type.dto'
 import { CreateProhibitedItemDto } from './dto/create-prohibited-item.dto'
 import { UpdateProhibitedItemDto } from './dto/update-prohibited-item.dto'
 import { UpdateSettingsDto } from './dto/update-settings.dto'
 
 class CreateHandlingConflictDto {
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(HANDLING_CLASSES)
   handling_class_a!: string
 
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(HANDLING_CLASSES)
   handling_class_b!: string
 
   @IsString()

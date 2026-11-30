@@ -1,5 +1,8 @@
-import { IsBoolean, IsNotEmpty, IsNumber, IsOptional, IsString, Min, Validate, ValidatorConstraint } from 'class-validator'
+import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min, Validate, ValidatorConstraint } from 'class-validator'
 import type { ValidatorConstraintInterface, ValidationArguments } from 'class-validator'
+
+/** The handling classes the database CHECK constraints accept. */
+export const HANDLING_CLASSES = ['general', 'perishable', 'dangerous', 'live_animal'] as const
 
 @ValidatorConstraint({ name: 'weightRange', async: false })
 class WeightRangeConstraint implements ValidatorConstraintInterface {
@@ -28,8 +31,7 @@ export class CreateCommodityTypeDto {
   @IsNotEmpty()
   code: string
 
-  @IsString()
-  @IsNotEmpty()
+  @IsIn(HANDLING_CLASSES)
   handling_class: string
 
   @IsNumber()
