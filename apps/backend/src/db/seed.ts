@@ -11,6 +11,7 @@ import { F13_SCREENS } from '@backend/modules/customer-service/customer-service.
 import { F11_SCREENS } from '@backend/modules/loyalty/screens'
 import { F5_SCREENS } from '@backend/modules/payments-checkout/guards/f5-screens'
 import { F04_SCREENS } from '@backend/modules/pricing/pricing.screens'
+import { FinanceSummaryService } from '@backend/modules/pricing/finance/summary/finance-summary.service'
 import { SEAT_FEE_TYPE } from '@backend/modules/checkin-boarding/providers/providers'
 import { DEMO_FLIGHTS, DEMO_LAYOUT, DEMO_PASSENGERS, demoDepartures } from '@backend/modules/checkin-boarding/providers/demo-data'
 import type { DemoFlight } from '@backend/modules/checkin-boarding/providers/demo-data'
@@ -2447,35 +2448,15 @@ async function seedPricingCatalogAndFinance(
     })
   }
 
-  // Finance monthly summaries (last 4 months, exact CHECK: profit = rev - pass_through - refund - costs)
-  const monthlySummaries = [
-    { m: 3, rev: 4850000, pt: 620000, ref: 115000, maint: 780000, staff: 1320000, cat: 310000, other: 280000 },
-    { m: 2, rev: 5120000, pt: 655000, ref: 98000, maint: 690000, staff: 1350000, cat: 335000, other: 295000 },
-    { m: 1, rev: 5490000, pt: 702000, ref: 142000, maint: 840000, staff: 1380000, cat: 360000, other: 310000 },
-    { m: 0, rev: 3920000, pt: 495000, ref: 86000, maint: 540000, staff: 1150000, cat: 270000, other: 215000 },
-  ]
-  for (const s of monthlySummaries) {
-    const month = monthStart(s.m)
-    const profit = s.rev - s.pt - s.ref - s.maint - s.staff - s.cat - s.other
-    await prisma.finance_monthly_summary.upsert({
-      where: { month },
-      update: {},
-      create: {
-        month,
-        revenue_amount: s.rev,
-        pass_through_amount: s.pt,
-        refund_amount: s.ref,
-        maintenance_cost: s.maint,
-        staff_cost: s.staff,
-        catering_cost: s.cat,
-        other_cost: s.other,
-        profit_amount: profit,
-        computed_at: NOW,
-      },
-    })
-  }
-
   return { fareClassByCode, promoByCode, quoteByKey }
+}
+
+// Finance monthly summaries for the last 4 months, computed by the same service as the staff "Recompute" button, so they
+// match the seeded expenses and Feature 5's finance postings. Call it after every seed step that writes either. Recompute
+// overwrites each month's row, so a re-seed gives the same figures.
+async function seedFinanceMonthlySummaries() {
+  const summaries = new FinanceSummaryService(prisma as unknown as ConstructorParameters<typeof FinanceSummaryService>[0])
+  await summaries.recomputeRange(monthStart(3).toISOString().slice(0, 7), monthStart(0).toISOString().slice(0, 7))
 }
 
 // ── F6 Reference Setup ───────────────────────────────────────────────────────────────────────────────────────
@@ -9255,6 +9236,9 @@ async function main() {
 
   // F5 & F12 Orders: Vouchers, Payments, Refunds, Receipts, Finance Postings, Crew Pay & F12 Customer Orders
   await seedFeature5PaymentsAndF12Orders(customers, bundles, checkedBagIds, cargoMap, f13Refs, auditRefs, f8Refs, staffByRole)
+
+  // F4: Finance Monthly Summaries, computed from the expenses and F5 postings seeded above
+  await seedFinanceMonthlySummaries()
 
   // F11: Loyalty Members, Award Releases, Transactions, Benefit Uses & Travel Insurance
   await seedFeature11Loyalty(
