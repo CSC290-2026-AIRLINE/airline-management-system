@@ -6835,6 +6835,12 @@ async function seedFeature11Loyalty(
       create: { flight_id: ar.flight.id, cabin: ar.cabin, miles_cost: ar.miles_cost, released_by_staff_id: loyaltyStaffId },
     })
   }
+  // A cabin's award seats and its miles price are one release (F11 writes both together). The flight seeds set award_limit
+  // on every cabin, so give the seats of cabins without a release back to cash sale: miles cannot buy them anyway.
+  await prisma.seat_inventory.updateMany({
+    where: { award_limit: { gt: 0 }, award_held_count: 0, award_sold_count: 0, loyalty_award_release: { is: null } },
+    data: { award_limit: 0 },
+  })
 
   // Loyalty members (MUST start with miles_balance = 0; ledger trigger updates miles_balance!)
   const memberSpecs = [
