@@ -92,6 +92,10 @@ export class FixtureBookings implements BookingProvider {
     return BOOKINGS.find((b) => b.bookingPassengerId === id && b.flightId === flightId) ?? null
   }
 
+  async byCoupons(coupons: { bookingPassengerId: string; flightId: string }[]): Promise<BookingPassenger[]> {
+    return BOOKINGS.filter((b) => coupons.some((c) => c.bookingPassengerId === b.bookingPassengerId && c.flightId === b.flightId))
+  }
+
   async listByFlight(flightId: string): Promise<BookingPassenger[]> {
     return BOOKINGS.filter((b) => b.flightId === flightId)
   }

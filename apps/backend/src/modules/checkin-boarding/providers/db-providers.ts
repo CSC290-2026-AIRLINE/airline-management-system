@@ -153,6 +153,21 @@ export class DbBookings implements BookingProvider {
     return row ? toBookingPassenger(row) : null
   }
 
+  async byCoupons(coupons: { bookingPassengerId: string; flightId: string }[]): Promise<BookingPassenger[]> {
+    if (coupons.length === 0) return []
+    const rows = await this.db.booking_coupon.findMany({
+      where: {
+        booking_passenger_id: { in: [...new Set(coupons.map((c) => c.bookingPassengerId))] },
+        flight_id: { in: [...new Set(coupons.map((c) => c.flightId))] },
+      },
+      include: COUPON_INCLUDE,
+      orderBy: { created_at: 'asc' },
+    })
+    // The two lists also match a passenger of one flight on another flight of the list: only the asked pairs stay.
+    const wanted = new Set(coupons.map((c) => `${c.bookingPassengerId}:${c.flightId}`))
+    return rows.map(toBookingPassenger).filter((b) => wanted.has(`${b.bookingPassengerId}:${b.flightId}`))
+  }
+
   async listByFlight(flightId: string): Promise<BookingPassenger[]> {
     const rows = await this.db.booking_coupon.findMany({
       where: { flight_id: flightId },

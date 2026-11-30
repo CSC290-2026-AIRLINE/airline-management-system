@@ -9,7 +9,7 @@ import type {
 import { invalidState, notFound, validation } from '../errors'
 import { CLOCK } from '../providers/providers'
 import type { ClockProvider } from '../providers/providers'
-import type { CheckInRepository } from './checkin-repository'
+import type { CheckInRepository, CheckInSearch } from './checkin-repository'
 import type {
   BoardingEventRecord,
   BoardingPassRecord,
@@ -121,16 +121,17 @@ export class PrismaCheckInRepository implements CheckInRepository {
    * The check-ins of a flight. The pnr belongs to the booking and the name to the passenger, so both are read
    * through the relations: the coupon of the check-in carries the booking, the check-in carries the passenger.
    */
-  async searchCheckIns(query: { flightId?: string; pnr?: string; name?: string }): Promise<CheckInRecord[]> {
+  async searchCheckIns(query: CheckInSearch): Promise<CheckInRecord[]> {
     // The flight ids of the database are UUIDs: anything else would fail inside Postgres and answer 500.
     if (query.flightId && !UUID.test(query.flightId)) throw validation('flightId must be a flight id', { field: 'flightId' })
     return (await this.db.check_in.findMany({ where: this.searchWhere(query), orderBy: { created_at: 'asc' } })).map(toCheckInRecord)
   }
 
   /** The counter searches a flight, a booking ref or a name; every word of the name has to be in the passenger. */
-  private searchWhere(query: { flightId?: string; pnr?: string; name?: string }): check_inWhereInput {
+  private searchWhere(query: CheckInSearch): check_inWhereInput {
     const where: check_inWhereInput = {}
     if (query.flightId) where.flight_id = query.flightId
+    else if (query.flightIds) where.flight_id = { in: query.flightIds }
     if (query.pnr) {
       where.booking_coupon = {
         booking_passenger: { booking: { booking_reference: { contains: query.pnr, mode: 'insensitive' } } },

@@ -686,6 +686,17 @@ describe('CounterService lookups', () => {
     expect(byName.map((row) => row.passengerName)).toEqual(['Pim Saetang'])
   })
 
+  it('with nothing to search for, the list is the check-ins of the working window, bookings read in one go', async () => {
+    const { counter, clock } = build()
+    const batch = jest.spyOn(FixtureBookings.prototype, 'byCoupons')
+    const today = await counter.search(staff, {})
+    expect(today.length).toBeGreaterThan(0)
+    expect(batch).toHaveBeenCalledTimes(1)
+    // Two days later both demo flights have long left: their passengers are off the counter and the issue list.
+    clock.set(new Date('2026-11-13T01:00:00.000Z'))
+    expect(await counter.search(staff, {})).toEqual([])
+  })
+
   it('a flight number searches the flight of that number that leaves next, not an older one', async () => {
     const { counter, clock } = build()
     const fy204 = FLIGHTS.find((flight) => flight.id === 'flt-fy204')!

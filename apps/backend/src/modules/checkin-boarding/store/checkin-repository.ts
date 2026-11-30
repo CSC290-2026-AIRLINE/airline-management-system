@@ -19,6 +19,14 @@ import type {
   UpsertCarryOnCheckInput,
 } from './checkin-store'
 
+/** The counter's search: one flight, or the flights of the working window, a booking ref (part of it) or a name. */
+export interface CheckInSearch {
+  flightId?: string
+  flightIds?: string[]
+  pnr?: string
+  name?: string
+}
+
 /** The token the services inject: the in-memory store today, the Prisma repository after the migration lands. */
 export const CHECKIN_REPOSITORY = Symbol('CHECKIN_REPOSITORY')
 
@@ -36,7 +44,7 @@ export interface CheckInRepository {
   listCheckIns(): Promise<CheckInRecord[]>
   listCheckInsByFlight(flightId: string): Promise<CheckInRecord[]>
   /** The check-ins of a flight; the pnr and the name are the booking's, the service filters those. */
-  searchCheckIns(query: { flightId?: string; pnr?: string; name?: string }): Promise<CheckInRecord[]>
+  searchCheckIns(query: CheckInSearch): Promise<CheckInRecord[]>
 
   createDocument(input: CreateDocumentInput): Promise<TravelDocumentRecord>
   getDocument(id: string): Promise<TravelDocumentRecord | null>

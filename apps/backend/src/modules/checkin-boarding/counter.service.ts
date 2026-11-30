@@ -74,7 +74,8 @@ export class CounterService {
 
   /**
    * The passenger list of the counter. A search (a flight, a booking ref or a name) lists the booked passengers,
-   * also the ones who have not started a check-in; with nothing to search for the list is every check-in.
+   * also the ones who have not started a check-in; with nothing to search for the list is every check-in of the
+   * working window (the flights of the last hours and the next day).
    * A flight number stands for the flight of that number the counter works with now (see `flightIdOf`).
    */
   async search(
@@ -88,13 +89,12 @@ export class CounterService {
       if (!flightId) return []
       query.flightId = flightId
     }
-    const found = await this.store.searchCheckIns(query)
     const searching = Boolean(query.flightId || query.pnr?.trim() || query.name?.trim())
+    // With nothing to search for, the list is the check-ins of the flights the counter works with now, not every one ever.
+    const found = await this.store.searchCheckIns(searching ? query : { flightIds: await this.workingFlightIds() })
     const booked = searching
       ? await this.bookings.search(query)
-      : (await Promise.all(found.map((r) => this.bookings.byBookingPassengerId(r.booking_passenger_id, r.flight_id)))).filter(
-          (b) => b !== null,
-        )
+      : await this.bookings.byCoupons(found.map((r) => ({ bookingPassengerId: r.booking_passenger_id, flightId: r.flight_id })))
     const bookingOf = new Map(booked.map((b) => [couponKey(b.bookingPassengerId, b.flightId), b]))
     // One read per table for the whole list, not one per passenger or per flight: a full flight is a few hundred rows.
     const flightIds = [...new Set(booked.map((b) => b.flightId))]
@@ -134,6 +134,12 @@ export class CounterService {
       if (!booking.cancelled && !started.has(couponKey(booking.bookingPassengerId, booking.flightId))) rows.push(rowOf(booking, null))
     }
     return rows
+  }
+
+  /** The flights of the working window: the ones that left in the last hours and the ones of the next day. */
+  private async workingFlightIds(): Promise<string[]> {
+    const { from, to } = workingWindow(this.clock.now(), await this.settings.window())
+    return (await this.flights.departingBetween(from, to)).map((flight) => flight.id)
   }
 
   /**

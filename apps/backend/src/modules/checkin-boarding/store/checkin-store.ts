@@ -8,7 +8,7 @@ import { BOOKINGS, GATES, PROFILES, SEEDED_DOC_EXPIRY, SEEDED_PASSES } from '../
 import { CLOCK } from '../providers/providers'
 import type { ClockProvider } from '../providers/providers'
 import { newCheckInId } from '../reference'
-import type { CheckInRepository } from './checkin-repository'
+import type { CheckInRepository, CheckInSearch } from './checkin-repository'
 
 export interface CheckInRecord {
   id: string
@@ -313,8 +313,10 @@ export class CheckInStore implements CheckInRepository {
    * The check-ins of a flight. The pnr and the name belong to the booking, so this store filters the flight only
    * and the service filters the pnr and the name.
    */
-  async searchCheckIns(query: { flightId?: string; pnr?: string; name?: string }): Promise<CheckInRecord[]> {
-    return [...this.checkIns.values()].filter((c) => !query.flightId || c.flight_id === query.flightId)
+  async searchCheckIns(query: CheckInSearch): Promise<CheckInRecord[]> {
+    return [...this.checkIns.values()].filter(
+      (c) => (!query.flightId || c.flight_id === query.flightId) && (!query.flightIds || query.flightIds.includes(c.flight_id)),
+    )
   }
 
   async createDocument(input: CreateDocumentInput): Promise<TravelDocumentRecord> {

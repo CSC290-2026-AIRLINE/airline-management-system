@@ -89,6 +89,21 @@ describe('DbBookings', () => {
     )
   })
 
+  it('reads several coupons in one query and keeps only the pairs asked for', async () => {
+    // bp-1 is on both flights, but only its FY 204 coupon was asked for.
+    const other = couponRow({ id: 'bc-2', flight_id: 'flt-fy318' })
+    const db = { booking_coupon: { findMany: jest.fn().mockResolvedValue([couponRow(), other]), findFirst: jest.fn() } }
+    const coupons = [
+      { bookingPassengerId: 'bp-1', flightId: 'flt-fy204' },
+      { bookingPassengerId: 'bp-2', flightId: 'flt-fy318' },
+    ]
+    const out = await new DbBookings(db as unknown as DbService).byCoupons(coupons)
+    expect(out.map((b) => `${b.bookingPassengerId}:${b.flightId}`)).toEqual(['bp-1:flt-fy204'])
+    expect(db.booking_coupon.findMany).toHaveBeenCalledTimes(1)
+    await expect(new DbBookings(db as unknown as DbService).byCoupons([])).resolves.toEqual([])
+    expect(db.booking_coupon.findMany).toHaveBeenCalledTimes(1)
+  })
+
   it('a booking whose customer has no Clerk account has no owner', async () => {
     const seeded = couponRow()
     seeded.booking_passenger.booking.customer = { user_id: 'u-1', user: { clerk_user_id: null } }

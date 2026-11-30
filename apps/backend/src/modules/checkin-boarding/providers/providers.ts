@@ -86,6 +86,8 @@ export interface BookingProvider {
   findByPnrAndLastName(pnr: string, lastName: string): Promise<BookingPassenger[]>
   /** The coupon of a booking passenger on one flight: a return trip has one per flight. */
   byBookingPassengerId(id: string, flightId: string): Promise<BookingPassenger | null>
+  /** Several coupons in one read; a coupon that is not there is left out. */
+  byCoupons(coupons: { bookingPassengerId: string; flightId: string }[]): Promise<BookingPassenger[]>
   listByFlight(flightId: string): Promise<BookingPassenger[]>
   /** The counter's search: the coupons of a flight, of a booking ref (part of it) or of a name (every word of it). */
   search(query: { flightId?: string; pnr?: string; name?: string }): Promise<BookingPassenger[]>
