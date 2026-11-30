@@ -1,4 +1,4 @@
-import { periodOf, seriesByPeriod } from './bi-period'
+import { bangkokDate, periodOf, seriesByPeriod } from './bi-period'
 import { emptySums } from './bi-rates'
 import type { BiDailyMetric } from './dto/bi-dashboards.types'
 
@@ -49,5 +49,12 @@ describe('seriesByPeriod', () => {
     const series = seriesByPeriod([day('2026-11-09', {}), day('2026-11-02', {})], 'day', 'after_refunds')
 
     expect(series.map((s) => s.period)).toEqual(['2026-11-02', '2026-11-09'])
+  })
+})
+
+describe('bangkokDate', () => {
+  it('turns the date at Bangkok midnight, 17:00 UTC the day before', () => {
+    expect(bangkokDate(new Date('2026-11-30T16:59:59Z'))).toBe('2026-11-30')
+    expect(bangkokDate(new Date('2026-11-30T17:00:00Z'))).toBe('2026-12-01')
   })
 })

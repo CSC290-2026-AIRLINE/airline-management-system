@@ -2,6 +2,7 @@ import { ConflictException, Injectable, InternalServerErrorException, Logger, On
 import type { Prisma } from '@backend/db/generated/prisma/client'
 import { DbService } from '@backend/db/db.service'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
+import { bangkokDate } from './bi-period'
 import type { BiRunSummary, BiRunTrigger } from './dto/bi-dashboards.types'
 
 const RUN_IN_PROGRESS_INDEX = 'bi_etl_run_one_running_uq'
@@ -106,8 +107,9 @@ export class BiEtlService implements OnModuleInit {
   }
 
   private async rebuild(tx: Prisma.TransactionClient, dataAsOf: Date): Promise<number> {
-    // The simulation-clock date as UTC, the same "today" feature 9 uses for its status periods.
-    const dataAsOfDate = dataAsOf.toISOString().slice(0, 10)
+    // The simulation-clock date in Bangkok, the same "today" feature 9 uses for its status periods. The UTC date would
+    // still be yesterday at the nightly run (02:00 Bangkok).
+    const dataAsOfDate = bangkokDate(dataAsOf)
 
     // Children first, so no foreign key is broken mid-rebuild.
     await tx.$executeRaw`DELETE FROM bi_metric_day`

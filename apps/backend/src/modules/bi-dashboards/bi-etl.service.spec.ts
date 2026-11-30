@@ -136,13 +136,13 @@ describe('BiEtlService', () => {
       expect(flight).toContain("SELECT CASE WHEN f.status IN ('scheduled', 'delayed', 'cancelled') THEN NULL ELSE COALESCE(")
     })
 
-    it('cuts downtime off at the run date as UTC, the same "today" as feature 9', async () => {
-      // 23:30 UTC is already the next day in Bangkok; feature 9 still counts it as the UTC date.
-      const statements = await rebuildStatements(new Date('2026-11-07T23:30:00Z'))
+    it('cuts downtime off at the run date in Bangkok, the same "today" as feature 9', async () => {
+      // The nightly run: 19:00 UTC on the 9th is 02:00 on the 10th in Bangkok.
+      const statements = await rebuildStatements(new Date('2026-03-09T19:00:00Z'))
 
       const downtime = statements[indexOf(statements, 'INSERT INTO bi_aircraft_downtime')]
       expect(downtime.sql).toContain("WHEN m.status IN ('planned', 'in_progress')")
-      expect(downtime.values).toEqual(['2026-11-07', '2026-11-07', '2026-11-07', '2026-11-07'])
+      expect(downtime.values).toEqual(['2026-03-10', '2026-03-10', '2026-03-10', '2026-03-10'])
     })
 
     it('copies maintenance booked ahead with its planned dates, so it shows before it starts', async () => {

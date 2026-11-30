@@ -2,6 +2,14 @@ import { computeKpis, sumMetrics } from './bi-rates'
 import type { BiDailyMetric, BiKpis, BiMetricSums } from './dto/bi-dashboards.types'
 import { PERIOD_GROUPS, type PeriodGroup, type RevenueMode } from './dto/bi-options'
 
+// en-CA writes a date as yyyy-mm-dd.
+const BANGKOK_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' })
+
+/** The calendar date in Bangkok (UTC+7, no daylight saving) as `YYYY-MM-DD`, the airline's "today". */
+export function bangkokDate(at: Date): string {
+  return BANGKOK_DATE.format(at)
+}
+
 /**
  * The period a `YYYY-MM-DD` date belongs to. Weeks start on Monday (ISO), and months are named by their first day, so
  * the period is itself a date and sorts correctly.
