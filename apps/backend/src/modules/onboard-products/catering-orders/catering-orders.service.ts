@@ -178,7 +178,10 @@ export class CateringOrdersService {
     const passengers = await this.passengerSummary(flights.map((f) => f.id))
     // A flight with no order yet needs its real cutoff (departure minus the shortest cabin window), not the
     // departure. The windows are resolved for every such flight in one query.
-    const open = flights.filter((f) => !f.catering_order || f.catering_order.status === 'generated')
+    const nowMs = this.clock.now().getTime()
+    const open = flights.filter(
+      (f) => (!f.catering_order || f.catering_order.status === 'generated') && f.scheduled_dep_at.getTime() > nowMs,
+    )
     const windows = await this.cabinSettings.orderWindowHoursForFlights(open)
     const cutoffs = new Map<string, Date>(
       open.map((f) => [f.id, new Date(f.scheduled_dep_at.getTime() - (windows.get(f.id) ?? 48) * 3600 * 1000)]),

@@ -71,7 +71,8 @@ async function main() {
     let aircraftId = aircraft.id
     let demoCutoff: Date | undefined
     if (cutoffDemo) {
-      const databaseHost = new URL(process.env.DATABASE_URL ?? '').hostname
+      if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set; load apps/backend/.env or export it before --cutoff-demo.')
+      const databaseHost = new URL(process.env.DATABASE_URL).hostname
       if (
         !['localhost', '127.0.0.1', '[::1]'].includes(databaseHost) ||
         process.env.NODE_ENV === 'production' ||

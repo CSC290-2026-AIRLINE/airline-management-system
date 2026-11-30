@@ -5,7 +5,7 @@
 // Reuses the shared Toast, the Stock page's select/card patterns, and
 // the shared stock store. No "Simulated today" badge.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { CateringApiError, useOnboardApi } from '@staff-web/features/onboard-products/api'
 import { toast } from 'sonner'
@@ -193,6 +193,11 @@ export function CateringOrdersPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Bumped whenever an action starts or ends, so a background poll that began before it cannot overwrite a fresher order.
+  const actionVersion = useRef(0)
+  useEffect(() => {
+    actionVersion.current += 1
+  }, [busy])
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [pageSize, setPageSize] = useState(8)
   const [searchText, setSearchText] = useState('')
@@ -270,6 +275,7 @@ export function CateringOrdersPage() {
     let request = 0
     const update = () => {
       const current = ++request
+      const version = actionVersion.current
       void api.orders
         .listCateringOrders()
         .then((rows) => {
@@ -285,7 +291,7 @@ export function CateringOrdersPage() {
         void api.orders
           .getCateringOrder(selectedId)
           .then((order) => {
-            if (active && current === request) setOrders((old) => ({ ...old, [selectedId]: order }))
+            if (active && current === request && version === actionVersion.current) setOrders((old) => ({ ...old, [selectedId]: order }))
           })
           .catch(() => {
             // Keep the loaded order if a background refresh fails.

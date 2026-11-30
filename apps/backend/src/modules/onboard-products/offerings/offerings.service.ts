@@ -9,7 +9,7 @@ import { Injectable } from '@nestjs/common'
 import type { Prisma } from '../../../db/generated/prisma/client'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
-import { resolveOfferings } from '../common/menu'
+import { menuCabinFor, resolveOfferings } from '../common/menu'
 import { F12_CABINS, type F12Cabin } from '../common/mapping'
 
 export interface OfferingDto {
@@ -70,10 +70,12 @@ export class OfferingsService {
       if (!input.allRouteCabins) return this.saveOffering(tx, input)
 
       const isMeal = product.category === 'meal'
+      // Premium economy reads the economy menu, so it has no rows of its own.
       for (const cabin of F12_CABINS) {
-        if (cabin !== input.cabin) await this.saveOffering(tx, { ...input, cabin, copyInheritedMenu: true }, isMeal)
+        if (cabin !== input.cabin && cabin !== 'premium_economy')
+          await this.saveOffering(tx, { ...input, cabin, copyInheritedMenu: true }, isMeal)
       }
-      return this.saveOffering(tx, { ...input, copyInheritedMenu: true }, isMeal)
+      return this.saveOffering(tx, { ...input, cabin: menuCabinFor(input.cabin as F12Cabin), copyInheritedMenu: true }, isMeal)
     })
   }
 
