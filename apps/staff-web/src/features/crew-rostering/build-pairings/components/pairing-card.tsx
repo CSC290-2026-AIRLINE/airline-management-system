@@ -112,9 +112,20 @@ export function PairingCard({
   )
 }
 
-/** `Valid` / `Invalid` for a proposal; `Committed` once it belongs to a roster run and is no longer a proposal. */
+/**
+ * `Valid` / `Invalid` for a proposal; `Committed` once it belongs to a roster run and is no longer a proposal. A committed
+ * pairing that fails a check now (Flight Scheduling moved a flight after the commit) says so in red, because it is no longer legal.
+ */
 function StateBadge({ pairing, status }: { pairing: Pairing; status: PairingEvaluation['status'] }) {
   if (pairing.rosterRunId == null) return <StatusBadge status={status} />
+  if (status === 'failed') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-invalid/10 px-3 py-1 text-xs font-bold text-invalid">
+        <span className="h-1.5 w-1.5 rounded-full bg-invalid" />
+        Committed · breaks a rule
+      </span>
+    )
+  }
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full bg-info-bg px-3 py-1 text-xs font-bold text-blue-700">
       <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />

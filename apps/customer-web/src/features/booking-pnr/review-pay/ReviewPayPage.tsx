@@ -1,10 +1,12 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
-import { useBookingPnrApi, type ApiError } from '../api/client'
+import { Button } from '@customer-web/components/ui/button'
+import { useEffect, useRef, useState } from 'react'
+import { ApiError, useBookingPnrApi } from '../api/client'
 import type { BookingDetail, BookingServiceRequest, InsuranceOffer, InsurancePolicySummary } from '../api/types'
 import { useBooking } from '../api/useBooking'
 import { ApiErrorBanner } from '../components/ApiErrorBanner'
 import { BookingRouteBar, type BookingStep } from '../components/BookingRouteBar'
+import { PageShell } from '../components/PageShell'
 import { HoldBanner } from '../components/HoldBanner'
 import { BookingSeatChangesPanel } from '../seats/BookingSeatChangesPanel'
 import { AssistanceRequestDialog } from '../assistance/AssistanceRequestDialog'
@@ -109,6 +111,8 @@ function HeldReview({
   const [passengersOpen, setPassengersOpen] = useState(false)
   const [insuranceOffer, setInsuranceOffer] = useState<InsuranceOffer>({ kind: 'none' })
   const [addInsurance, setAddInsurance] = useState(false)
+  // One key for this booking's checkout, so a double click or a second tab is the same payment.
+  const checkoutKey = useRef(crypto.randomUUID())
 
   const countdownPaused = isConfirming || isCancelling || cancelOpen || confirmError !== null || cancelError !== null
 
@@ -146,13 +150,28 @@ function HeldReview({
     })
   }
 
+  /**
+   * Pay now: Feature 5a starts the payment. A card goes to the provider's hosted page and comes back to the payment result,
+   * which shows the booking once the payment is captured; a payment that needs no page is settled here and the booking is
+   * reloaded as confirmed. The same key for every click on this booking makes a double click one payment.
+   */
   async function handleConfirm() {
     setIsConfirming(true)
     setConfirmError(null)
 
     try {
-      const result = await api.devConfirmBooking(booking.reference, { addInsurance: insuranceAddOn !== null })
-      onInsurancePolicy(result.insurancePolicy ?? null)
+      const result = await api.checkoutBooking(booking.reference, { addInsurance: insuranceAddOn !== null }, checkoutKey.current)
+      if (result.checkoutUrl) {
+        window.location.assign(result.checkoutUrl)
+        return
+      }
+      if (result.status !== 'captured') {
+        // The seller refused (the seats are gone, the hold ran out): nobody was charged, and the booking says why on reload.
+        setConfirmError(new ApiError('PAYMENT_NOT_COMPLETED', 'The payment could not be completed, and you were not charged.', 409))
+        await onReload()
+        return
+      }
+      onInsurancePolicy(result.insurancePolicy)
       await onReload()
     } catch (error) {
       const apiError = toApiError(error)
@@ -165,7 +184,7 @@ function HeldReview({
         })
         return
       }
-      if (apiError.code === 'INVALID_BOOKING_STATE') {
+      if (apiError.code === 'INVALID_BOOKING_STATE' || apiError.code === 'PAYMENT_NOT_PAYABLE') {
         await onReload()
         return
       }
@@ -220,30 +239,26 @@ function HeldReview({
   }
 
   /** The pay action belongs to the review & pay step. The other steps send the customer back to it. */
-  const payAction = import.meta.env.DEV ? (
-    <button type="button" className={controls.primary} onClick={() => void handleConfirm()} disabled={isConfirming || isCancelling}>
-      {isConfirming ? 'Confirming…' : 'Confirm booking (dev)'}
-    </button>
-  ) : (
-    <button type="button" className={controls.primary} disabled title="Checkout (feature 5a) is not connected yet.">
-      Pay now
-    </button>
+  const payAction = (
+    <Button type="button" onClick={() => void handleConfirm()} disabled={isConfirming || isCancelling}>
+      {isConfirming ? 'Processing payment…' : 'Pay now'}
+    </Button>
   )
 
   return (
     <>
-      <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 text-left md:py-10">
+      <PageShell
+        title={
+          <span className="inline-flex flex-wrap items-center gap-3">
+            Review &amp; pay
+            <span className="rounded-md border border-white/30 bg-white/10 px-2 py-0.5 font-mono text-xs font-normal text-white">
+              Booking {booking.reference}
+            </span>
+          </span>
+        }
+        subtitle={copy.subtitle}
+      >
         <div className="space-y-6">
-          <header className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2 [&_h1]:m-0 [&_h1]:text-2xl [&_h1]:font-semibold [&_h1]:tracking-tight">
-              <h1>Review &amp; pay</h1>
-              <span className="rounded-md border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground">
-                Booking {booking.reference}
-              </span>
-            </div>
-            <p className="text-base text-muted-foreground">{copy.subtitle}</p>
-          </header>
-
           {/* The bar takes the customer back to a step of this booking. Every step but the one they are on can be
               opened, so they can walk back and forth while the hold runs. */}
           <BookingRouteBar
@@ -292,6 +307,7 @@ function HeldReview({
 
             <aside className="space-y-4 lg:sticky lg:top-16">
               <PriceCard booking={booking} insuranceAddOn={insuranceAddOn} />
+              {isPayStep ? <ExtrasNote /> : null}
               {isPayStep ? (
                 <InsuranceCard offer={insuranceOffer} checked={addInsurance} onChange={setAddInsurance} disabled={isConfirming} />
               ) : null}
@@ -310,17 +326,18 @@ function HeldReview({
                   </Link>
                 )}
                 {isPayStep ? (
-                  <button type="button" className={controls.secondary} onClick={() => goToStep(3)}>
+                  <Button variant="outline" type="button" onClick={() => goToStep(3)}>
                     Back to seats
-                  </button>
+                  </Button>
                 ) : null}
                 <Link to="/search" className={controls.secondary}>
                   Search again
                 </Link>
                 {isPayStep ? (
-                  <button
+                  <Button
+                    variant="outline"
                     type="button"
-                    className={controls.secondary}
+
                     onClick={() => {
                       setCancelError(null)
                       setCancelOpen(true)
@@ -328,13 +345,10 @@ function HeldReview({
                     disabled={isConfirming || isCancelling}
                   >
                     Cancel
-                  </button>
+                  </Button>
                 ) : null}
               </div>
 
-              {isPayStep && !import.meta.env.DEV ? (
-                <p className="text-xs text-muted-foreground">Pay now will open checkout when it is connected.</p>
-              ) : null}
               <p className="text-xs text-muted-foreground">{copy.note}</p>
               {isPayStep ? (
                 <p className="text-xs text-muted-foreground">Want a meal on board? You can add meals from your booking once it is paid.</p>
@@ -342,7 +356,7 @@ function HeldReview({
             </aside>
           </div>
         </div>
-      </main>
+      </PageShell>
 
       <CancelHoldDialog
         open={cancelOpen}
@@ -448,13 +462,13 @@ function FlightsCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Flights</h2>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={controls.action} onClick={onChangeFlights}>
+          <Button variant="outline" size="sm" type="button" onClick={onChangeFlights}>
             Change flights
-          </button>
+          </Button>
           {onEdit ? (
-            <button type="button" className={controls.action} onClick={onEdit}>
+            <Button variant="outline" size="sm" type="button" onClick={onEdit}>
               Back to flights
-            </button>
+            </Button>
           ) : null}
         </div>
       </div>
@@ -505,13 +519,13 @@ function PassengersCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Passengers</h2>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={controls.action} onClick={onEditDetails}>
+          <Button variant="outline" size="sm" type="button" onClick={onEditDetails}>
             Edit details
-          </button>
+          </Button>
           {onEdit ? (
-            <button type="button" className={controls.action} onClick={onEdit}>
+            <Button variant="outline" size="sm" type="button" onClick={onEdit}>
               Back to passengers
-            </button>
+            </Button>
           ) : null}
         </div>
       </div>
@@ -551,9 +565,9 @@ function PassengersCard({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <button type="button" className={controls.link} onClick={() => onRequestAssistance(passenger.bookingPassengerId)}>
+              <Button variant="link" className="h-auto p-0" type="button" onClick={() => onRequestAssistance(passenger.bookingPassengerId)}>
                 Request assistance
-              </button>
+              </Button>
             </div>
           </div>
         )
@@ -566,10 +580,25 @@ function PassengersCard({
             {booking.contactPhone ? ` · ${booking.contactPhone}` : ''}
           </p>
         </div>
-        <button type="button" className={controls.action} onClick={onEditContact}>
+        <Button variant="outline" size="sm" type="button" onClick={onEditContact}>
           Change contact details
-        </button>
+        </Button>
       </div>
+    </section>
+  )
+}
+
+/** Onboard meals and shop products (feature 12) are optional. They are ordered once the booking is confirmed. */
+function ExtrasNote() {
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-xl border bg-card p-6 text-card-foreground shadow-sm [&_h2]:m-0 [&_h2]:text-base [&_h2]:font-semibold"
+      aria-labelledby="rp-extras-title"
+    >
+      <h2 id="rp-extras-title">Meals &amp; extras (optional)</h2>
+      <p className="m-0 text-sm text-muted-foreground">
+        After you pay, you can add meals, snacks and duty-free to this booking. Ordering stays open until 48 hours before departure.
+      </p>
     </section>
   )
 }
@@ -648,7 +677,7 @@ function PriceCard({ booking, insuranceAddOn }: { booking: BookingDetail; insura
 
 function LoadingState() {
   return (
-    <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 text-left md:py-10">
+    <PageShell>
       <div
         className="space-y-3 rounded-xl border bg-card p-6 text-left shadow-xs [&_h1]:m-0 [&_h1]:text-lg [&_h1]:font-semibold"
         aria-busy="true"
@@ -656,13 +685,13 @@ function LoadingState() {
         <h1>Loading booking…</h1>
         <p className="text-sm text-muted-foreground">Checking your hold.</p>
       </div>
-    </main>
+    </PageShell>
   )
 }
 
 function NotFoundState({ reference }: { reference: string }) {
   return (
-    <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 text-left md:py-10">
+    <PageShell>
       <div className="space-y-3 rounded-xl border bg-card p-6 text-left shadow-xs [&_h1]:m-0 [&_h1]:text-lg [&_h1]:font-semibold">
         <h1>We couldn&apos;t find booking {reference}</h1>
         <p className="text-sm text-muted-foreground">Check the reference or go back to your trips.</p>
@@ -675,24 +704,24 @@ function NotFoundState({ reference }: { reference: string }) {
           </Link>
         </div>
       </div>
-    </main>
+    </PageShell>
   )
 }
 
 function ErrorState({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
   return (
-    <main className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 text-left md:py-10">
+    <PageShell>
       <div className="space-y-3 rounded-xl border bg-card p-6 text-left shadow-xs [&_h1]:m-0 [&_h1]:text-lg [&_h1]:font-semibold">
         <ApiErrorBanner error={error} />
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={controls.secondary} onClick={onRetry}>
+          <Button variant="outline" type="button" onClick={onRetry}>
             Try again
-          </button>
+          </Button>
           <Link to="/bookings" className={controls.secondary}>
             Go to My Trips
           </Link>
         </div>
       </div>
-    </main>
+    </PageShell>
   )
 }

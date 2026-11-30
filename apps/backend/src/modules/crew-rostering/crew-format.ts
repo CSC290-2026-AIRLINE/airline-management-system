@@ -36,3 +36,17 @@ export function isRestBetween(
   const reported = nextDeparture.getTime() - reportMinutes * 60_000
   return reported - released >= minRestHours * 3_600_000
 }
+
+/**
+ * The languages of the countries the legs land in abroad, without the base country's own. A leg flying home from abroad is
+ * international too, but its language is the one everyone based there speaks, so counting it would make every officer a speaker.
+ * `homeCountry` unknown counts every international leg.
+ */
+export function abroadLanguages(
+  legs: readonly { international: boolean; destinationCountry: string; localLanguages: readonly string[] }[],
+  homeCountry: string | undefined,
+): string[] {
+  return [
+    ...new Set(legs.filter((leg) => leg.international && leg.destinationCountry !== homeCountry).flatMap((leg) => leg.localLanguages)),
+  ]
+}

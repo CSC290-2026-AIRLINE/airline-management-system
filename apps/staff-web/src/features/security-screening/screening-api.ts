@@ -54,7 +54,7 @@ export interface ApiDetail extends ApiCheck {
   now: string
   snapshot: { passenger: ApiIdentity; entry: ApiIdentity | null }
   watchlist: { listType: string; issuingAuthority: string; reason: string | null; listedAt: string; status: string; source: string } | null
-  booking: { source: 'mock' | 'not_connected'; reference: string | null; bookedBy: string | null; others: string | null }
+  booking: { source: 'connected' | 'mock' | 'not_connected'; reference: string | null; bookedBy: string | null; others: string | null }
   reviews: ApiReview[]
   history: {
     id: string

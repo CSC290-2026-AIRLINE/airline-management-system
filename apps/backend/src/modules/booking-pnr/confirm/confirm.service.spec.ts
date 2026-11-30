@@ -108,6 +108,20 @@ function makeHarness() {
 }
 
 describe('ConfirmService.confirmBooking', () => {
+  it('refunds a captured payment when maintenance prevents ticket confirmation', async () => {
+    const h = makeHarness()
+    h.tx.booking_coupon.update.mockRejectedValue(new Error('The aircraft is unavailable because of maintenance'))
+
+    await expect(h.service.confirmBooking('ABC123')).rejects.toMatchObject({ code: 'FLIGHT_NOT_FOR_SALE', status: 409 })
+    expect(h.refunds.record).toHaveBeenCalledWith({
+      bookingId: 'booking-1',
+      amount: 297,
+      currency: 'USD',
+      reason: 'flight_not_for_sale',
+    })
+    expect(h.events.publish).not.toHaveBeenCalled()
+  })
+
   it('sells the held seats, confirms, assigns seats, issues tickets and publishes after commit', async () => {
     const h = makeHarness()
 
@@ -139,6 +153,7 @@ describe('ConfirmService.confirmBooking', () => {
       where: { customer_id: 'customer-1', passenger_id: { in: ['p1', 'p2', 'p3'] } },
       data: { last_booked_at: NOW, updated_at: expect.any(Date) },
     })
+    expect(h.screening.screen).toHaveBeenCalledWith({ bookingId: 'booking-1', passengerIds: ['p1', 'p2', 'p3'], flightIds: ['f2', 'f1'] })
     expect(result).toMatchObject({ bookingId: 'booking-1', reference: 'ABC123', status: 'confirmed', total: 297, confirmedAt: NOW })
   })
 

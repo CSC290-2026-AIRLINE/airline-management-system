@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearch } from '@tanstack/react-router'
 import { useAppAuth } from '../../../../auth/AuthProvider'
+import { createBuildPairingsApi } from '../../build-pairings/types/api'
 import { formatDateRange, todayAndTomorrow } from '../../build-pairings/types/format'
 import type { BuildPairingParams } from '../../build-pairings/types/types'
 import { DEFAULT_PARAMS } from '../../assign-crew/types/mock-data'
@@ -18,10 +19,13 @@ import { parseWindowSearch } from '../../shared/window-search'
 import { draftRunWindow } from '../../shared/run-window'
 import type { NotCrewedPairing } from '../../shared/not-crewed-note'
 import { createFixPublishApi } from './api'
+import { covers } from './labels'
 import type {
+  Cancellation,
   FixBreak,
   FixOutcome,
   FixPublishData,
+  FlightChange,
   LegAssignment,
   PageBanner,
   PublishCheck,
@@ -66,6 +70,10 @@ export interface FixPublishState {
   /** Puts each chosen person on the seat, one request after the other; the first rejection stops the rest. */
   swapIn: (breakId: string, candidateIds: readonly string[]) => void
   overrideBreak: (breakId: string, reason: string) => void
+  /** Takes everyone off the item's pairing, so it waits for the next round instead of blocking this one. */
+  moveToNextRound: (breakId: string) => void
+  /** Deletes a pairing from this draft roster; its flights go back to Build pairings. */
+  removePairing: (pairingId: string, pairingCode: string) => void
   /** True once a seat a sick call left open has been refilled. */
   isUpdated: boolean
   raiseSickCall: (legId: string, memberId: string, reason: string) => void
@@ -81,6 +89,10 @@ export interface FixPublishState {
   remainingPairings: number
   /** Pairings nobody is on, which publishing moves to a new draft run. */
   notCrewed: readonly NotCrewedPairing[]
+  /** What Feature 2 changed on this roster's flights since they were paired, newest first. */
+  flightChanges: readonly FlightChange[]
+  /** Cancelled flights taken off this roster's pairings, newest first. */
+  cancellations: readonly Cancellation[]
   /** The URL asked to open straight in the fix workspace. */
   startInFix: boolean
 }
@@ -119,6 +131,31 @@ export function useFixPublish(): FixPublishState {
   const [isBusy, setIsBusy] = useState(false)
   const [fixNotice, setFixNotice] = useState<string | null>(null)
   const [updateNote, setUpdateNote] = useState<string | null>(null)
+  // Rescheduling a flight or adding a crew profile happens in another tab. Coming back to this one re-checks the roster, so the
+  // new times and the new person are in the list without a reload. Never in the middle of an edit, which reloads by itself.
+  const [returnedAt, setReturnedAt] = useState(0)
+  const busyRef = useRef(false)
+  useEffect(() => {
+    busyRef.current = isBusy
+  }, [isBusy])
+  useEffect(() => {
+    // A tab switch fires `visibilitychange`; a window beside this one never hides it, so coming back to it only fires `focus`.
+    // A tab switch fires both, so the second one inside a moment is skipped.
+    let last = 0
+    const onShow = () => {
+      if (document.visibilityState !== 'visible' || busyRef.current) return
+      const now = Date.now()
+      if (now - last < 1500) return
+      last = now
+      setReturnedAt(now)
+    }
+    document.addEventListener('visibilitychange', onShow)
+    window.addEventListener('focus', onShow)
+    return () => {
+      document.removeEventListener('visibilitychange', onShow)
+      window.removeEventListener('focus', onShow)
+    }
+  }, [])
 
   useEffect(() => {
     if (!signedIn || windowReady) return
@@ -154,7 +191,7 @@ export function useFixPublish(): FixPublishState {
     return () => {
       cancelled = true
     }
-  }, [getApi, signedIn, windowReady, params, runId])
+  }, [getApi, signedIn, windowReady, params, runId, returnedAt])
 
   const breaks = useMemo(() => [...(data?.breaks ?? [])].sort((a, b) => a.position - b.position), [data])
   const openBreaks = useMemo(() => breaks.filter((item) => item.resolution === undefined), [breaks])
@@ -182,13 +219,16 @@ export function useFixPublish(): FixPublishState {
     (breakId: string, candidateIds: readonly string[]) => {
       if (isBusy || candidateIds.length === 0) return
       const target = breaks.find((item) => item.id === breakId)
-      const who = target?.replacement?.candidates.find((candidate) => candidate.member.id === candidateIds[0])?.member.name
+      const nameOf = (id: string) => target?.replacement?.candidates.find((candidate) => candidate.member.id === id)?.member.name
+      // Everyone a swap went through for, so the notice names all of them, not only the last.
+      const added: string[] = []
       let stoppedBy: string | null = null
       void edit(async () => {
         let last: FixOutcome | null = null
         for (const candidateId of candidateIds) {
           try {
             last = await getApi().swap(breakId, candidateId)
+            added.push(nameOf(candidateId) ?? 'A replacement')
           } catch (error) {
             // The first one failing is the whole edit failing; a later one leaves what was already added in place.
             if (!last) throw error
@@ -201,12 +241,20 @@ export function useFixPublish(): FixPublishState {
       }).then((answer) => {
         if (stoppedBy) setLoadError(stoppedBy)
         if (!answer || !('banner' in answer)) return
-        setFixNotice(answer.banner)
+        const names = added.length > 1 ? `${added.slice(0, -1).join(', ')} and ${added[added.length - 1]}` : (added[0] ?? 'A replacement')
+        // One person: the backend's notice already says it. Several: each swap's notice names only its own person.
+        setFixNotice(
+          added.length > 1 && target
+            ? answer.closed
+              ? `${target.code} fixed · ${names} added on ${target.flightNumber}. Re-checked: this rule passes.`
+              : `${names} were put on ${target.flightNumber}, but ${target.code} is still open. See the item for what is left.`
+            : answer.banner,
+        )
         // A seat still short keeps its item selected, so the next one can be added straight away.
         if (answer.closed) setSelectedId(null)
         // On a live roster, filling an empty seat is the "roster updated" moment.
         if (answer.closed && status === 'published' && target) {
-          setUpdateNote(`${who ?? 'A replacement'} filled the open seat on ${target.flightNumber}.`)
+          setUpdateNote(`${names} filled the open ${added.length > 1 ? 'seats' : 'seat'} on ${target.flightNumber}.`)
         }
       })
     },
@@ -225,6 +273,35 @@ export function useFixPublish(): FixPublishState {
     [edit, getApi, isBusy],
   )
 
+  const moveToNextRound = useCallback(
+    (breakId: string) => {
+      if (isBusy) return
+      void edit(() => getApi().moveToNextRound(breakId)).then((answer) => {
+        if (!answer || !('banner' in answer)) return
+        setFixNotice(answer.banner)
+        setSelectedId(null)
+      })
+    },
+    [edit, getApi, isBusy],
+  )
+
+  const removePairing = useCallback(
+    (pairingId: string, pairingCode: string) => {
+      const runId = data?.rosterRun?.id
+      if (!runId || isBusy) return
+      // Build pairings owns deleting a pairing (with its audit line); the re-check then reads the run without it.
+      void edit(async () => {
+        await createBuildPairingsApi(fetchRef.current).deletePairing(pairingId)
+        return getApi().check(runId)
+      }).then((answer) => {
+        if (!answer) return
+        setFixNotice(`${pairingCode} taken out of this roster. Its flights are back in Build pairings to pair again.`)
+        setSelectedId(null)
+      })
+    },
+    [data, edit, getApi, isBusy],
+  )
+
   const raiseSickCall = useCallback(
     (legId: string, memberId: string, reason: string) => {
       const runId = data?.rosterRun?.id
@@ -233,7 +310,7 @@ export function useFixPublish(): FixPublishState {
         if (!answer || !('state' in answer)) return
         setFixNotice(null)
         setUpdateNote(null)
-        setSelectedId(answer.state.breaks.find((item) => item.legId === legId && item.resolution === undefined)?.id ?? null)
+        setSelectedId(answer.state.breaks.find((item) => covers(item, legId) && item.resolution === undefined)?.id ?? null)
       })
     },
     [data, edit, getApi, isBusy],
@@ -253,7 +330,7 @@ export function useFixPublish(): FixPublishState {
 
   const coverLeg = useCallback(
     (legId: string) => {
-      const item = openBreaks.find((open) => open.legId === legId)
+      const item = openBreaks.find((open) => covers(open, legId))
       if (item) setSelectedId(item.id)
     },
     [openBreaks],
@@ -335,6 +412,8 @@ export function useFixPublish(): FixPublishState {
     publish,
     swapIn,
     overrideBreak,
+    moveToNextRound,
+    removePairing,
     isUpdated: updateNote !== null,
     raiseSickCall,
     coverLeg,
@@ -343,6 +422,8 @@ export function useFixPublish(): FixPublishState {
     uncoveredLegIds: data?.uncoveredLegIds ?? [],
     remainingPairings: data?.remainingPairings ?? 0,
     notCrewed: data?.notCrewed ?? [],
+    flightChanges: data?.flightChanges ?? [],
+    cancellations: data?.cancellations ?? [],
     startInFix,
   }
 }

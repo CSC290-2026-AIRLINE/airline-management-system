@@ -43,14 +43,16 @@ function fixture(flights = [flight()]) {
   }
   const availability = jest.fn(() => Promise.resolve(flights.map((f) => ({ flightId: f.id, cabin: 'economy', seatsLeft: 12 }))))
   const quote = jest.fn(() => Promise.resolve({ fareQuoteId: null, fareClassId: 'fare-y', pricePerPassenger: 148.5, currency: 'USD' }))
+  // Search asks Feature 4 for a price only; a saved quote (`quote`) is for the hold.
+  const savedQuote = jest.fn()
   const baseCurrency = jest.fn(() => Promise.resolve('THB'))
   const service = new SearchService(
     db as unknown as DbService,
     { availability } as unknown as InventoryPort,
-    { quote, baseCurrency } as unknown as PricingPort,
+    { price: quote, quote: savedQuote, baseCurrency } as unknown as PricingPort,
     { now: () => now },
   )
-  return { service, db, availability, quote, baseCurrency }
+  return { service, db, availability, quote, savedQuote, baseCurrency }
 }
 
 describe('SearchService', () => {
@@ -62,11 +64,12 @@ describe('SearchService', () => {
     expect(quote).not.toHaveBeenCalled()
   })
   it('batches inventory once, carries quote ids, and preserves numeric counts above nine', async () => {
-    const { service, availability, quote, baseCurrency } = fixture()
+    const { service, availability, quote, savedQuote, baseCurrency } = fixture()
     const result = await service.search(request)
     expect(availability).toHaveBeenCalledTimes(1)
     expect(baseCurrency).toHaveBeenCalledTimes(1)
     expect(quote).toHaveBeenCalledWith({ flightId: 'flight-a', cabin: 'economy', fareClassId: 'fare-y' })
+    expect(savedQuote).not.toHaveBeenCalled()
     expect(result.legs[0].options[0]).toMatchObject({
       flightId: 'flight-a',
       durationMinutes: 90,

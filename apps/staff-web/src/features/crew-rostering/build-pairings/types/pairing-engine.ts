@@ -440,9 +440,22 @@ export function explainNoFix(pairing: Pairing, flights: readonly ScheduledFlight
         return `It starts in ${first.origin}, and no ${first.aircraftType} flight in this date range lands there in time to start from ${pairing.base}. Widen the dates, delete the pairing, or ask Flight Scheduling (Feature 2) for a flight into ${first.origin} before ${formatTime(first.departureAt)} on ${formatDay(first.departureAt)}.`
       }
       const onward = findAddLegCandidates(flights, pairing, pairing.base)
-      return onward.length === 0
-        ? `No scheduled ${last.aircraftType} flight in this date range leaves ${last.destination} after ${last.flightNumber} lands at ${formatTime(last.arrivalAt)} on ${formatDay(last.arrivalAt)}, so it cannot get back to ${pairing.base}. Widen the dates (a flight the next day may be outside them), delete the pairing, or ask Flight Scheduling (Feature 2) for a flight out of ${last.destination}.`
-        : `${onward.length} flight${onward.length === 1 ? ' leaves' : 's leave'} ${last.destination} later, but none of them gets back to ${pairing.base} within the duty, flight and length limits. Add one and then another in Edit legs, or delete this pairing.`
+      if (onward.length > 0) {
+        return `${onward.length} flight${onward.length === 1 ? ' leaves' : 's leave'} ${last.destination} later, but none of them gets back to ${pairing.base} within the duty, flight and length limits. Add one and then another in Edit legs, or delete this pairing.`
+      }
+      // The way home may exist but sit in another pairing: say so, rather than claim the schedule has no flight.
+      const taken = flights.filter(
+        (flight) =>
+          flight.pairingId != null && flight.pairingId !== pairing.id && flight.destination === pairing.base && canFollow(flight, last),
+      )
+      if (taken.length > 0) {
+        const names = taken.map((flight) => flight.flightNumber).join(', ')
+        const holders = [
+          ...new Set(taken.map((flight) => (flight.pairingId?.startsWith('draft-') ? flight.pairingId.slice(6) : 'a committed pairing'))),
+        ]
+        return `${names} would bring it back to ${pairing.base}, but ${taken.length === 1 ? 'it is' : 'they are'} already in ${holders.join(', ')}, and a flight can be in one pairing only. Delete that pairing first to free ${taken.length === 1 ? 'it' : 'them'}, or delete this one.`
+      }
+      return `No scheduled ${last.aircraftType} flight in this date range leaves ${last.destination} after ${last.flightNumber} lands at ${formatTime(last.arrivalAt)} on ${formatDay(last.arrivalAt)}, so it cannot get back to ${pairing.base}. Widen the dates (a flight the next day may be outside them), delete the pairing, or ask Flight Scheduling (Feature 2) for a flight out of ${last.destination}.`
     }
     case 'SEQUENCE_BROKEN':
       return 'A flight leaves from an airport the one before it did not land at. Reorder or remove flights in Edit legs until each one leaves where the last landed.'

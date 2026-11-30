@@ -288,11 +288,34 @@ export function useBuildPairings(): BuildPairingsState {
     [pairings],
   )
 
-  /** Drops a proposal; its flights go back to the unpaired list. Nothing was stored, so nothing is deleted anywhere. */
+  /**
+   * Drops a proposal; its flights go back to the unpaired list. Nothing was stored, so nothing is deleted anywhere. A pairing
+   * committed to a draft run is deleted on the server first (it leaves the run with its crew and breaks); a published one never is.
+   */
   const deletePairing = useCallback(
     (id: string) => {
       const target = pairings.find((pairing) => pairing.id === id)
-      if (!target || target.deleted || target.rosterRunId != null) return
+      if (!target || target.deleted) return
+      if (target.rosterRunId != null) {
+        if (target.published || target.rosterRunStatus === 'published') return
+        getApi()
+          .deletePairing(id)
+          .then(() => {
+            setPairings((current) => current.filter((pairing) => pairing.id !== id))
+            setCommitted((current) => current.filter((pairing) => pairing.code !== target.code))
+            setSelectedId(null)
+            setNotice({
+              tone: 'warning',
+              variant: 'banner',
+              message: `${target.code} deleted from its roster run · ${target.legs.map((leg) => leg.flightNumber).join(' and ')} are unpaired again. Generate pairings again to rebuild them.`,
+              shortMessage: `${target.code} deleted from its roster run`,
+            })
+          })
+          .catch((error: unknown) =>
+            setNotice({ tone: 'warning', variant: 'banner', message: errorMessage(error), shortMessage: errorMessage(error) }),
+          )
+        return
+      }
       const releasedFlightIds = target.legs.map((leg) => leg.flightId)
       const numbers = target.legs.map((leg) => leg.flightNumber)
       const freed = new Set(releasedFlightIds)
@@ -312,7 +335,7 @@ export function useBuildPairings(): BuildPairingsState {
         shortMessage: `${target.code} deleted · ${numbers.join(', ')} back in the unpaired list`,
       })
     },
-    [pairings],
+    [pairings, getApi],
   )
 
   /**

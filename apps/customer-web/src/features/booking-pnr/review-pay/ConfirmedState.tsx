@@ -1,8 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Check } from 'lucide-react'
 import type { BookingDetail, InsurancePolicySummary } from '../api/types'
-import { FeatureAction } from '../booking-detail/FeatureAction'
-import { MEALS_DISABLED, partyLabel } from '../booking-detail/booking-detail-model'
+import { partyLabel } from '../booking-detail/booking-detail-model'
 import { StatusChip } from '../components/StatusChip'
 import { formatCabin, formatDateTime, formatFlightDate, formatMoney, formatTime } from '../lib/format'
 import { Button } from '@customer-web/components/ui/button'
@@ -42,7 +41,7 @@ export function ConfirmedState({
   const segments = [...booking.segments].sort((a, b) => a.segmentOrder - b.segmentOrder)
 
   return (
-    <PageShell className="max-w-2xl">
+    <PageShell width="narrow">
       <Card>
         <CardContent className="space-y-6">
           <header className="flex gap-4">
@@ -51,7 +50,7 @@ export function ConfirmedState({
             </span>
             <div className="space-y-1">
               <StatusChip label="Confirmed" tone="confirmed" />
-              <h1 className="m-0 text-2xl font-semibold tracking-tight">Your booking is confirmed</h1>
+              <h1 className="m-0">Your booking is confirmed</h1>
               <p className="text-muted-foreground">Payment received and tickets issued.</p>
               <p className="text-xs text-muted-foreground">
                 {booking.confirmedAt ? `Confirmed ${formatDateTime(booking.confirmedAt)}. ` : ''}A confirmation was sent to{' '}
@@ -118,9 +117,15 @@ export function ConfirmedState({
                   View trip
                 </Link>
               </Button>
-              <FeatureAction label="Add meals" reason={MEALS_DISABLED} variant="outline" />
+              <Button asChild variant="outline">
+                <Link to="/bookings/$reference/shop" params={{ reference: booking.reference }}>
+                  Add meals &amp; extras
+                </Link>
+              </Button>
             </div>
-            <p className="text-xs text-muted-foreground">Meals can be added from your booking once onboard ordering is available.</p>
+            <p className="text-xs text-muted-foreground">
+              Optional. Meals, snacks and duty-free can be ordered until 48 hours before departure.
+            </p>
           </div>
         </CardContent>
       </Card>
