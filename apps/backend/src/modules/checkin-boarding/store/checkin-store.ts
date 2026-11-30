@@ -491,6 +491,10 @@ export class CheckInStore implements CheckInRepository {
     return this.boardingRows.get(flightId) ?? null
   }
 
+  async flightBoardings(flightIds: string[]): Promise<FlightBoardingRecord[]> {
+    return flightIds.map((id) => this.boardingRows.get(id)).filter((b) => b !== undefined)
+  }
+
   /** The flights that still board: a closed gate is done. */
   async openFlightBoardings(): Promise<FlightBoardingRecord[]> {
     return [...this.boardingRows.values()].filter((b) => b.closed_at === null)

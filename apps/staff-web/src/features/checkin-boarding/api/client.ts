@@ -26,6 +26,8 @@ export interface BagInput {
 
 export interface StaffSearchQuery {
   flightId?: string
+  /** A flight number repeats every day: the server picks the flight of that number the counter works with now. */
+  flightNumber?: string
   pnr?: string
   name?: string
 }
@@ -100,6 +102,7 @@ export function createHttpStaffApi(fetchWithAuth: (path: string, init?: RequestI
     search: (q) => {
       const params = new URLSearchParams()
       if (q.flightId) params.set('flightId', q.flightId)
+      if (q.flightNumber) params.set('flightNumber', q.flightNumber)
       if (q.pnr) params.set('pnr', q.pnr)
       if (q.name) params.set('name', q.name)
       const query = params.toString()

@@ -79,8 +79,12 @@ export class DbFlights implements FlightProvider {
     return rows.map(toFlightRecord)
   }
 
-  async list(): Promise<FlightRecord[]> {
-    const rows = await this.db.flight.findMany({ include: { route: { include: ROUTE_AIRPORTS } }, orderBy: { dep_at: 'asc' } })
+  async departingBetween(from: Date, to: Date): Promise<FlightRecord[]> {
+    const rows = await this.db.flight.findMany({
+      where: { dep_at: { gte: from, lte: to } },
+      include: { route: { include: ROUTE_AIRPORTS } },
+      orderBy: { dep_at: 'asc' },
+    })
     return rows.map(toFlightRecord)
   }
 

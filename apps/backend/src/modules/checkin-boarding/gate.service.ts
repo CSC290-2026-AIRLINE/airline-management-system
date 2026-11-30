@@ -14,7 +14,7 @@ import type {
 import { cancelCheckIn } from './cancel-check-in'
 import { CheckInService } from './checkin.service'
 import { decideScan } from './domain/boarding'
-import { computeWindow } from './domain/window'
+import { computeWindow, workingWindow } from './domain/window'
 import { CheckInError, conflict, invalidState, notFound, validation } from './errors'
 import { toFlightSummary, toGateInfo, toGateList, toHeadcount } from './mappers'
 import { AUDIT, BOOKINGS, CLOCK, FLIGHTS, NOTIFY, POLICE, SCREENING, SEATS, SENSOR, SETTINGS } from './providers/providers'
@@ -147,13 +147,27 @@ export class GateService {
     return toGateInfo(updated, flights.get(updated.id) ?? null)
   }
 
-  /** The flights of the day, each with the gate it boards at. */
+  /**
+   * The flights of the working window (the last hours and the next day), each with the gate it boards at, and the
+   * flights that still hold a gate from before it. One read per table, not one per flight.
+   */
   async flights(): Promise<FlightSummary[]> {
-    const summaries: FlightSummary[] = []
-    for (const flight of await this.flightProvider.list()) {
-      summaries.push(await this.flightSummaryOf(flight))
-    }
-    return summaries
+    const settings = await this.settings.window()
+    const { from, to } = workingWindow(this.clock.now(), settings)
+    const inWindow = await this.flightProvider.departingBetween(from, to)
+    // A gate nobody closed keeps its flight on the gate screen, however long ago it left.
+    const known = new Set(inWindow.map((flight) => flight.id))
+    const held = (await this.store.openFlightBoardings()).map((b) => b.flight_id).filter((id) => !known.has(id))
+    const flights = [...(held.length > 0 ? await this.flightProvider.byIds(held) : []), ...inWindow].sort(
+      (a, b) => a.depAt.getTime() - b.depAt.getTime(),
+    )
+    const boardings = new Map((await this.store.flightBoardings(flights.map((flight) => flight.id))).map((b) => [b.flight_id, b]))
+    const gates = new Map((await this.store.listGates()).map((gate) => [gate.id, gate]))
+    return flights.map((flight) => {
+      const boarding = boardings.get(flight.id)
+      const gate = boarding ? gates.get(boarding.gate_id) : undefined
+      return toFlightSummary(flight, gate ? { id: gate.id, code: gate.code } : null, computeWindow(flight.depAt, settings).boardingAt)
+    })
   }
 
   /** Moves a flight to another gate. Feature 6 owns the gates, feature 13 is told about the change. */

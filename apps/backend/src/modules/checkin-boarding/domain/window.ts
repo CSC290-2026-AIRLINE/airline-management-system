@@ -32,3 +32,17 @@ export function computeWindow(depAt: Date, settings: WindowSettings): Window {
 export function isWindowOpen(now: Date, window: { opensAt: Date; closesAt: Date }): boolean {
   return window.opensAt.getTime() <= now.getTime() && now.getTime() < window.closesAt.getTime()
 }
+
+/** How long after its departure a flight stays on the counter and gate screens: long enough to close the gate. */
+export const RECENT_DEPARTURE_HOURS = 12
+
+/**
+ * The flights the counter and the gate work with: the ones that left in the last hours and the ones whose check-in is
+ * open or opens within a day.
+ */
+export function workingWindow(now: Date, settings: WindowSettings): { from: Date; to: Date } {
+  return {
+    from: new Date(now.getTime() - RECENT_DEPARTURE_HOURS * HOUR),
+    to: new Date(now.getTime() + Math.max(settings.checkInOpensHours, 24) * HOUR),
+  }
+}

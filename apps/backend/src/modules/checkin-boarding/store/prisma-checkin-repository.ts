@@ -309,6 +309,10 @@ export class PrismaCheckInRepository implements CheckInRepository {
     return row ? toFlightBoardingRecord(row) : null
   }
 
+  async flightBoardings(flightIds: string[]): Promise<FlightBoardingRecord[]> {
+    return (await this.db.flight_boarding.findMany({ where: { flight_id: { in: flightIds } } })).map(toFlightBoardingRecord)
+  }
+
   /** The flights that still board: a closed gate is done. */
   async openFlightBoardings(): Promise<FlightBoardingRecord[]> {
     return (await this.db.flight_boarding.findMany({ where: { closed_at: null } })).map(toFlightBoardingRecord)

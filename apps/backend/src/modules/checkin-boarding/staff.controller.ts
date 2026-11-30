@@ -44,6 +44,7 @@ export class StaffController {
   async search(@CurrentActor() actor: Actor | null, @Query() query: Record<string, unknown>): Promise<StaffCheckInRow[]> {
     return this.counter.search(requireActor(actor), {
       flightId: optionalString(query, 'flightId', { max: 64 }),
+      flightNumber: optionalString(query, 'flightNumber', { max: 16 }),
       pnr: optionalString(query, 'pnr', { max: 32 }),
       name: optionalString(query, 'name', { max: 64 }),
     })

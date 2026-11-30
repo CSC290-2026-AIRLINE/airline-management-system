@@ -346,6 +346,27 @@ describe('GateService.setGate', () => {
   })
 })
 
+describe('GateService.flights', () => {
+  it('lists the flights of the working window with their gate, one read per table', async () => {
+    const { gate, store } = build()
+    const perFlight = jest.spyOn(store, 'flightBoarding')
+    const list = await gate.flights()
+    expect(list.map((flight) => [flight.flightNumber, flight.gate?.code])).toEqual([
+      ['FY 204', 'A1'],
+      ['FY 318', 'A2'],
+    ])
+    expect(perFlight).not.toHaveBeenCalled()
+  })
+
+  it('leaves out the flights that left long ago, unless they still hold a gate', async () => {
+    const { gate, store, clock } = build()
+    await store.updateFlightBoarding('flt-fy204', { manual_count: 0 })
+    await store.claimFlightBoardingClose('flt-fy204', clock.now(), 'staff-demo', 0)
+    clock.set(new Date('2026-11-14T01:00:00.000Z'))
+    expect((await gate.flights()).map((flight) => flight.flightNumber)).toEqual(['FY 318'])
+  })
+})
+
 describe('GateService.gates', () => {
   it('lists the gates of one airport, number-aware, with the open flight', async () => {
     const { gate } = build()

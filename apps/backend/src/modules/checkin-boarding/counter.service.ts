@@ -15,7 +15,7 @@ import type {
 import { CheckInService } from './checkin.service'
 import { bagAllowance } from './domain/allowance'
 import { allocateExcess, bagTagNumber, carryOnResult, checkedBagRefusal, excessFee, roundKg } from './domain/baggage'
-import { computeWindow } from './domain/window'
+import { computeWindow, workingWindow } from './domain/window'
 import { CheckInError, invalidState, notFound, validation } from './errors'
 import { toBagView, toFlightSummary, toStaffCheckInView, toStaffRow } from './mappers'
 import { AUDIT, BOOKINGS, CLOCK, FLIGHTS, PAYMENTS, PRICING, SEATS, SETTINGS, TIERS } from './providers/providers'
@@ -75,9 +75,19 @@ export class CounterService {
   /**
    * The passenger list of the counter. A search (a flight, a booking ref or a name) lists the booked passengers,
    * also the ones who have not started a check-in; with nothing to search for the list is every check-in.
+   * A flight number stands for the flight of that number the counter works with now (see `flightIdOf`).
    */
-  async search(actor: Actor, query: { flightId?: string; pnr?: string; name?: string }): Promise<StaffCheckInRow[]> {
+  async search(
+    actor: Actor,
+    search: { flightId?: string; flightNumber?: string; pnr?: string; name?: string },
+  ): Promise<StaffCheckInRow[]> {
     this.staffIdOf(actor)
+    const { flightNumber, ...query } = search
+    if (flightNumber?.trim()) {
+      const flightId = await this.flightIdOf(flightNumber)
+      if (!flightId) return []
+      query.flightId = flightId
+    }
     const found = await this.store.searchCheckIns(query)
     const searching = Boolean(query.flightId || query.pnr?.trim() || query.name?.trim())
     const booked = searching
@@ -124,6 +134,18 @@ export class CounterService {
       if (!booking.cancelled && !started.has(couponKey(booking.bookingPassengerId, booking.flightId))) rows.push(rowOf(booking, null))
     }
     return rows
+  }
+
+  /**
+   * The flight behind a flight number typed at the counter. The number repeats every day, so it is the next flight of
+   * that number to leave in the working window, or the last one that left when none is still to come.
+   */
+  private async flightIdOf(flightNumber: string): Promise<string | undefined> {
+    const now = this.clock.now()
+    const { from, to } = workingWindow(now, await this.settings.window())
+    const compact = (value: string) => value.replace(/\s+/g, '').toUpperCase()
+    const same = (await this.flights.departingBetween(from, to)).filter((flight) => compact(flight.flightNumber) === compact(flightNumber))
+    return (same.find((flight) => flight.depAt.getTime() >= now.getTime()) ?? same.at(-1))?.id
   }
 
   /** The agent starts the check-in of a booked passenger who has not started one online. */

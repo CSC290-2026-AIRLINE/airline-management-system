@@ -172,7 +172,16 @@ describe('DbFlights', () => {
       destination: { code: 'NRT', city: 'Tokyo Narita', country: 'jp' },
       routeId: 'rt-bkk-nrt',
     })
-    await expect(flights.list()).resolves.toHaveLength(1)
+  })
+
+  it('reads the flights that depart between two instants, earliest first', async () => {
+    const db = { flight: { findMany: jest.fn().mockResolvedValue([flightRow]) } }
+    const from = new Date('2026-11-10T13:00:00.000Z')
+    const to = new Date('2026-11-12T01:00:00.000Z')
+    await expect(new DbFlights(db as unknown as DbService).departingBetween(from, to)).resolves.toHaveLength(1)
+    expect(db.flight.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { dep_at: { gte: from, lte: to } }, orderBy: { dep_at: 'asc' } }),
+    )
   })
 
   it('an unknown flight is null', async () => {

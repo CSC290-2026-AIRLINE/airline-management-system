@@ -22,8 +22,8 @@ const row = (over: Partial<StaffCheckInRow>): StaffCheckInRow => ({
   ...over,
 })
 
-test('parseSearch: a flight number selects the flight', () => {
-  assert.deepEqual(parseSearch('fy 204', flights), { flightId: 'f1' })
+test('parseSearch: a flight number searches that number, the server picks the flight of the day', () => {
+  assert.deepEqual(parseSearch('fy204', flights), { flightNumber: 'FY 204' })
 })
 
 test('parseSearch: six alphanumerics are a PNR', () => {

@@ -2,7 +2,7 @@
 import type { FlightSummary, StaffCheckInRow } from '../api/types.ts'
 
 export interface CounterSearch {
-  flightId?: string
+  flightNumber?: string
   pnr?: string
   name?: string
 }
@@ -14,8 +14,9 @@ export function parseSearch(text: string, flights: FlightSummary[]): CounterSear
   const trimmed = text.trim()
   if (trimmed === '') return {}
   const compact = trimmed.replace(/\s+/g, '').toUpperCase()
+  // The same number flies every day, so the server picks which of its flights the counter means.
   const flight = flights.find((item) => item.flightNumber.replace(/\s+/g, '').toUpperCase() === compact)
-  if (flight) return { flightId: flight.id }
+  if (flight) return { flightNumber: flight.flightNumber }
   if (/^[A-Z0-9]{6}$/.test(compact)) return { pnr: compact }
   return { name: trimmed }
 }

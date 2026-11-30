@@ -69,6 +69,8 @@ export interface CheckInRepository {
   /** Turns a gate on or off; a gate that is not there is a 404. */
   setGateActive(id: string, isActive: boolean): Promise<GateRecord>
   flightBoarding(flightId: string): Promise<FlightBoardingRecord | null>
+  /** The boardings of many flights in one read; a flight with no gate yet has none. */
+  flightBoardings(flightIds: string[]): Promise<FlightBoardingRecord[]>
   /** The flight boardings that are not closed yet: the flights that still board. */
   openFlightBoardings(): Promise<FlightBoardingRecord[]>
   upsertFlightBoarding(flightId: string, gateId: string): Promise<FlightBoardingRecord>

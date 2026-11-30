@@ -52,7 +52,8 @@ export interface FlightProvider {
   byId(id: string): Promise<FlightRecord | null>
   /** Several flights in one read; an id that is not a flight is left out. */
   byIds(ids: string[]): Promise<FlightRecord[]>
-  list(): Promise<FlightRecord[]>
+  /** The flights that depart between two instants, both included, earliest first. */
+  departingBetween(from: Date, to: Date): Promise<FlightRecord[]>
   /** Every airport of the airline, sorted by code. */
   airports(): Promise<AirportRecord[]>
 }

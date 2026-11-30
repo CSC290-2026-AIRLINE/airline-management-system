@@ -2,7 +2,7 @@ import type { Actor } from './actor'
 import { CheckInService } from './checkin.service'
 import { CounterService } from './counter.service'
 import { SPECIMEN_LINE1, buildLine2, buildSpecimenLine2 } from './domain/mrz'
-import { BOOKINGS } from './providers/fixtures'
+import { BOOKINGS, FLIGHTS } from './providers/fixtures'
 import {
   FixtureBookings,
   FixtureClock,
@@ -684,6 +684,24 @@ describe('CounterService lookups', () => {
     expect(byPnr.map((row) => row.pnr)).toEqual(['EC224G'])
     const byName = await counter.search(staff, { name: 'saetang' })
     expect(byName.map((row) => row.passengerName)).toEqual(['Pim Saetang'])
+  })
+
+  it('a flight number searches the flight of that number that leaves next, not an older one', async () => {
+    const { counter, clock } = build()
+    const fy204 = FLIGHTS.find((flight) => flight.id === 'flt-fy204')!
+    // The same number flew the evening before: listed first, earliest departure first.
+    const earlier = { ...fy204, id: 'flt-fy204-earlier', depAt: new Date(fy204.depAt.getTime() - 10 * 3600_000) }
+    const spy = jest.spyOn(FixtureFlights.prototype, 'departingBetween').mockResolvedValue([earlier, fy204])
+    const rows = await counter.search(staff, { flightNumber: 'fy204' })
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.every((row) => row.flightId === 'flt-fy204')).toBe(true)
+    // Once both have left, the last one to leave is the one the counter means.
+    clock.set(new Date(fy204.depAt.getTime() + 3600_000))
+    expect((await counter.search(staff, { flightNumber: 'FY 204' })).every((row) => row.flightId === 'flt-fy204')).toBe(true)
+    // A number that does not fly in the window finds nobody.
+    spy.mockResolvedValue([earlier])
+    clock.set(new Date(earlier.depAt.getTime() - 3600_000))
+    expect(await counter.search(staff, { flightNumber: 'FY 999' })).toEqual([])
   })
 })
 

@@ -68,8 +68,10 @@ export class FixtureFlights implements FlightProvider {
     return FLIGHTS.filter((f) => ids.includes(f.id))
   }
 
-  async list(): Promise<FlightRecord[]> {
-    return FLIGHTS
+  async departingBetween(from: Date, to: Date): Promise<FlightRecord[]> {
+    return FLIGHTS.filter((f) => f.depAt.getTime() >= from.getTime() && f.depAt.getTime() <= to.getTime()).sort(
+      (a, b) => a.depAt.getTime() - b.depAt.getTime(),
+    )
   }
 
   /** The airports of the demo, sorted by code. */
