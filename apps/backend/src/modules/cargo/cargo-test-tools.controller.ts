@@ -6,6 +6,7 @@ import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
 import { CargoBookingService } from './cargo-booking.service'
 import { CargoClaimsService } from './cargo-claims.service'
 import { CargoEventsService } from './cargo-events.service'
+import { addDays, localDateStr, localHourToUtc } from './cargo-input'
 
 // MOCK: replace with Feature 2 / Feature 9 data
 const TEST_AIRCRAFT_TYPE = {
@@ -65,7 +66,10 @@ export class CargoTestToolsController {
   @Post('flights')
   async createTestFlights() {
     const aircraftType = await this.ensureAircraftType()
-    const routes = await this.db.route.findMany({ where: { is_active: true } })
+    const routes = await this.db.route.findMany({
+      where: { is_active: true },
+      include: { airport_route_originToairport: { select: { timezone: true } } },
+    })
 
     if (routes.length === 0) {
       return { error: 'No routes found. Run npm run db:seed first.' }
@@ -83,9 +87,9 @@ export class CargoTestToolsController {
         const flightNumber = `FY${(ri + 1) * 100 + 1}`
         const depHourLocal = DEP_HOURS_LOCAL[ri % DEP_HOURS_LOCAL.length]
 
-        const serviceDate = new Date(now)
-        serviceDate.setUTCDate(serviceDate.getUTCDate() + dayOffset)
-        const serviceDateStr = serviceDate.toISOString().slice(0, 10)
+        // service_date and the departure hour are the origin airport's local date and time.
+        const originZone = route.airport_route_originToairport.timezone
+        const serviceDateStr = addDays(localDateStr(now, originZone), dayOffset)
 
         const existing = await this.db.flight.findUnique({
           where: { flight_number_service_date: { flight_number: flightNumber, service_date: new Date(serviceDateStr + 'T00:00:00Z') } },
@@ -95,7 +99,7 @@ export class CargoTestToolsController {
           continue
         }
 
-        const depAt = localToUtc(serviceDateStr, depHourLocal)
+        const depAt = localHourToUtc(serviceDateStr, depHourLocal, originZone)
         const arrAt = new Date(depAt.getTime() + route.block_time_min * 60_000)
 
         await this.db.flight.create({
@@ -290,11 +294,6 @@ export class CargoTestToolsController {
       },
     })
   }
-}
-
-function localToUtc(dateStr: string, hourLocal: number): Date {
-  // All seeded airports are Asia/Bangkok (UTC+7)
-  return new Date(`${dateStr}T${String(hourLocal).padStart(2, '0')}:00:00+07:00`)
 }
 
 function randomBetween(min: number, max: number): number {

@@ -13,6 +13,31 @@ export function addDays(dateStr: string, days: number): string {
   return d.toISOString().slice(0, 10)
 }
 
+/** The UTC instant of a whole local hour on `dateStr` in `timeZone` (for example 08:00 at the origin airport). */
+export function localHourToUtc(dateStr: string, hour: number, timeZone: string): Date {
+  const wallClock = Date.parse(`${dateStr}T${String(hour).padStart(2, '0')}:00:00Z`)
+  // Minutes the zone is ahead of UTC at an instant, read from the zone's own local date and time.
+  const offsetMs = (at: number) => {
+    const p = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hourCycle: 'h23',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+        .formatToParts(new Date(at))
+        .map((part) => [part.type, Number(part.value)]),
+    )
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - at
+  }
+  // A second pass settles an hour that sits across a DST change from the first guess.
+  const first = wallClock - offsetMs(wallClock)
+  return new Date(wallClock - offsetMs(first))
+}
+
 /** True for a real calendar date written as YYYY-MM-DD (2026-02-30 and 2026-13-01 are false). */
 export function isIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
