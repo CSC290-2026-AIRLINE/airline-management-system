@@ -1,3 +1,4 @@
+import type { Response } from 'express'
 import { CargoDeskController } from './cargo-desk.controller'
 import type { CargoDeskService } from './cargo-desk.service'
 import type { CargoOperationsService } from './cargo-operations.service'
@@ -20,6 +21,18 @@ describe('CargoDeskController', () => {
   afterEach(() => {
     jest.useRealTimers()
     jest.clearAllMocks()
+  })
+
+  it('exports every matching booking as CSV, not a capped first page', async () => {
+    const res = { set: jest.fn() } as unknown as Response
+    await expect(controller.listBookings('booked', undefined, '4', '50', undefined, undefined, undefined, 'csv', res)).resolves.toBe('csv')
+    expect(desk.listBookings).toHaveBeenCalledWith(expect.objectContaining({ all: true, status: 'booked', page: 1 }))
+    expect(desk.bookingsToCsv).toHaveBeenCalledWith([{ id: 'b1' }])
+  })
+
+  it('pages the JSON list', async () => {
+    await controller.listBookings(undefined, undefined, '4', '50')
+    expect(desk.listBookings).toHaveBeenCalledWith(expect.objectContaining({ all: false, page: 4, pageSize: 50 }))
   })
 
   it('defaults the flight range to the Bangkok date, not the UTC one', () => {

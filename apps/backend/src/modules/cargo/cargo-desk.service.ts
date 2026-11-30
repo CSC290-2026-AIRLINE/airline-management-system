@@ -66,9 +66,13 @@ export class CargoDeskService {
     flightId?: string
     shipDate?: string
     commodityTypeId?: string
+    /** Every matching row in one page (the CSV export); page and pageSize then only shape the response. */
+    all?: boolean
   }) {
     const { status, q, page, pageSize, flightId, shipDate, commodityTypeId } = opts
-    const offset = (page - 1) * pageSize
+    // LIMIT NULL is LIMIT ALL in PostgreSQL.
+    const limit = opts.all ? null : pageSize
+    const offset = opts.all ? 0 : (page - 1) * pageSize
     const search = q ? `%${q}%` : null
 
     const rows = await this.db.$queryRaw<BookingRow[]>`
@@ -107,7 +111,7 @@ export class CargoDeskService {
         AND (${shipDate ?? null}::date IS NULL OR f.service_date = ${shipDate ?? null}::date)
         AND (${commodityTypeId ?? null}::uuid IS NULL OR s.commodity_type_id = ${commodityTypeId ?? null}::uuid)
       ORDER BY s.booked_at DESC
-      LIMIT ${pageSize} OFFSET ${offset}
+      LIMIT ${limit}::bigint OFFSET ${offset}
     `
 
     const totalRows = await this.db.$queryRaw<{ total: bigint }[]>`

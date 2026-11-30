@@ -414,6 +414,20 @@ describe('CargoDeskService CSV exports', () => {
     expect(lines).toHaveLength(3)
   })
 
+  it('reads every matching booking for the export instead of one capped page', async () => {
+    const db = makeDb()
+    db.$queryRaw.mockResolvedValue([])
+    const exporter = new CargoDeskService(db as never, makeEventsService() as unknown as CargoEventsService)
+    const limitAndOffset = () => (db.$queryRaw.mock.calls[0] as unknown[]).slice(-2)
+
+    await exporter.listBookings({ page: 1, pageSize: 20, all: true })
+    expect(limitAndOffset()).toEqual([null, 0])
+
+    db.$queryRaw.mockClear()
+    await exporter.listBookings({ page: 3, pageSize: 20 })
+    expect(limitAndOffset()).toEqual([20, 40])
+  })
+
   it('writes only the header for an empty list', () => {
     expect(service.bookingsToCsv([])).toBe(
       'Booking,AWB,Shipper,Consignee,Flight,Ship date,Commodity,Pieces,Chargeable kg,Charge,Currency,Status,Booked at',

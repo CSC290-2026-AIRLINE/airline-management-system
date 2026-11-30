@@ -90,8 +90,10 @@ export class CargoDeskController {
   ) {
     const isCsv = format === 'csv'
     const page = isCsv ? 1 : Math.max(1, Number(pageStr) || 1)
-    const pageSize = isCsv ? 5000 : Math.min(100, Math.max(1, Number(pageSizeStr) || 20))
+    const pageSize = Math.min(100, Math.max(1, Number(pageSizeStr) || 20))
     const result = this.desk.listBookings({
+      // The CSV export holds every matching booking, not one page.
+      all: isCsv,
       status: status || undefined,
       q: q || undefined,
       page,
