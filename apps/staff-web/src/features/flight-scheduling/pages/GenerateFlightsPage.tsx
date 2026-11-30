@@ -12,7 +12,7 @@ import { StatusPill } from '../components/StatusPill'
 import { Toast } from '../components/Toast'
 import { Card } from '../components/Card'
 import { TableWrap } from '../components/TableWrap'
-import { clockOf, formatServiceDate, localParts, localToIso } from '../format'
+import { formatServiceDate, localParts, localToIso } from '../format'
 import {
   approvalBody,
   approvalOutcome,
@@ -347,10 +347,11 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
     if (!oneOff) return
     const route = routeById.get(oneOff.route_id)
     if (!route) return
-    const [h, m] = oneOff.time.split(':').map(Number)
-    const arr = h * 60 + m + route.block_time_min
-    // The time is local at the origin, which is also where the service date counts.
+    // The time is local at the origin, which is also where the service date counts. The arrival is shown local at the destination
+    // and is overnight when it lands on a later calendar day than it left, as the backend does for timetable rows.
     const depAt = localToIso(oneOff.date, oneOff.time, zoneOf(route.origin))
+    const arrAt = new Date(Date.parse(depAt) + route.block_time_min * 60000).toISOString()
+    const arrival = localParts(arrAt, zoneOf(route.destination))
     const row: Row = {
       key: `${oneOff.flight}-${oneOff.date}`,
       flight: oneOff.flight.toUpperCase(),
@@ -358,15 +359,15 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
       origin: route.origin,
       destination: route.destination,
       departs: oneOff.time,
-      arrives: clockOf(arr),
-      overnight: arr >= 24 * 60,
+      arrives: arrival.time,
+      overnight: arrival.date !== localParts(depAt, zoneOf(route.origin)).date,
       skipped: false,
       note: 'one-off flight',
       aircraft: '',
       routeId: route.id,
       patternId: null,
       depAt,
-      arrAt: new Date(Date.parse(depAt) + route.block_time_min * 60000).toISOString(),
+      arrAt,
       approvalId: null,
       check: 'none',
       checkText: '',
