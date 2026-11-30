@@ -271,8 +271,8 @@ describe('BookingReadService customer lists', () => {
       }),
     ])
     h.db.booking_coupon.findMany.mockResolvedValue([
-      { booking_id: 'booking-old', price_total: '100.00', check_in: [] },
-      { booking_id: 'booking-new', price_total: '250.00', check_in: [] },
+      { booking_id: 'booking-old', price_total: '100.00', status: 'confirmed', check_in: [] },
+      { booking_id: 'booking-new', price_total: '250.00', status: 'confirmed', check_in: [] },
     ])
     h.db.booking_service_request.findMany.mockResolvedValue([{ booking_id: 'booking-new' }])
 
@@ -346,12 +346,41 @@ describe('BookingReadService customer lists', () => {
         booking_segment: [listSegment(1, 'BKK', 'NRT', new Date('2026-11-12T02:00:00Z'))],
       }),
     ])
-    h.db.booking_coupon.findMany.mockResolvedValue([{ booking_id: 'checked-in', price_total: '100', check_in: [{ status: 'checked_in' }] }])
+    h.db.booking_coupon.findMany.mockResolvedValue([
+      { booking_id: 'checked-in', price_total: '100', status: 'confirmed', check_in: [{ status: 'checked_in' }] },
+    ])
 
     const trips = await h.service.listCustomerTrips('user-1')
 
     expect(trips.upcoming.map((item) => item.reference)).toEqual(['FUT123'])
     expect(trips.past.map((item) => item.reference)).toEqual(['CAN123', 'CHK123', 'DEP123'])
+  })
+
+  it('keeps a return trip upcoming after the outbound departs or is checked in', async () => {
+    const h = makeHarness()
+    h.db.customer.findUnique.mockResolvedValue({ id: 'customer-1' })
+    h.db.booking.findMany.mockResolvedValue([
+      listRow({
+        id: 'return',
+        booking_reference: 'RET123',
+        status: 'confirmed',
+        booking_segment: [
+          listSegment(1, 'BKK', 'HKT', new Date('2026-11-07T02:00:00Z')),
+          listSegment(2, 'HKT', 'BKK', new Date('2026-11-12T02:00:00Z')),
+        ],
+      }),
+    ])
+    h.db.booking_coupon.findMany.mockResolvedValue([
+      { booking_id: 'return', price_total: '100', status: 'confirmed', check_in: [{ status: 'boarded' }] },
+      { booking_id: 'return', price_total: '100', status: 'confirmed', check_in: [] },
+      // A coupon the airline cancelled never needs a check-in.
+      { booking_id: 'return', price_total: '0', status: 'cancelled', check_in: [] },
+    ])
+
+    const trips = await h.service.listCustomerTrips('user-1')
+
+    expect(trips.upcoming.map((item) => item.reference)).toEqual(['RET123'])
+    expect(trips.past).toEqual([])
   })
 
   it('rejects a user without a customer profile', async () => {

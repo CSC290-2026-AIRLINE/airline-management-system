@@ -152,6 +152,7 @@ const COUPON_DETAIL_SELECT = {
 const COUPON_EXTRA_SELECT = {
   booking_id: true,
   price_total: true,
+  status: true,
   check_in: { select: { status: true } },
 } satisfies Prisma.booking_couponSelect
 
@@ -218,7 +219,9 @@ type ServiceRequestRow = Prisma.booking_service_requestGetPayload<{ select: type
 interface ListExtras {
   total: number
   openServiceRequests: number
-  checkedIn: boolean
+  // Live (held or confirmed) coupons, and how many of them are checked in.
+  liveCoupons: number
+  checkedInCoupons: number
 }
 
 interface CustomerBookingEntry {
@@ -226,7 +229,7 @@ interface CustomerBookingEntry {
   past: boolean
 }
 
-const EMPTY_EXTRAS: ListExtras = { total: 0, openServiceRequests: 0, checkedIn: false }
+const EMPTY_EXTRAS: ListExtras = { total: 0, openServiceRequests: 0, liveCoupons: 0, checkedInCoupons: 0 }
 
 @Injectable()
 export class BookingReadService implements BookingReadPort {
@@ -485,9 +488,11 @@ export class BookingReadService implements BookingReadPort {
     const entries = rows.map<CustomerBookingEntry>((row) => {
       const extra = extras.get(row.id) ?? EMPTY_EXTRAS
       const item = this.toListItem(row, extra)
-      const departed = item.travelDate !== null && item.travelDate.getTime() <= now
+      // A return or multi-city trip stays upcoming until its last flight leaves or every live coupon is checked in.
+      const departed = item.travelEndDate !== null && item.travelEndDate.getTime() <= now
       const closed = row.status === 'cancelled' || row.status === 'expired'
-      return { item, past: closed || departed || extra.checkedIn }
+      const allCheckedIn = extra.liveCoupons > 0 && extra.checkedInCoupons === extra.liveCoupons
+      return { item, past: closed || departed || allCheckedIn }
     })
 
     // The doc's order: by booked_at, newest first. Upcoming and past are separate tabs, so upcoming comes first.
@@ -502,7 +507,7 @@ export class BookingReadService implements BookingReadPort {
 
     const ids = rows.map((row) => row.id)
     for (const id of ids) {
-      extras.set(id, { total: 0, openServiceRequests: 0, checkedIn: false })
+      extras.set(id, { total: 0, openServiceRequests: 0, liveCoupons: 0, checkedInCoupons: 0 })
     }
 
     const [coupons, requests] = await Promise.all([
@@ -522,8 +527,12 @@ export class BookingReadService implements BookingReadPort {
         continue
       }
       extra.total += Number(coupon.price_total)
+      if (!LIVE_COUPON_STATUSES.includes(coupon.status)) {
+        continue
+      }
+      extra.liveCoupons += 1
       if (coupon.check_in.some((checkIn) => CHECKED_IN_STATUSES.has(checkIn.status))) {
-        extra.checkedIn = true
+        extra.checkedInCoupons += 1
       }
     }
 
