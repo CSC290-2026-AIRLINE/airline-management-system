@@ -169,6 +169,9 @@ export class ConfirmService {
             if (error instanceof BookingError && error.code === 'SEAT_UNAVAILABLE') throw new LatePaymentSeatsGoneError()
             throw error
           }
+          // Expiry also released the chosen seats. Their seat type is priced into the coupons, so a seat that is gone
+          // counts as seats gone (refund) rather than a confirmed booking without the seat that was paid for.
+          if (!(await this.seats.retakeReleasedForBooking(tx, locked.id, now))) throw new LatePaymentSeatsGoneError()
         }
         await this.inventory.sell(tx, keys, count, award)
         await this.statusService.move(tx, { id: locked.id, status: locked.status }, 'confirmed', {

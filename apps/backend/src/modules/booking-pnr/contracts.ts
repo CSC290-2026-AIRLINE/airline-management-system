@@ -84,6 +84,7 @@ export interface HoldSeatInput {
 export interface SeatPort {
   holdForBooking: (tx: BookingTransaction, bookingId: string, seats: HoldSeatInput[], expiresAt: Date) => Promise<void>
   assignHeldForBooking: (tx: BookingTransaction, bookingId: string, assignedAt: Date) => Promise<void>
+  retakeReleasedForBooking: (tx: BookingTransaction, bookingId: string, heldAt: Date) => Promise<boolean>
   releaseForBooking: (tx: BookingTransaction, bookingId: string, releasedAt: Date) => Promise<void>
   releaseForCoupon: (tx: BookingTransaction, couponId: string, releasedAt: Date) => Promise<void>
 }

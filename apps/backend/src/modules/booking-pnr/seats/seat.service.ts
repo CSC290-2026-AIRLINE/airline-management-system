@@ -67,6 +67,59 @@ export class SeatService implements SeatPort {
     })
   }
 
+  /**
+   * B3: a late payment takes back the seats the hold's expiry released, as `held` rows that assignHeldForBooking then
+   * assigns. Returns false and changes nothing when any of them is gone: taken by someone else, or blocked or missing
+   * after an aircraft change. The coupon's price includes the seat type, so the booking must not confirm without it.
+   */
+  async retakeReleasedForBooking(tx: BookingTransaction, bookingId: string, heldAt: Date): Promise<boolean> {
+    const released = await tx.seat_assignment.findMany({
+      where: { status: 'released', booking_coupon: { booking_id: bookingId, status: 'expired' } },
+      orderBy: [{ released_at: 'desc' }, { created_at: 'desc' }],
+      include: { booking_coupon: { select: { booking_segment: { select: { cabin: true } } } } },
+    })
+    if (!released.length) return true
+    // Expiry releases every seat of the hold at one moment, so the seats to take back are the ones released last.
+    // Older released rows are seats changed during the hold and stay history.
+    const lastRelease = released[0].released_at?.getTime()
+    const toRetake = new Map<string, (typeof released)[number]>()
+    for (const row of released) {
+      if (row.released_at?.getTime() === lastRelease && !toRetake.has(row.booking_coupon_id)) toRetake.set(row.booking_coupon_id, row)
+    }
+
+    const layouts = new Map<string, Awaited<ReturnType<SeatMapPort['getSeatMap']>>>()
+    for (const row of toRetake.values()) {
+      let layout = layouts.get(row.flight_id)
+      if (!layout) {
+        layout = await this.layouts.getSeatMap(row.flight_id)
+        layouts.set(row.flight_id, layout)
+      }
+      const seat = layout.rows.flatMap((seatRow) => seatRow.seats).find((item) => item.seatCode === row.seat_code)
+      if (!seat || seat.blocked || seat.cabin !== row.booking_coupon.booking_segment.cabin) return false
+      const taken = await tx.seat_assignment.findFirst({
+        where: { flight_id: row.flight_id, seat_code: row.seat_code, status: { not: 'released' } },
+        select: { id: true },
+      })
+      if (taken) return false
+    }
+
+    for (const row of toRetake.values()) {
+      await tx.seat_assignment.create({
+        data: {
+          booking_coupon_id: row.booking_coupon_id,
+          flight_id: row.flight_id,
+          seat_code: row.seat_code,
+          status: 'held',
+          hold_expires_at: heldAt,
+          fee_amount: row.fee_amount,
+          payment_id: row.payment_id,
+          updated_at: heldAt,
+        },
+      })
+    }
+    return true
+  }
+
   async releaseForBooking(tx: BookingTransaction, bookingId: string, releasedAt: Date): Promise<void> {
     await tx.seat_assignment.updateMany({
       where: { status: { in: ['held', 'assigned'] }, booking_coupon: { booking_id: bookingId } },

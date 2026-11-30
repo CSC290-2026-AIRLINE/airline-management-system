@@ -83,7 +83,10 @@ function makeHarness() {
     hold: jest.fn().mockResolvedValue(undefined),
     sell: jest.fn().mockResolvedValue(undefined),
   }
-  const seats = { assignHeldForBooking: jest.fn().mockResolvedValue(undefined) }
+  const seats = {
+    assignHeldForBooking: jest.fn().mockResolvedValue(undefined),
+    retakeReleasedForBooking: jest.fn().mockResolvedValue(true),
+  }
   const refunds = { record: jest.fn().mockResolvedValue(undefined) }
   const pricing = { redeem: jest.fn().mockResolvedValue(undefined) }
   const screening = { screen: jest.fn().mockResolvedValue({ result: 'clear', reasons: [] }) }
@@ -211,10 +214,37 @@ describe('ConfirmService.confirmBooking', () => {
     expect(result).toMatchObject({ bookingId: 'booking-1', reference: 'ABC123', status: 'confirmed', total: 297, confirmedAt: NOW })
   })
 
+  it('takes back the seats the expiry released before a late payment confirms', async () => {
+    const h = makeHarness()
+    h.booking.status = 'expired'
+
+    await h.service.confirmBooking('ABC123')
+
+    expect(h.seats.retakeReleasedForBooking).toHaveBeenCalledWith(h.tx, 'booking-1', NOW)
+    expect(h.seats.retakeReleasedForBooking.mock.invocationCallOrder[0]).toBeLessThan(
+      h.seats.assignHeldForBooking.mock.invocationCallOrder[0],
+    )
+  })
+
+  it('refunds a late payment instead of confirming without a chosen seat that is gone', async () => {
+    const h = makeHarness()
+    h.booking.status = 'expired'
+    h.seats.retakeReleasedForBooking.mockResolvedValue(false)
+
+    await expect(h.service.confirmBooking('ABC123')).rejects.toMatchObject({ code: 'HOLD_EXPIRED_REFUNDED', status: 409 })
+
+    expect(h.refunds.record).toHaveBeenCalledWith({ bookingId: 'booking-1', amount: 297, currency: 'USD', reason: 'hold_expired' })
+    expect(h.inventory.sell).not.toHaveBeenCalled()
+    expect(h.tx.booking.update).not.toHaveBeenCalled()
+    expect(h.seats.assignHeldForBooking).not.toHaveBeenCalled()
+    expect(h.events.publish).not.toHaveBeenCalled()
+  })
+
   it('does not take seats from held when confirming a live hold', async () => {
     const h = makeHarness()
     await h.service.confirmBooking('ABC123')
     expect(h.inventory.hold).not.toHaveBeenCalled()
+    expect(h.seats.retakeReleasedForBooking).not.toHaveBeenCalled()
     expect(h.inventory.sell).toHaveBeenCalledTimes(1)
   })
 
