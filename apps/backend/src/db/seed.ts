@@ -3481,14 +3481,14 @@ async function seedSecurityScreening(
   const viktorRunId = sid('r07', 1)
 
   const checks = [
-    // Strong match held (unreviewed in Screening Queue!)
+    // Strong match held at check-in (unreviewed in Screening Queue; F6's on_hold check-in points at this run)
     {
       id: sid('s07', 1),
       run_id: viktorRunId,
       passenger_id: viktor.passengerId,
       flight_id: fUpNrt.id,
       pnr_id: bundles.get('b_viktor_nrt')!.bookingId,
-      trigger_point: 'booking',
+      trigger_point: 'check_in',
       watchlist_entry_id: sid('w07', 1),
       match_level: 'strong',
       outcome: 'held',
@@ -3533,7 +3533,7 @@ async function seedSecurityScreening(
       snap_entry_passport: 'GB5512999',
       occurred_at: utcDateTime(-1, 8, 6),
     },
-    // Probable match flagged and reviewed as false_positive (with revision 1 + 2!)
+    // Probable match held at check-in and reviewed as false_positive (with revision 1 + 2!)
     {
       id: sid('s07', 3),
       run_id: sid('r07', 3),
@@ -3543,7 +3543,7 @@ async function seedSecurityScreening(
       trigger_point: 'check_in',
       watchlist_entry_id: sid('w07', 4),
       match_level: 'probable',
-      outcome: 'flagged',
+      outcome: 'held',
       name_similarity: 0.85,
       snap_first_name: 'Chidi',
       snap_last_name: 'Okafor',
@@ -3606,7 +3606,8 @@ async function seedSecurityScreening(
     }
   }
 
-  // Reviews for Chidi's flagged check (rev 1 confirmed then rev 2 corrected to false_positive)
+  // Reviews for Chidi's held check (rev 1 confirmed then rev 2 corrected to false_positive). Only a confirm notifies the
+  // authority, so rev 2 has no authority_notified_at.
   const reviews = [
     {
       id: sid('v07', 1),
@@ -3626,7 +3627,7 @@ async function seedSecurityScreening(
       reviewed_by_staff_id: securityStaffId,
       review_note: 'Verified passport number NG6612390 differs from watchlist entry NG6612000; cleared to travel.',
       reviewed_at: utcDateTime(-4, 0, 35),
-      authority_notified_at: utcDateTime(-4, 0, 36),
+      authority_notified_at: null,
     },
   ]
   for (const rev of reviews) {
