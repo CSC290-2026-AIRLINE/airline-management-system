@@ -31,6 +31,23 @@ describe('Staff assistance flow', () => {
     decision_note: null,
     requested_at: now,
     status,
+    booking_passenger: {
+      passenger_type: 'adult',
+      passenger: { first_name: 'Alex', last_name: 'Example' },
+      booking: {
+        status: 'confirmed',
+        booking_reference: 'ABC123',
+        booking_segment: [
+          {
+            id: 'segment',
+            flight_id: 'flight',
+            seat_inventory: {
+              flight: { flight_number: 'FT100', dep_at: now, route: { airport_route_originToairport: { timezone: 'Asia/Bangkok' } } },
+            },
+          },
+        ],
+      },
+    },
   })
   const db = {
     staff: {
