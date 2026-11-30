@@ -875,27 +875,34 @@ export class FixPublishService {
     const legs = [...world.legs.values()].filter((leg) => world.scope.has(leg.pairingId))
     if (legs.length === 0) return []
     const byFlight = new Map(legs.map((leg) => [leg.flightId, leg]))
-    const [paired, events] = await Promise.all([
-      this.db.pairing_leg.findMany({ where: { id: { in: legs.map((leg) => leg.id) } }, select: { id: true, created_at: true } }),
-      this.db.flight_event.findMany({
-        where: { flight_id: { in: [...byFlight.keys()] }, type: { in: [...FLIGHT_CHANGE_TYPES] } },
-        orderBy: { occurred_at: 'desc' },
-        take: 200,
-        select: {
-          flight_id: true,
-          type: true,
-          delay_minutes: true,
-          old_dep_at: true,
-          new_dep_at: true,
-          new_destination: true,
-          old_aircraft_id: true,
-          new_aircraft_id: true,
-          disruption_reason_code: true,
-          occurred_at: true,
-        },
-      }),
-    ])
+    const paired = await this.db.pairing_leg.findMany({
+      where: { id: { in: legs.map((leg) => leg.id) } },
+      select: { id: true, created_at: true },
+    })
     const pairedAt = new Map(paired.map((row) => [row.id, row.created_at]))
+    // "After it was paired" is asked per flight in the query, not filtered from a capped page of the newest events, so a run whose
+    // flights were re-timed many times still lists every change that matters.
+    const since = legs.flatMap((leg) => {
+      const at = pairedAt.get(leg.id)
+      return at === undefined ? [] : [{ flight_id: leg.flightId, occurred_at: { gt: at } }]
+    })
+    if (since.length === 0) return []
+    const events = await this.db.flight_event.findMany({
+      where: { OR: since, type: { in: [...FLIGHT_CHANGE_TYPES] } },
+      orderBy: { occurred_at: 'desc' },
+      select: {
+        flight_id: true,
+        type: true,
+        delay_minutes: true,
+        old_dep_at: true,
+        new_dep_at: true,
+        new_destination: true,
+        old_aircraft_id: true,
+        new_aircraft_id: true,
+        disruption_reason_code: true,
+        occurred_at: true,
+      },
+    })
     const recent = events.filter((event) => {
       const leg = byFlight.get(event.flight_id)
       const since = leg ? pairedAt.get(leg.id) : undefined

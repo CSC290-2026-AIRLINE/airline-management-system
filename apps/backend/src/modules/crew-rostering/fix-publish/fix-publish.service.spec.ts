@@ -800,6 +800,16 @@ describe('FixPublishService.flightChanges', () => {
     expect(await run(world())).toEqual([])
   })
 
+  it('asks only for changes after each flight was paired, with no cap that could drop older ones', async () => {
+    const { run, db } = setup([event({})])
+
+    await run(world())
+
+    const args = db.flight_event.findMany.mock.calls[0][0]
+    expect(args.where.OR).toEqual([{ flight_id: 'flight-1', occurred_at: { gt: paired } }])
+    expect(args).not.toHaveProperty('take')
+  })
+
   it('names the tail numbers of an aircraft change', async () => {
     const { run } = setup([event({ type: 'aircraft_changed', delay_minutes: null, old_aircraft_id: 'ac-1', new_aircraft_id: 'ac-2' })])
 
