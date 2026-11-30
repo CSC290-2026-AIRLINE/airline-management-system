@@ -53,7 +53,7 @@ export class BuildPairingController {
     return this.buildPairingService.generatePairings(body)
   }
 
-  /** The pairings and crew a change to this flight affects. Feature 2 uses it to re-check rosters. */
+  /** The pairings and crew a change to this flight affects, for Feature 2's impact preview, which does not call it yet (docs/f8-g01.md). */
   @Get('flights/:flightId/impact')
   async flightImpact(@Param('flightId', uuidParam('flightId')) flightId: string): Promise<FlightImpactRow> {
     return this.buildPairingService.flightImpact(flightId)
