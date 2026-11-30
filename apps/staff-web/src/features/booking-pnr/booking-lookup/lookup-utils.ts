@@ -103,13 +103,18 @@ export function lookupSearchFromFilters(filters: LookupFilters, page = 1, pageSi
   return search
 }
 const isoDate = (date: Date) => date.toISOString().slice(0, 10)
+const bangkokDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' })
+/** Today's YYYY-MM-DD in Bangkok, the day the backend filters on. */
+export const bangkokToday = (now = new Date()) => bangkokDay.format(now)
 export function lookupDateRange(period: LookupPeriod, now = new Date()): { from?: string; to?: string } {
-  const year = now.getUTCFullYear(),
-    month = now.getUTCMonth(),
-    day = now.getUTCDate()
-  if (period === 'today') return { from: isoDate(now), to: isoDate(now) }
+  // Work on the Bangkok calendar day as a UTC midnight, so the UTC getters below read Bangkok's date.
+  const today = new Date(`${bangkokToday(now)}T00:00:00.000Z`)
+  const year = today.getUTCFullYear(),
+    month = today.getUTCMonth(),
+    day = today.getUTCDate()
+  if (period === 'today') return { from: isoDate(today), to: isoDate(today) }
   if (period === 'week') {
-    const monday = new Date(Date.UTC(year, month, day - ((now.getUTCDay() + 6) % 7)))
+    const monday = new Date(Date.UTC(year, month, day - ((today.getUTCDay() + 6) % 7)))
     return { from: isoDate(monday), to: isoDate(new Date(monday.getTime() + 6 * 86400000)) }
   }
   if (period === 'month') return { from: isoDate(new Date(Date.UTC(year, month, 1))), to: isoDate(new Date(Date.UTC(year, month + 1, 0))) }

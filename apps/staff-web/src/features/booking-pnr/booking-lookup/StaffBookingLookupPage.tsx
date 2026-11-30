@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useBookingPnrApi } from '../api/client'
 import type { StaffBookingPage, StaffBookingQuery } from '../api/types'
 import {
+  bangkokToday,
   lookupDate,
   lookupDateRange,
   lookupFiltersFromSearch,
@@ -178,7 +179,7 @@ function LookupContent() {
     const next = { ...filters, period }
     if (period === 'custom' && (!next.from || !next.to)) {
       const range = lookupDateRange(filters.period)
-      const today = new Date().toISOString().slice(0, 10)
+      const today = bangkokToday()
       next.from = range.from ?? today
       next.to = range.to ?? today
     }

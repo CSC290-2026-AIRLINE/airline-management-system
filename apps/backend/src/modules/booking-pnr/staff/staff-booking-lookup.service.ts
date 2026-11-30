@@ -28,8 +28,9 @@ export class StaffBookingLookupService {
       if (input.from && input.to && input.from > input.to)
         throw new BookingError('INVALID_BOOKING_STATE', 'Start date must not follow end date', 400)
       query.dateType = input.dateType ?? 'booked'
-      if (input.from) query.from = new Date(`${input.from}T00:00:00.000Z`)
-      if (input.to) query.to = new Date(`${input.to}T23:59:59.999Z`)
+      // The dates are Bangkok days (UTC+7, no DST), as staff read them.
+      if (input.from) query.from = new Date(`${input.from}T00:00:00.000+07:00`)
+      if (input.to) query.to = new Date(`${input.to}T23:59:59.999+07:00`)
       if (input.status) query.status = input.status
       if (input.flightId) query.flightId = input.flightId
     }

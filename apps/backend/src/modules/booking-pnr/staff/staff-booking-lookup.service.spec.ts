@@ -41,7 +41,7 @@ describe('StaffBookingLookupService', () => {
     })
     expect(list).toHaveBeenCalledWith({ search: 'Passenger name', page: 3, pageSize: 10 })
   })
-  it('passes inclusive UTC date bounds, status and flight to B when search is empty', async () => {
+  it('passes inclusive Bangkok day bounds, status and flight to B when search is empty', async () => {
     const { service, list } = fixture()
     await service.list('agent', {
       search: '  ',
@@ -55,8 +55,9 @@ describe('StaffBookingLookupService', () => {
       page: 1,
       pageSize: 20,
       dateType: 'travelling',
-      from: new Date('2026-11-01T00:00:00.000Z'),
-      to: new Date('2026-11-30T23:59:59.999Z'),
+      // Bangkok midnight on 1 Nov is 17:00Z on 31 Oct.
+      from: new Date('2026-10-31T17:00:00.000Z'),
+      to: new Date('2026-11-30T16:59:59.999Z'),
       status: 'held',
       flightId: 'flight',
     })
