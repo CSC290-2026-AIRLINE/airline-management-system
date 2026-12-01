@@ -235,7 +235,7 @@ export function ProductDialog({ product, onClose, onSaved, onError }: Props) {
       <DialogContent className="max-h-[90vh] gap-5 overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{isEdit ? 'Edit product' : 'Add product'}</DialogTitle>
-          <DialogDescription>Prices are in USD and are charged through F5.</DialogDescription>
+          <DialogDescription>Prices are in THB and are charged through F5.</DialogDescription>
         </DialogHeader>
 
         <form className="flex flex-col gap-5" onSubmit={onSubmit} noValidate>
@@ -322,7 +322,7 @@ export function ProductDialog({ product, onClose, onSaved, onError }: Props) {
                 ))}
               </NativeSelect>
             </Field>
-            <Field id="pd-price" label="Selling price (USD)" error={errors.priceAmount}>
+            <Field id="pd-price" label="Selling price (THB)" error={errors.priceAmount}>
               <Input
                 id="pd-price"
                 type="number"
@@ -377,7 +377,7 @@ export function ProductDialog({ product, onClose, onSaved, onError }: Props) {
           )}
 
           <div className="grid gap-5 sm:grid-cols-2">
-            <Field id="pd-cost" label="Purchase cost (USD)" error={errors.purchaseCostAmount}>
+            <Field id="pd-cost" label="Purchase cost (THB)" error={errors.purchaseCostAmount}>
               <Input
                 id="pd-cost"
                 type="number"

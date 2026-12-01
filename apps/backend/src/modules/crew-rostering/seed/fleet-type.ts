@@ -20,7 +20,7 @@ const FLEET_TYPE = {
   max_range_km: 6100,
   min_turnaround_minutes: 50,
   operating_cost_per_hour: 4500,
-  cost_currency: 'USD',
+  cost_currency: 'THB',
 }
 
 /** The model the seeds wrote before; `alignSeededFleet` moves rows still holding it. */

@@ -194,7 +194,7 @@ export class PricingAdapter implements PricingPort {
         refund += priceTotal - couponFee
       }
 
-      return { currency: currency ?? booking?.currency ?? 'USD', fee, refund }
+      return { currency: currency ?? booking?.currency ?? 'THB', fee, refund }
     } catch (error) {
       throw this.translate(error)
     }

@@ -199,7 +199,7 @@ export class CrewPayService {
   }
 
   private async baseCurrency(client: Pick<Tx, 'pricing_setting'> = this.db) {
-    return (await client.pricing_setting.findUnique({ where: { key: 'base_currency' } }))?.value ?? 'USD'
+    return (await client.pricing_setting.findUnique({ where: { key: 'base_currency' } }))?.value ?? 'THB'
   }
 
   /** Who is looking, for the page header ("Thit · Finance"). */

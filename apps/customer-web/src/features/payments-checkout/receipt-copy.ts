@@ -74,7 +74,7 @@ export const AIRPORT_CITIES: Record<string, string> = {
 /**
  * `705` → `705.00`.
  *
- * The frames' total column is headed "Total (USD)", so the cell carries the number and no currency symbol.
+ * The frames' total column is headed "Total (THB)", so the cell carries the number and no currency symbol.
  */
 export function formatAmount(amount: number): string {
   return new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)

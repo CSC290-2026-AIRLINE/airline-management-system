@@ -32,7 +32,7 @@ import { ManageListDialog, type ManageListItem } from './ManageListDialog'
 const NEW_PRODUCT_SENTINEL = '__new__'
 
 function formatMoney(amount: number): string {
-  return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
+  return amount.toLocaleString('en-US', { style: 'currency', currency: 'THB' })
 }
 
 interface Row {
@@ -437,7 +437,7 @@ export function ReceiveDeliveryPage() {
               <TableRow>
                 <TableHead>Product</TableHead>
                 <TableHead className="w-28 text-right">Quantity</TableHead>
-                <TableHead className="w-36 text-right">Unit cost (USD)</TableHead>
+                <TableHead className="w-36 text-right">Unit cost (THB)</TableHead>
                 <TableHead className="w-44">Expiry</TableHead>
                 <TableHead className="text-right">Line total</TableHead>
                 <TableHead className="w-24">

@@ -69,7 +69,7 @@ const MIN_HOLD_MINUTES = 3
 export const RECONCILE_AFTER_MS = 2 * 60 * 1000
 
 /** The base currency every payment is started in. TODO(F5a): read it from a `payment_setting` row. */
-const BASE_CURRENCY = 'USD'
+const BASE_CURRENCY = 'THB'
 
 /** The default number of rows a list endpoint returns. */
 const DEFAULT_LIMIT = 50

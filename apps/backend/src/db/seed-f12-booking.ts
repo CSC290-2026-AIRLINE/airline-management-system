@@ -148,7 +148,7 @@ async function main() {
         trip_type: 'return',
         status: 'confirmed',
         payment_type: 'cash',
-        currency: 'USD',
+        currency: 'THB',
         contact_email: email,
         idempotency_key: 'f12-test-booking',
         booked_at: now,
@@ -246,7 +246,7 @@ async function main() {
     const snackPrice = Number(snack.price_amount)
     const paidTotal = mealPrice + snackPrice
     // F12 records orders in F4's base currency, the same as checkout (CateringSettingsService.baseCurrency).
-    const currency = (await prisma.pricing_setting.findUnique({ where: { key: 'base_currency' } }))?.value?.trim().toUpperCase() || 'USD'
+    const currency = (await prisma.pricing_setting.findUnique({ where: { key: 'base_currency' } }))?.value?.trim().toUpperCase() || 'THB'
     const orderBase = { customer_id: customer.id, booking_id: TEST.booking, flight_id: TEST.outbound, cabin: 'economy', currency }
 
     if (!(await prisma.product_order.findUnique({ where: { id: TEST.orderConfirmed } }))) {

@@ -287,7 +287,7 @@ export async function fetchShop(booking: Booking, flightId: string, cabin: Cabin
       setting,
       cutoffAt: flight ? (flight.cutoffAt ?? defaultCutoffFor(flight.scheduledDeparture)) : '',
       orderWindowOpen: true,
-      currency: 'USD',
+      currency: 'THB',
     }
   }
   const query = new URLSearchParams({ bookingId: booking.id, flightId, cabin })
@@ -331,7 +331,7 @@ export async function fetchShop(booking: Booking, flightId: string, cabin: Cabin
     cutoffAt: wire.cutoffAt,
     clockOffsetMs: wire.catalogTime ? Date.parse(wire.catalogTime) - Date.now() : 0,
     orderWindowOpen: wire.orderWindowOpen,
-    currency: wire.currency ?? 'USD',
+    currency: wire.currency ?? 'THB',
   }
 }
 

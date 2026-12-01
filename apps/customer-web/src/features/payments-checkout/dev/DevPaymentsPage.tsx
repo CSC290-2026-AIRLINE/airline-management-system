@@ -149,7 +149,7 @@ function DevTools() {
         }}
       >
         <label className="flex flex-col gap-1 text-sm">
-          <span className="text-muted-foreground">Amount (USD)</span>
+          <span className="text-muted-foreground">Amount (THB)</span>
           <input
             type="text"
             inputMode="decimal"
@@ -171,7 +171,7 @@ function DevTools() {
           />
         </label>
         <Button type="submit" disabled={!valid || busy !== null}>
-          {busy === 'create' ? 'Creating…' : valid ? `Create test payment of ${value.toFixed(2)} USD` : 'Create test payment'}
+          {busy === 'create' ? 'Creating…' : valid ? `Create test payment of ${value.toFixed(2)} THB` : 'Create test payment'}
         </Button>
       </form>
 

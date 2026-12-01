@@ -667,7 +667,7 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
                   products={products}
                   selectedMealProductId={selectedMealProductId}
                   quantities={quantities}
-                  currency={shop?.currency ?? 'USD'}
+                  currency={shop?.currency ?? 'THB'}
                   onSelectMeal={handleSelectMeal}
                   onAddOne={handleAddOne}
                   onRemoveOne={handleRemoveOne}
@@ -692,7 +692,7 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
             flightDestinationCode={selectedFlight.destination.code}
             cart={cart}
             passengers={booking.passengers}
-            currency={shop?.currency ?? 'USD'}
+            currency={shop?.currency ?? 'THB'}
             canPlaceOrder={canPlaceOrder && !paymentFailed && !orderConfirmed}
             isPlacingOrder={isPlacingOrder}
             isResolvingF5={isResolvingF5}

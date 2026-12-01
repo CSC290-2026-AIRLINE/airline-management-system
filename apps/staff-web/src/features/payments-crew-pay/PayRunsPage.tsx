@@ -58,7 +58,7 @@ export function PayRunsPage({ selectedRunId }: { selectedRunId?: string }) {
   const [status, setStatus] = useState<StatusFilter>('all')
   const [newRunOpen, setNewRunOpen] = useState(false)
 
-  const currency = overview.data?.currency ?? 'USD'
+  const currency = overview.data?.currency ?? 'THB'
   const runs = overview.data?.runs.filter((r) => r.status !== 'cancelled') ?? []
   const years = [...new Set(runs.map((r) => r.period_start.slice(0, 4)))].sort().reverse().slice(0, 3)
   const shown = runs.filter(

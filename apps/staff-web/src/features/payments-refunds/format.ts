@@ -6,8 +6,8 @@ export function formatAmount(amount: number): string {
   return money.format(amount)
 }
 
-/** `45.00 USD`. */
-export function formatMoney(amount: number, currency = 'USD'): string {
+/** `45.00 THB`. */
+export function formatMoney(amount: number, currency = 'THB'): string {
   return `${money.format(amount)} ${currency}`
 }
 

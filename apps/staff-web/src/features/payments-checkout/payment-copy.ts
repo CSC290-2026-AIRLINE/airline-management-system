@@ -9,7 +9,7 @@ import type { PaymentExceptionState, PaymentExceptionTab, PaymentStatus, StaffPa
 /**
  * `705` → `705.00`.
  *
- * The frames' amount column is headed "Amount (USD)", so the cell carries the number and no currency symbol.
+ * The frames' amount column is headed "Amount (THB)", so the cell carries the number and no currency symbol.
  */
 export function formatAmount(amount: number): string {
   return new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)

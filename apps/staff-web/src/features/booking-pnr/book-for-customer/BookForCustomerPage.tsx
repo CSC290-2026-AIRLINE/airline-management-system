@@ -84,7 +84,7 @@ function StaffBookingContent() {
   const customer = account.customer
   const customerMissing = account.missing
   const activeStep: StaffBookingStep = customerMissing && step !== 'held' ? 'search' : step
-  const tripCurrency = held?.currency ?? itinerary?.selections[0]?.fare.currency ?? 'USD'
+  const tripCurrency = held?.currency ?? itinerary?.selections[0]?.fare.currency ?? 'THB'
   /* The stepper starts at the passengers step, because the flights are already chosen when it appears. */
   const stageIndex = activeStep === 'search' ? 0 : activeStep === 'passengers' ? 1 : activeStep === 'seats' ? 2 : 3
   const stageCopy = STEP_COPY[activeStep === 'seats' ? 'seats' : activeStep === 'held' ? 'held' : 'passengers']
