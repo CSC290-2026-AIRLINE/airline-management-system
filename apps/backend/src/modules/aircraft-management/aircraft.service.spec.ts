@@ -42,6 +42,7 @@ describe('AircraftService', () => {
     base_airport_code: 'BKK',
     aircraft_type: { id: 't1', code: 'A320', model: 'A320' },
     aircraft_status_period: periods,
+    _count: { aircraft_maintenance: 0 },
   })
 
   beforeEach(() => {
@@ -107,6 +108,21 @@ describe('AircraftService', () => {
       const [aircraft] = await service.findAll({})
 
       expect(aircraft.current_status).toBe('in_service')
+    })
+
+    it('counts the maintenance requests waiting for approval, so the fleet list can flag them', async () => {
+      db.aircraft.findMany.mockResolvedValue([{ ...aircraftRow([]), _count: { aircraft_maintenance: 2 } }])
+
+      const [aircraft] = await service.findAll({})
+
+      expect(aircraft.pending_requests).toBe(2)
+      expect(db.aircraft.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            _count: { select: { aircraft_maintenance: { where: { status: 'pending_approval', deleted_at: null } } } },
+          }),
+        }),
+      )
     })
   })
 

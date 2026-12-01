@@ -15,6 +15,7 @@ import {
 } from './api/aircraft'
 import { listAircraftTypes } from './api/aircraftType'
 import { errorMessage } from './api/http'
+import { Badge } from '@staff-web/components/ui/badge'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardContent } from '@staff-web/components/ui/card'
 import { Input } from '@staff-web/components/ui/input'
@@ -24,6 +25,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Field } from './components/Field'
 import { FormDialog } from './components/FormDialog'
 import { FeatureErrorBoundary } from './components/FeatureErrorBoundary'
+import { BADGE_TONES } from './components/badgeTones'
 import { StaffShell } from './components/StaffShell'
 import { StatusBadge } from './components/StatusBadge'
 import { EmptyMessage, ErrorMessage, LoadingMessage } from './components/StateMessage'
@@ -236,6 +238,11 @@ export function AircraftManagementPage() {
           item.base_airport_code.toLowerCase().includes(needle)),
     )
   }, [aircraft, aircraftTypes, searchTerm, typeFilter, baseFilter, statusFilter])
+
+  // Requests sent from the BI dashboard wait here for a confirm or reject. Listed above the table so a reviewer
+  // does not have to open every aircraft to find them, and shown even when the filters hide that aircraft.
+  const pendingAircraft = aircraft.filter((item) => (item.pending_requests ?? 0) > 0)
+  const pendingCount = pendingAircraft.reduce((sum, item) => sum + (item.pending_requests ?? 0), 0)
 
   // A retired type cannot take new aircraft, so it is not offered in the register dialog.
   const activeTypes = useMemo(() => aircraftTypes.filter((type) => type.is_active), [aircraftTypes])
@@ -533,6 +540,29 @@ export function AircraftManagementPage() {
               </NativeSelect>
             </div>
 
+            {pendingCount > 0 && (
+              <div
+                role="status"
+                className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-3 py-2 text-sm ${BADGE_TONES.amber}`}
+              >
+                <span>
+                  {pendingCount === 1 ? '1 maintenance request is' : `${pendingCount} maintenance requests are`} waiting for review:
+                </span>
+                {pendingAircraft.map((item) => (
+                  <Button
+                    key={item.id}
+                    type="button"
+                    variant="link"
+                    size="xs"
+                    className="h-auto p-0 font-semibold text-amber-900 underline"
+                    onClick={() => selectAircraft(item.id)}
+                  >
+                    {item.tail_number}
+                  </Button>
+                ))}
+              </div>
+            )}
+
             <Card className="py-0">
               {fleetState === 'loading' ? (
                 <LoadingMessage>Loading fleet data...</LoadingMessage>
@@ -580,7 +610,10 @@ export function AircraftManagementPage() {
                         <TableCell>{item.base_airport_code}</TableCell>
                         <TableCell>{formatDate(item.retired_on)}</TableCell>
                         <TableCell>
-                          <StatusBadge status={item.current_status} />
+                          <span className="flex flex-wrap items-center gap-1">
+                            <StatusBadge status={item.current_status} />
+                            {(item.pending_requests ?? 0) > 0 && <Badge variant="outline">Request pending</Badge>}
+                          </span>
                         </TableCell>
                       </TableRow>
                     ))}
