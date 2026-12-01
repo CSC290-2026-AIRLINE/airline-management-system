@@ -79,7 +79,7 @@ export async function createTestBooking(db: PrismaClient, options: CreateTestBoo
             trip_type: 'one_way',
             status,
             payment_type: 'cash',
-            currency: 'USD',
+            currency: 'THB',
             contact_email: options.contactEmail ?? DEFAULT_CONTACT_EMAIL,
             contact_phone: options.contactPhone ?? null,
             idempotency_key: `test-${randomUUID()}`,

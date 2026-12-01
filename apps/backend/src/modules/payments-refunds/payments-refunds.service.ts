@@ -58,7 +58,7 @@ import {
 import type { BookingInfo, FlightCancellation, RefundRecord, VoucherRecord } from './refund.types'
 
 const DAY = 24 * 60 * 60 * 1000
-const CURRENCY = 'USD'
+const CURRENCY = 'THB'
 /** The characters a voucher code may use. The schema leaves out the ones that are easy to misread (I, O, 0, 1). */
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 

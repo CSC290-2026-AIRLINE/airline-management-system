@@ -330,7 +330,7 @@ function sanitiseHeld(value: unknown): HoldBookingResponse | null {
     bookingId: readText(raw.bookingId, 64),
     reference: raw.reference,
     total: raw.total,
-    currency: /^[A-Z]{3}$/.test(currency) ? currency : 'USD',
+    currency: /^[A-Z]{3}$/.test(currency) ? currency : 'THB',
     holdExpiresAt,
   }
 }

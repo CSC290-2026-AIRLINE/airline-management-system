@@ -31,7 +31,7 @@ function formatQuantity(n: number): string {
 }
 
 function formatMoney(n: number): string {
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
+  return n.toLocaleString('en-US', { style: 'currency', currency: 'THB' })
 }
 
 function formatDate(iso: string): string {

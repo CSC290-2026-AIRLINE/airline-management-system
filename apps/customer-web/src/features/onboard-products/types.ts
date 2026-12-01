@@ -109,7 +109,7 @@ export interface ProductOrder {
   // the order card's "Refund request RF-XXXX" notice.
   refundId: string | null
   totalAmount: number
-  currency: string // ISO 4217, e.g. "USD"
+  currency: string // ISO 4217, e.g. "THB"
   lines: ProductOrderLine[]
 }
 

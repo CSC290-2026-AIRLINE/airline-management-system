@@ -97,13 +97,13 @@ export class SearchService {
       : []
     // The base currency only fills the currency of an option whose quote failed; a priced option carries the
     // currency of its own quote. A settings failure must not take the whole search down with it.
-    let baseCurrency = 'USD'
+    let baseCurrency = 'THB'
     if (fares.length) {
       try {
         baseCurrency = await this.pricing.baseCurrency()
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error'
-        this.logger.warn(`Base currency unavailable, falling back to USD: ${reason}`)
+        this.logger.warn(`Base currency unavailable, falling back to THB: ${reason}`)
       }
     }
     const options = new Map<string, SearchOption>()

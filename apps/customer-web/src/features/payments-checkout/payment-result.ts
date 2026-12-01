@@ -85,7 +85,7 @@ export interface PaymentResultMobile {
   summary: string[]
   /** The line under the divider, e.g. "Charged to card 4242". */
   charged: string
-  /** The amount, e.g. "705.00 USD". */
+  /** The amount, e.g. "705.00 THB". */
   amount: string
   /** The note at the foot of the phone page. */
   note: string

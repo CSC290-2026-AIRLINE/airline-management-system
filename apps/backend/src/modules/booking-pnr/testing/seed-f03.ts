@@ -116,7 +116,7 @@ async function seedAircraftType(layout: ReturnType<typeof demoAircraftLayout>) {
       max_range_km: 6100,
       min_turnaround_minutes: 45,
       operating_cost_per_hour: 2500,
-      cost_currency: 'USD',
+      cost_currency: 'THB',
     },
   })
 }

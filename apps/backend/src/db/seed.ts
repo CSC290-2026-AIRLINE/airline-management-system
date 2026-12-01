@@ -341,7 +341,7 @@ const AIRCRAFT_TYPES = [
     max_range_km: 6100,
     min_turnaround_minutes: 50,
     operating_cost_per_hour: 4500,
-    cost_currency: 'USD',
+    cost_currency: 'THB',
   },
   {
     code: 'ATR72',
@@ -353,7 +353,7 @@ const AIRCRAFT_TYPES = [
     max_range_km: 1500,
     min_turnaround_minutes: 35,
     operating_cost_per_hour: 1800,
-    cost_currency: 'USD',
+    cost_currency: 'THB',
   },
   {
     code: 'A321NEO',
@@ -365,7 +365,7 @@ const AIRCRAFT_TYPES = [
     max_range_km: 7400,
     min_turnaround_minutes: 50,
     operating_cost_per_hour: 5200,
-    cost_currency: 'USD',
+    cost_currency: 'THB',
   },
   {
     code: 'B777',
@@ -377,7 +377,7 @@ const AIRCRAFT_TYPES = [
     max_range_km: 13650,
     min_turnaround_minutes: 75,
     operating_cost_per_hour: 11800,
-    cost_currency: 'USD',
+    cost_currency: 'THB',
   },
 ]
 
@@ -8138,7 +8138,7 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
         max_range_km: 6300,
         min_turnaround_minutes: 30,
         operating_cost_per_hour: 4500,
-        cost_currency: 'USD',
+        cost_currency: 'THB',
       },
     }))
   ).id
@@ -8156,7 +8156,7 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
         max_range_km: 14000,
         min_turnaround_minutes: 60,
         operating_cost_per_hour: 12000,
-        cost_currency: 'USD',
+        cost_currency: 'THB',
       },
     }))
   ).id
@@ -9224,8 +9224,8 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
   // payment_id must be a UUID. Build a deterministic one from the
   // product_id so the upsert stays idempotent.
   for (const s of [
-    { flight_id: IDS.flight.F401, product_id: IDS.product.P012, qty: 2, price: '78.00', total: '156.00', currency: 'USD' },
-    { flight_id: IDS.flight.F401, product_id: IDS.product.P011, qty: 5, price: '4.00', total: '20.00', currency: 'USD' },
+    { flight_id: IDS.flight.F401, product_id: IDS.product.P012, qty: 2, price: '78.00', total: '156.00', currency: 'THB' },
+    { flight_id: IDS.flight.F401, product_id: IDS.product.P011, qty: 5, price: '4.00', total: '20.00', currency: 'THB' },
   ]) {
     const paymentId = `00000000-0000-0000-0000-f4010000${s.product_id.slice(-4)}`
     // product_sale.payment_id is a foreign key to F5's payment table, so the payment row has to exist first.
