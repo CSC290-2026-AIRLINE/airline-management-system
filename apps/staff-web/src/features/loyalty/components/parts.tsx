@@ -1,11 +1,16 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { format } from 'date-fns'
+import { CalendarIcon } from 'lucide-react'
 import { Badge } from '@staff-web/components/ui/badge'
+import { Button } from '@staff-web/components/ui/button'
+import { Calendar } from '@staff-web/components/ui/calendar'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@staff-web/components/ui/dialog'
+import { Popover, PopoverContent, PopoverTrigger } from '@staff-web/components/ui/popover'
 import { TableCell } from '@staff-web/components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '@staff-web/components/ui/toggle-group'
 import { cn } from '@staff-web/lib/utils'
 import type { TierCode, TransactionType } from '../api/types'
-import { formatSignedMiles } from '../format'
+import { formatSignedMiles, fromDay, toDay } from '../format'
 import { TYPE_LABEL } from '../labels'
 import { TIER_TONE } from './tones'
 
@@ -86,6 +91,33 @@ export function Segmented<T extends string>({
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
+  )
+}
+
+// A shadcn date picker (a Popover with a Calendar). `value` and `onChange` use 'YYYY-MM-DD'.
+export function DatePicker({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const date = fromDay(value)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button id={id} type="button" variant="outline" className="w-40 justify-start font-normal">
+          <CalendarIcon />
+          {date ? format(date, 'd MMM yyyy') : 'Pick a date'}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-auto p-0" align="start">
+        <Calendar
+          mode="single"
+          selected={date}
+          defaultMonth={date}
+          onSelect={(next) => {
+            if (next) onChange(toDay(next))
+            setOpen(false)
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   )
 }
 

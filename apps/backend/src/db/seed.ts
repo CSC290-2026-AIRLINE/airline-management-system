@@ -6835,6 +6835,12 @@ async function seedFeature11Loyalty(
       create: { flight_id: ar.flight.id, cabin: ar.cabin, miles_cost: ar.miles_cost, released_by_staff_id: loyaltyStaffId },
     })
   }
+  // A cabin's award seats and its miles price are one release (F11 writes both together). The flight seeds set award_limit
+  // on every cabin, so give the seats of cabins without a release back to cash sale: miles cannot buy them anyway.
+  await prisma.seat_inventory.updateMany({
+    where: { award_limit: { gt: 0 }, award_held_count: 0, award_sold_count: 0, loyalty_award_release: { is: null } },
+    data: { award_limit: 0 },
+  })
 
   // Loyalty members (MUST start with miles_balance = 0; ledger trigger updates miles_balance!)
   const memberSpecs = [
@@ -6879,7 +6885,7 @@ async function seedFeature11Loyalty(
   // Append-only loyalty_transaction ledger (check existing count per member for idempotency)
   const arunMemberId = memberByKey.get('arun')!
   if ((await prisma.loyalty_transaction.count({ where: { member_id: arunMemberId } })) === 0) {
-    const adjTx = await prisma.loyalty_transaction.create({
+    await prisma.loyalty_transaction.create({
       data: {
         id: sid('b11', 1),
         member_id: arunMemberId,
@@ -6918,13 +6924,26 @@ async function seedFeature11Loyalty(
         occurred_at: utcDateTime(-4, 6),
       },
     })
-    // Small expiry example referencing an older balance portion
+    // Small expiry example: an older credit that ran out yesterday, expired in full. An expire row takes all that is left of
+    // one credit, so it must not point at the welcome credit above, which the expiry job will expire on its own date.
+    const oldTx = await prisma.loyalty_transaction.create({
+      data: {
+        member_id: arunMemberId,
+        type: 'adjust',
+        miles: 1200,
+        expires_at: utcDate(-1),
+        reason: 'Goodwill credit',
+        audit_log_id: loyaltyAdjustAuditId,
+        created_by_staff_id: loyaltyStaffId,
+        occurred_at: utcDateTime(-500, 3),
+      },
+    })
     await prisma.loyalty_transaction.create({
       data: {
         member_id: arunMemberId,
         type: 'expire',
         miles: -1200,
-        expired_transaction_id: adjTx.id,
+        expired_transaction_id: oldTx.id,
         occurred_at: utcDateTime(-1, 0),
       },
     })
