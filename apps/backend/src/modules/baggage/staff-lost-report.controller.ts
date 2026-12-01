@@ -19,7 +19,7 @@ import type { ValidationError } from '@nestjs/common'
 import { BaggageErrorFilter } from './common/baggage-error.filter'
 import { BAGGAGE_ERROR_CODES, BaggageError } from './common/baggage.errors'
 import { FOUND_BAG_ERROR_CODES, FoundBagError } from './common/found-bag.errors'
-import type { BagCost, BagCostSummary, BookingLookup, LostReportCase } from './common/lost-report.types'
+import type { BagCost, BagCostSummary, BookingLookup, LostReportCase, LostReportSummary } from './common/lost-report.types'
 import { AddBagCostDto } from './dto/add-bag-cost.dto'
 import { CancelStaffLostReportDto } from './dto/cancel-staff-lost-report.dto'
 import { CreateStaffLostReportDto } from './dto/create-staff-lost-report.dto'
@@ -87,6 +87,12 @@ export class StaffLostReportController {
   @Get()
   list(@Query() query: ListLostReportsQuery): Promise<LostReportCase[]> {
     return this.reports.list(query)
+  }
+
+  /** The Lost bag cases KPI counts over every case (the list above is capped). Declared before `:id`. */
+  @Get('summary')
+  summary(): Promise<LostReportSummary> {
+    return this.reports.summary()
   }
 
   /** A passenger at the desk reports a missing bag. */

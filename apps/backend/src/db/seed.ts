@@ -4557,7 +4557,7 @@ async function seedFeature10Baggage(
   }
 
   // Bag deliveries (in_transit to hotel, delivered via airport_pickup)
-  await prisma.bag_delivery.upsert({
+  const hiroshiDelivery = await prisma.bag_delivery.upsert({
     where: { report_id: sid('r10', 1) },
     update: {},
     create: {
@@ -4577,6 +4577,59 @@ async function seedFeature10Baggage(
       status: 'delivered',
       delivered_at: utcDateTime(-2, 9),
     },
+  })
+
+  // Audit rows the passenger timeline reads for LB-2026-000001: the match confirmation and the hotel choice.
+  // The timeline only shows location events recorded after the confirmation, so record it just before the first one.
+  const firstHiroshiLocation = await prisma.bag_location_event.findFirst({
+    where: { found_bag_id: sid('f10', 1) },
+    orderBy: { created_at: 'asc' },
+    select: { created_at: true },
+  })
+  const hiroshiAuditRecordedAt = new Date((firstHiroshiLocation?.created_at ?? new Date()).getTime() - 60_000)
+  await prisma.audit_log.createMany({
+    data: [
+      {
+        id: sid('a10', 1),
+        occurred_at: utcDateTime(-2, 7, 45),
+        recorded_at: hiroshiAuditRecordedAt,
+        actor_type: 'staff',
+        actor_id: staffByRole.get('baggage')!.userId,
+        actor_role: 'baggage',
+        source_feature: '10',
+        action: 'status_change',
+        entity_type: 'bag_match',
+        entity_id: sid('m10', 1),
+        summary: `Match confirmed for lost bag report ${sid('r10', 1)}`,
+        reason: 'Tag 0999800003 and Rimowa black suitcase confirmed with passenger.',
+        before: { status: 'suggested' },
+        after: { status: 'confirmed', reportId: sid('r10', 1), foundBagId: sid('f10', 1), staffId: baggageStaffId },
+        is_sensitive: false,
+      },
+      {
+        id: sid('a10', 2),
+        occurred_at: utcDateTime(-2, 8, 30),
+        recorded_at: new Date(hiroshiAuditRecordedAt.getTime() + 1_000),
+        actor_type: 'customer',
+        actor_id: hiroshi.userId,
+        source_feature: '10',
+        action: 'update',
+        entity_type: 'bag_delivery',
+        entity_id: hiroshiDelivery.id,
+        summary: 'Delivery choice recorded by passenger for lost bag case LB-2026-000001',
+        before: { deliveryType: null, pickupAirport: null, status: 'waiting_choice' },
+        after: {
+          deliveryType: 'hotel',
+          pickupAirport: null,
+          status: 'preparing',
+          chosenBy: 'passenger',
+          customerId: hiroshi.customerId,
+          reportId: sid('r10', 1),
+        },
+        is_sensitive: false,
+      },
+    ],
+    skipDuplicates: true,
   })
 
   // Bag costs (linked 1:1 to F4 expense rows of category 'other')
@@ -4616,6 +4669,15 @@ async function seedFeature10Baggage(
     update: {},
     create: { report_id: sid('r10', 1), expense_id: bagExpenseId2, kind: 'forwarding' },
   })
+
+  // The reports above use fixed case numbers, so move the case sequence past them or new cases would reuse one.
+  // Never moves the sequence backwards, so re-seeding a used database is safe.
+  await prisma.$executeRaw`
+    SELECT setval('lost_bag_case_seq', GREATEST(
+      (SELECT COALESCE(max(right(case_number, 6)::int), 1) FROM lost_bag_report),
+      (SELECT last_value FROM lost_bag_case_seq)
+    ))
+  `
 
   return { lostReportIdForF13: sid('r10', 4) }
 }

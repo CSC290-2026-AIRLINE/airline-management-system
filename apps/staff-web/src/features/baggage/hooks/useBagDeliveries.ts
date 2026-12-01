@@ -34,8 +34,30 @@ export function useBagDeliveries(selectedCaseId: string | undefined) {
   const [reloadKey, setReloadKey] = useState(0)
   const [list, setList] = useState<ListState>({ forKey: null, error: null, deliveries: [] })
   const [detail, setDetail] = useState<DetailState>({ forKey: null, error: null, detail: null })
-  const selectedId = selectedCaseId ? list.deliveries.find((d) => d.reportId === selectedCaseId)?.id : undefined
+  // The case's delivery, looked up by case when it is not in the capped list (`id: null`: the case has none).
+  const [byCase, setByCase] = useState<{ forCase: string; id: string | null } | null>(null)
+  const listedId = selectedCaseId ? list.deliveries.find((d) => d.reportId === selectedCaseId)?.id : undefined
+  const lookUp = !!selectedCaseId && !listedId && list.forKey !== null
+  const selectedId = listedId ?? (byCase && byCase.forCase === selectedCaseId ? (byCase.id ?? undefined) : undefined)
   const detailKey = selectedId ? `${selectedId}:${reloadKey}` : null
+
+  useEffect(() => {
+    if (!lookUp || !selectedCaseId) return
+    let cancelled = false
+    api
+      .list(selectedCaseId)
+      .then((rows) => {
+        if (!cancelled) setByCase({ forCase: selectedCaseId, id: rows[0]?.id ?? null })
+      })
+      .catch(() => {
+        if (!cancelled) setByCase({ forCase: selectedCaseId, id: null })
+      })
+    return () => {
+      cancelled = true
+    }
+    // See below: the API functions are recreated every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCaseId, lookUp])
 
   useEffect(() => {
     let cancelled = false
@@ -90,6 +112,7 @@ export function useBagDeliveries(selectedCaseId: string | undefined) {
   }
 
   const current = detail.detail?.id === selectedId ? detail.detail : null
+  const selectedMissing = !!selectedCaseId && !listedId && byCase?.forCase === selectedCaseId && byCase.id === null
 
   return {
     deliveries: list.deliveries,
@@ -98,9 +121,11 @@ export function useBagDeliveries(selectedCaseId: string | undefined) {
     loading: list.forKey === null,
     detail: current,
     detailError: detail.forKey === detailKey ? detail.error : null,
-    /** The selected case has a delivery row (false while the list is still loading). */
+    /** The selected case has a delivery row (false while the list or the lookup by case is still loading). */
     selectedFound: !!selectedId,
-    detailLoading: !!selectedCaseId && !current && (list.forKey === null || (!!selectedId && detail.forKey !== detailKey)),
+    /** The selected case is known to have no delivery: it is in neither the list nor the lookup by case. */
+    selectedMissing,
+    detailLoading: !!selectedCaseId && !current && !selectedMissing && (list.forKey === null || !selectedId || detail.forKey !== detailKey),
     reload,
     recordChoice: (id: string, body: DeliveryChoiceBody) => run(() => api.recordChoice(id, body)),
     setStatus: (id: string, status: 'in_transit' | 'ready_for_pickup') => run(() => api.setStatus(id, status)),
