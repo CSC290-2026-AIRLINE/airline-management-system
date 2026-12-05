@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import type { ApprovalRequestInput, RespondInput, ReviseInput } from '../dto/approval.dto'
+import { assertFlightNumber } from '../flight-number'
 import { formatLocal } from '../local-time'
 import { parseLimit, prismaCode, UUID } from '../pagination'
 import { type Decision, decide, type Offer, type SimulatorPolicy } from './approval-simulator'
@@ -103,6 +104,8 @@ export class ApprovalService {
     })
     if (!route?.is_active) throw new UnprocessableEntityException('Route is unknown or not active')
     if (!route.airport_route_originToairport.is_active) throw new UnprocessableEntityException(`Airport ${route.origin} is not active`)
+    // A reschedule keeps its flight's number, whatever it is; only a new flight must follow the airline code.
+    if (!input.flight_id) await assertFlightNumber(this.db, input.flight_number)
     const serviceDate = input.service_date.toISOString().slice(0, 10)
     if (input.flight_id) {
       // A reschedule keeps the flight's service date, even when the new departure falls on another local day.

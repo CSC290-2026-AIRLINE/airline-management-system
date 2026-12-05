@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Callout } from '../components/Callout'
 import { Card } from '../components/Card'
 import { FormField } from '../components/FormField'
+import { TimeField } from '../components/TimeField'
 import { DateField } from '../components/DateField'
 import { ListState } from '../components/ListState'
 import { NotConnected } from '../components/NotConnected'
@@ -191,7 +192,7 @@ export function ApprovalsPage() {
                 </Callout>
                 <div className="fs-filters">
                   <DateField label="Departure date" value={date} onChange={(value) => setDate(value)} />
-                  <FormField label="New departure time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+                  <TimeField label="New departure time" value={time} onChange={(e) => setTime(e.target.value)} />
                   <FormField
                     label="Arrival (same flight length)"
                     value={times ? localParts(times.arr_at, zone(revising)).time : '—'}

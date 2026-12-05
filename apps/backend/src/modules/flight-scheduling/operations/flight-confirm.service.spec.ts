@@ -1,4 +1,4 @@
-import { ConflictException, UnprocessableEntityException } from '@nestjs/common'
+import { BadRequestException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { FlightConfirmService } from './flight-confirm.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -29,6 +29,7 @@ describe('FlightConfirmService.confirm', () => {
   }
   const db = {
     route: { findUnique: jest.fn() },
+    flight_setting: { findUnique: jest.fn() },
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => {
       const result = await fn(tx)
       order.push('commit')
@@ -44,6 +45,7 @@ describe('FlightConfirmService.confirm', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     order.length = 0
+    db.flight_setting.findUnique.mockResolvedValue(null)
     db.route.findUnique.mockResolvedValue({
       is_active: true,
       origin: 'ZZB',
@@ -92,6 +94,12 @@ describe('FlightConfirmService.confirm', () => {
     )
     expect(publisher.publishCommitted).toHaveBeenCalledWith(['e1'])
     expect(result).not.toHaveProperty('warnings')
+  })
+
+  it('refuses a flight whose number does not use the airline code, and saves nothing', async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    await expect(service.confirm(input({ flight_number: 'SD232' }), STAFF)).rejects.toBeInstanceOf(BadRequestException)
+    expect(tx.flight.create).not.toHaveBeenCalled()
   })
 
   it('is blocked with 409 while schedule_approval is missing; nothing is saved or published', async () => {
