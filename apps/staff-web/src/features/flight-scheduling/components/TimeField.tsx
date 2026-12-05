@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { Input } from '@staff-web/components/ui/input'
+import { Label } from '@staff-web/components/ui/label'
 
 // 24-hour HH:MM, the same shape the API takes.
 export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -31,6 +32,7 @@ export function TimeField({ label, value, onChange, invalid = false, error }: Ti
   const part = (name: string, placeholder: string, options: string[], text: string, set: (v: string) => void) => (
     <>
       <Input
+        id={`${id}-${name}-box`}
         className="min-w-0 flex-1"
         aria-label={`${label}, ${name}`}
         aria-invalid={invalid || Boolean(message)}
@@ -51,8 +53,9 @@ export function TimeField({ label, value, onChange, invalid = false, error }: Ti
     </>
   )
   return (
-    <div role="group" aria-label={label} className="flex flex-col items-start gap-1.5 text-sm font-medium">
-      <span>{label}</span>
+    <div role="group" aria-label={label} className="flex flex-col items-start gap-1.5">
+      {/* A real label, so the form grid styles it like the labels of the other fields and the boxes line up. */}
+      <Label htmlFor={`${id}-hour-box`}>{label}</Label>
       <div
         className="flex w-full items-center gap-1.5"
         onBlur={(e) => {
