@@ -75,11 +75,53 @@ export class FareQuoteService {
 
   // Returns the live shared quote for this key, or works out and saves a new one. The price is shared by everyone
   // looking at the same flight, class, promo and seat type until it expires; it is not a seat hold.
-  //
-  // Every check that can refuse a sale runs before the reuse lookup, even though the guide lists some of them under the
-  // calculation: a saved quote must not keep selling a flight just cancelled or a promo just switched off.
   async create(dto: CreateFareQuoteDto, userId: string | null = null) {
     const now = simNow()
+    const priced = await this.work(dto, now)
+    if (priced.live) return presentQuote(priced.live, await this.displayTotal(priced.live, dto.display_currency))
+    const { key, data, lines, totalCents } = priced
+
+    // One transaction, so a quote is never saved without its lines. The lock makes two identical requests take turns:
+    // the second finds the first one's quote instead of adding a duplicate.
+    const saved = await this.db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(key)}, 0))`
+      const winner = await this.findLiveQuote(tx, key, now)
+      if (winner) return winner
+      const created = await tx.fare_quote.create({
+        data: { ...data, fare_quote_line: { create: lines.map(lineRow) } },
+        include: WITH_LINES,
+      })
+      // Only a quote that was really created is audited; a reused one (the winner above) is not a new change.
+      await this.audit.write(
+        userId,
+        {
+          action: 'create',
+          entityType: 'fare_quote',
+          entityId: created.id,
+          summary: `Priced a fare quote of ${totalCents / 100} ${data.currency}`,
+          after: { ...key, currency: data.currency, total_amount: totalCents / 100, expires_at: created.expires_at },
+        },
+        tx,
+      )
+      return created
+    })
+    return presentQuote(saved, await this.displayTotal(saved, dto.display_currency))
+  }
+
+  // The same price `create` would give, without saving anything: for showing prices in search, where most fares are
+  // never chosen. A live shared quote is returned as it is (with its id); otherwise the price is worked out and the
+  // answer has `id: null`, so nothing can point at it. A quote is saved only when one is chosen (`create`).
+  async price(dto: CreateFareQuoteDto) {
+    const now = simNow()
+    const priced = await this.work(dto, now)
+    if (priced.live) return presentQuote(priced.live, await this.displayTotal(priced.live, dto.display_currency))
+    const quote = { id: null, ...priced.data, fare_quote_line: priced.lines.map(lineRow) }
+    return presentQuote(quote, await this.displayTotal(quote, dto.display_currency))
+  }
+
+  // Every check that can refuse a sale runs before the reuse lookup, even though the guide lists some of them under the
+  // calculation: a saved quote must not keep selling a flight just cancelled or a promo just switched off.
+  private async work(dto: CreateFareQuoteDto, now: Date) {
     const seatType = this.checkSeatType(dto.seat_type)
     await this.checkDisplayCurrency(dto.display_currency)
     const flight = await this.findBookableFlight(dto.flight_id, now)
@@ -107,10 +149,10 @@ export class FareQuoteService {
     }
 
     const live = await this.findLiveQuote(this.db, key, now)
-    if (live) return presentQuote(live, await this.displayTotal(live, dto.display_currency))
+    if (live) return { live }
 
     // Only a new quote asks 3b: reusing a saved one calls nothing. A sold-out class is refused here.
-    const seatsLeftPct = await this.readSeatsLeftPct(flight.id)
+    const seatsLeftPct = await this.readSeatsLeftPct(flight.id, fareClass.cabin)
     if (seatsLeftPct <= 0) {
       throw new ConflictException(pricingError(PricingErrorCode.FARE_CLASS_UNAVAILABLE, 'No seats are left in this fare class'))
     }
@@ -154,41 +196,17 @@ export class FareQuoteService {
       }),
     ) as FareRuleSnapshot
 
-    // One transaction, so a quote is never saved without its lines. The lock makes two identical requests take turns:
-    // the second finds the first one's quote instead of adding a duplicate.
-    const saved = await this.db.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(key)}, 0))`
-      const winner = await this.findLiveQuote(tx, key, now)
-      if (winner) return winner
-      const created = await tx.fare_quote.create({
-        data: {
-          ...key,
-          currency,
-          total_amount: totalCents / 100,
-          seats_left_pct: seatsLeftPct,
-          days_to_departure: daysToDeparture,
-          fare_rule_snapshot: snapshot,
-          quoted_at: now,
-          expires_at: new Date(now.getTime() + holdMinutes * 60_000),
-          fare_quote_line: { create: lines.map(lineRow) },
-        },
-        include: WITH_LINES,
-      })
-      // Only a quote that was really created is audited; a reused one (the winner above) is not a new change.
-      await this.audit.write(
-        userId,
-        {
-          action: 'create',
-          entityType: 'fare_quote',
-          entityId: created.id,
-          summary: `Priced a fare quote of ${totalCents / 100} ${currency}`,
-          after: { ...key, currency, total_amount: totalCents / 100, expires_at: created.expires_at },
-        },
-        tx,
-      )
-      return created
-    })
-    return presentQuote(saved, await this.displayTotal(saved, dto.display_currency))
+    const data = {
+      ...key,
+      currency,
+      total_amount: totalCents / 100,
+      seats_left_pct: seatsLeftPct,
+      days_to_departure: daysToDeparture,
+      fare_rule_snapshot: snapshot,
+      quoted_at: now,
+      expires_at: new Date(now.getTime() + holdMinutes * 60_000),
+    }
+    return { live: null, key, data, lines, totalCents }
   }
 
   // An expired quote is 410, as the doc has it. /fee still works on one: 5b acts on a booking made earlier.
@@ -315,10 +333,10 @@ export class FareQuoteService {
     return fareClass
   }
 
-  private async readSeatsLeftPct(flightId: string) {
+  private async readSeatsLeftPct(flightId: string, cabin: string) {
     let seatsLeftPct: number
     try {
-      seatsLeftPct = await this.seatAvailability.seatsLeftPct(flightId)
+      seatsLeftPct = await this.seatAvailability.seatsLeftPct(flightId, cabin)
     } catch {
       throw this.upstreamUnavailable()
     }
