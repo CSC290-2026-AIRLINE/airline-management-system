@@ -18,6 +18,9 @@ import { TimetableController } from './timetable.controller'
 import { TimetableService } from './timetable.service'
 import { AIRCRAFT_DIRECTORY, DbAircraftDirectory } from './operations/aircraft-directory'
 import { AircraftController } from './operations/aircraft.controller'
+import { AircraftRequestController } from './operations/aircraft-request.controller'
+import { AircraftRequestService } from './operations/aircraft-request.service'
+import { AIRCRAFT_REQUESTS, MissingAircraftRequestStore } from './operations/aircraft-requests'
 import { AircraftFeasibilityService } from './operations/aircraft-feasibility.service'
 import { ApprovalController } from './operations/approval.controller'
 import { ApprovalService } from './operations/approval.service'
@@ -52,6 +55,7 @@ import { StaffActorService } from './operations/staff-actor.service'
     ApprovalPolicyController,
     ApprovalController,
     AircraftController,
+    AircraftRequestController,
   ],
   providers: [
     FlightSchedulingService,
@@ -71,6 +75,9 @@ import { StaffActorService } from './operations/staff-actor.service'
     { provide: FLIGHT_CLOCK, useClass: InterimMachineClock },
     { provide: AUDIT_SINK, useClass: AuditServiceSink },
     { provide: SCHEDULE_APPROVALS, useClass: DbScheduleApprovals },
+    // The aircraft_request table does not exist yet, so the endpoints answer 502.
+    { provide: AIRCRAFT_REQUESTS, useClass: MissingAircraftRequestStore },
+    AircraftRequestService,
     FlightEventWriter,
     FlightEventBus,
     FlightEventPublisher,
