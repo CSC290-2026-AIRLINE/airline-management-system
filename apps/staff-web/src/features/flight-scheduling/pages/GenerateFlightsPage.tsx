@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { Callout } from '../components/Callout'
 import { FormField } from '../components/FormField'
+import { TIME_RE, TimeField } from '../components/TimeField'
 import { DateField } from '../components/DateField'
 import { ListState } from '../components/ListState'
 import { PageHeader } from '../components/PageHeader'
@@ -29,6 +30,7 @@ import {
 } from '../generate-flights'
 import { useAircraft } from '../hooks/useAircraft'
 import { useNotice } from '../hooks/useNotice'
+import { useResource } from '../hooks/useResource'
 import { BASE, errorMessage, usePagedList } from '../hooks/usePagedList'
 import { CONNECTED } from '../connected'
 import type { AirportRow, Approval, ApprovalRow, RouteRow, TimetableRow } from '../types'
@@ -122,6 +124,18 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
   const [assignTo, setAssignTo] = useState('')
   const [confirmed, setConfirmed] = useState<Row[] | null>(null)
   const [oneOff, setOneOff] = useState<{ route_id: string; flight: string; date: string; time: string } | null>(null)
+  // Flight numbers are the airline code from Settings plus 1 to 4 digits, the same rule a pattern follows.
+  const airlineCode = useResource<{ airline_code: string | null }>('/flight-settings', fetchWithAuth).data?.airline_code ?? null
+  // `wrong` only when what is typed can no longer become a valid number, so typing "XX" does not show an error yet.
+  const flightNumberCheck = (flight: string) => {
+    const f = flight.trim().toUpperCase()
+    const code = airlineCode ?? f.slice(0, 2)
+    const digits = f.slice(code.length)
+    const prefixOk = f.length <= code.length ? code.startsWith(f) : f.startsWith(code) && /^\d{0,4}$/.test(digits)
+    const complete = f.length > code.length && prefixOk && /^[A-Z0-9]{2}$/.test(code)
+    const hint = `Use ${airlineCode ?? 'the airline code'} followed by 1 to 4 digits, for example ${airlineCode ?? 'XX'}901.`
+    return { complete, error: f !== '' && !prefixOk ? hint : undefined }
+  }
   const [notice, say] = useNotice()
 
   function toggle(id: string) {
@@ -438,7 +452,7 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
           {oneOff && (
             <div className="fs-oneoff">
               <h3>One-off flight</h3>
-              <div className="fs-form-grid">
+              <div className="fs-form-grid fs-form-grid-top">
                 <SelectField label="Route" value={oneOff.route_id} onChange={(e) => setOneOff({ ...oneOff, route_id: e.target.value })}>
                   <option value="">Choose a route</option>
                   {routes.rows.map((r) => (
@@ -451,6 +465,7 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
                   label="Flight number"
                   value={oneOff.flight}
                   placeholder="XX901"
+                  error={flightNumberCheck(oneOff.flight).error}
                   onChange={(e) => setOneOff({ ...oneOff, flight: e.target.value })}
                 />
                 <DateField
@@ -459,15 +474,24 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
                   value={oneOff.date}
                   onChange={(value) => setOneOff({ ...oneOff, date: value })}
                 />
-                <FormField
+                <TimeField
                   label="Departure time (local)"
-                  type="time"
                   value={oneOff.time}
                   onChange={(e) => setOneOff({ ...oneOff, time: e.target.value })}
                 />
               </div>
               <div className="fs-form-actions">
-                <Button type="button" disabled={!oneOff.route_id || !oneOff.flight || !oneOff.date || !oneOff.time} onClick={addOneOff}>
+                <Button
+                  type="button"
+                  disabled={
+                    !oneOff.route_id ||
+                    !oneOff.flight ||
+                    !flightNumberCheck(oneOff.flight).complete ||
+                    !oneOff.date ||
+                    !TIME_RE.test(oneOff.time)
+                  }
+                  onClick={addOneOff}
+                >
                   Add to preview
                 </Button>
                 <Button variant="ghost" type="button" onClick={() => setOneOff(null)}>

@@ -5,6 +5,7 @@ import { SegmentedControl } from '../components/SegmentedControl'
 import { Callout } from '../components/Callout'
 import { DateField } from '../components/DateField'
 import { FormField } from '../components/FormField'
+import { TimeField } from '../components/TimeField'
 import { PageHeader } from '../components/PageHeader'
 import { SelectField } from '../components/SelectField'
 import { StaffShell } from '../components/StaffShell'
@@ -636,9 +637,8 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                           value={proposed.slice(0, 10)}
                           onChange={(date) => setProposedParts(date, proposed.slice(11, 16))}
                         />
-                        <FormField
+                        <TimeField
                           label="Proposed departure time"
-                          type="time"
                           value={proposed.slice(11, 16)}
                           onChange={(e) => setProposedParts(proposed.slice(0, 10), e.target.value)}
                         />

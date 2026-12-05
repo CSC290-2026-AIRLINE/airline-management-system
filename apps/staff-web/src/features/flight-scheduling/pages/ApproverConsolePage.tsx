@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Callout } from '../components/Callout'
 import { Card } from '../components/Card'
 import { FormField } from '../components/FormField'
+import { TimeField } from '../components/TimeField'
 import { ListState } from '../components/ListState'
 import { NotConnected } from '../components/NotConnected'
 import { SegmentedControl } from '../components/SegmentedControl'
@@ -180,8 +181,8 @@ export function ApproverConsolePage() {
               )}
               {answer === 'Offer a window' && (
                 <div className="fs-filters">
-                  <FormField label="Window from" type="time" value={from} onChange={(e) => setFrom(e.target.value)} />
-                  <FormField label="Window to" type="time" value={to} onChange={(e) => setTo(e.target.value)} />
+                  <TimeField label="Window from" value={from} onChange={(e) => setFrom(e.target.value)} />
+                  <TimeField label="Window to" value={to} onChange={(e) => setTo(e.target.value)} />
                 </div>
               )}
               {answer === 'Reject' && (
