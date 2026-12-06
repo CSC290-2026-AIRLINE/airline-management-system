@@ -27,7 +27,7 @@ export const CONNECTED: Record<
   costEstimate: true, // flight detail: GET /flights/:id/cost-estimate (operating cost and fees; revenue from F4 and F3b is listed as pending)
   impact: false, // GET /flights/:id/impact (bookings, crew, bags, cargo)
   partnerRoutes: true, // GET /partner-airlines with the routes each partner flies: Routes column, cancel and rebook with a partner
-  aircraftRequests: false, // /aircraft-requests answers 502 until the aircraft_request table exists
+  aircraftRequests: true, // /aircraft-requests: list, create, respond, accept, cancel
 }
 
 // F1: the current simulation time, or null while there is no clock.

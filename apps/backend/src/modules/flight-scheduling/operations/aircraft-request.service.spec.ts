@@ -1,7 +1,7 @@
-import { BadGatewayException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
+import { ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { parseAircraftRequestBody, parseAircraftResponseBody } from '../dto/aircraft-request.dto'
 import { AircraftRequestService } from './aircraft-request.service'
-import { type AircraftRequestRow, type AircraftRequestStore, MissingAircraftRequestStore } from './aircraft-requests'
+import { type AircraftRequestRow, type AircraftRequestStore } from './aircraft-requests'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 jest.mock('../settings.service', () => ({ SettingsService: class {} }))
@@ -28,7 +28,7 @@ const flight = (over: object = {}) => ({
   ...over,
 })
 
-// The table does not exist yet, so the rules are proven against an in-memory store.
+// The rules are proven against an in-memory store; no database is needed.
 class MemoryStore implements AircraftRequestStore {
   rows: AircraftRequestRow[] = []
   find = (id: string) => Promise.resolve(this.rows.find((r) => r.id === id) ?? null)
@@ -131,17 +131,6 @@ describe('AircraftRequestService', () => {
   it('refuses to offer the aircraft the flight already has', async () => {
     const { id } = await request()
     await expect(service.respond(id, { answer: 'offer', aircraft_id: OLD }, STAFF)).rejects.toThrow(UnprocessableEntityException)
-  })
-
-  it('answers 502 while the table is missing', async () => {
-    const missing = new AircraftRequestService(
-      db as never,
-      new MissingAircraftRequestStore(),
-      feasibility as never,
-      operations as never,
-      clock,
-    )
-    await expect(missing.list({})).rejects.toThrow(BadGatewayException)
   })
 
   it('requires an aircraft to offer and a note to reject', () => {

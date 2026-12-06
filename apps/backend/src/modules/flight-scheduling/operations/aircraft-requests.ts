@@ -1,9 +1,8 @@
-import { BadGatewayException, Injectable } from '@nestjs/common'
+import { Injectable } from '@nestjs/common'
+import { DbService } from '@backend/db/db.service'
 import type { Tx } from './flight-event-writer'
 
-// Storage for aircraft requests ("Request aircraft"). The `aircraft_request` table does not exist yet: it waits for a
-// migration, which goes through the Database Team. Until then the module binds MissingAircraftRequestStore, so every
-// endpoint answers 502. Bind a Prisma-backed store here once the table exists; the service does not change.
+// Storage for aircraft requests ("Request aircraft"), in the aircraft_request table.
 
 export const AIRCRAFT_REQUESTS = Symbol('AIRCRAFT_REQUESTS')
 
@@ -59,19 +58,35 @@ export interface AircraftRequestStore {
 }
 
 @Injectable()
-export class MissingAircraftRequestStore implements AircraftRequestStore {
-  private missing(): Promise<never> {
-    return Promise.reject(
-      new BadGatewayException({
-        message: 'Aircraft requests are not available yet: the aircraft_request table has not been created',
-        pending: ['aircraft_request table (Database Team migration)'],
-      }),
-    )
+export class DbAircraftRequestStore implements AircraftRequestStore {
+  constructor(private readonly db: DbService) {}
+
+  async find(id: string) {
+    return (await this.db.aircraft_request.findUnique({ where: { id } })) as AircraftRequestRow | null
   }
 
-  find = () => this.missing()
-  list = () => this.missing()
-  findOpen = () => this.missing()
-  create = () => this.missing()
-  update = () => this.missing()
+  async list({ status, flight_number, service_date, cursor, take }: RequestFilter) {
+    // A stored pending or offered row may be shown as expired or cancelled, so those two filters also read open rows.
+    const stored = status === 'expired' || status === 'cancelled' ? { in: [status, ...OPEN_STATUSES] } : status
+    return (await this.db.aircraft_request.findMany({
+      where: { status: stored, flight_number, service_date },
+      orderBy: [{ requested_at: 'desc' }, { id: 'desc' }],
+      take,
+      ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+    })) as AircraftRequestRow[]
+  }
+
+  async findOpen(flightNumber: string, serviceDate: Date, tx: Tx) {
+    return (await tx.aircraft_request.findFirst({
+      where: { flight_number: flightNumber, service_date: serviceDate, status: { in: [...OPEN_STATUSES] } },
+    })) as AircraftRequestRow | null
+  }
+
+  async create(data: NewAircraftRequest, tx: Tx) {
+    return (await tx.aircraft_request.create({ data })) as AircraftRequestRow
+  }
+
+  async update(id: string, from: RequestStatus, data: Partial<AircraftRequestRow>, tx: Tx = this.db) {
+    return (await tx.aircraft_request.updateMany({ where: { id, status: from }, data })).count === 1
+  }
 }
