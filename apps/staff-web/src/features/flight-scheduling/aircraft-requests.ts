@@ -23,6 +23,9 @@ const AIRCRAFT_GATES = ['aircraft_unavailable', 'range_exceeded', 'aircraft_posi
 export const aircraftGateReasons = (violations: { kind?: string; detail: string }[] = []) =>
   violations.filter((v) => AIRCRAFT_GATES.includes(v.kind ?? '')).map((v) => v.detail)
 
+/** The request still waiting for an answer or an accept; the API allows one per flight number and date. */
+export const openRequestOf = (requests: AircraftRequestRow[]) => requests.find((r) => r.status === 'pending' || r.status === 'offered')
+
 /** The accepted new-flight request of a previewed flight. Route and times must still be the ones that were requested. */
 export function acceptedFor(
   requests: AircraftRequestRow[],

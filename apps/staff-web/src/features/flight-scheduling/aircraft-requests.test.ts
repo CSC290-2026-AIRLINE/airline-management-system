@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { type AircraftRequestRow, acceptedFor, aircraftGateReasons } from './aircraft-requests.ts'
+import { type AircraftRequestRow, acceptedFor, aircraftGateReasons, openRequestOf } from './aircraft-requests.ts'
 
 const request = {
   purpose: 'new_flight',
@@ -17,6 +17,12 @@ describe('aircraft requests', () => {
   it('offers the button for aircraft gates, not for congestion alone', () => {
     assert.deepEqual(aircraftGateReasons([{ kind: 'congestion_exceeded', detail: 'full' }]), [])
     assert.deepEqual(aircraftGateReasons([{ kind: 'range_exceeded', detail: 'too far' }]), ['too far'])
+  })
+
+  it('treats only a pending or offered request as already sent', () => {
+    assert.ok(openRequestOf([{ ...request, status: 'pending' }]))
+    assert.ok(openRequestOf([{ ...request, status: 'offered' }]))
+    assert.equal(openRequestOf([request, { ...request, status: 'rejected' }]), undefined)
   })
 
   it('matches an accepted request only while route and times are unchanged', () => {

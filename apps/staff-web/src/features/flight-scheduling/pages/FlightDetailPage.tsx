@@ -501,7 +501,13 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                           Change aircraft
                         </Button>
                         {CONNECTED.aircraftRequests && requestReasons.length > 0 && (
-                          <RequestAircraft title={flight.data.flight_number} body={{ flight_id: flightId }} reasons={requestReasons} />
+                          <RequestAircraft
+                            title={flight.data.flight_number}
+                            flightNumber={flight.data.flight_number}
+                            serviceDate={flight.data.service_date}
+                            body={{ flight_id: flightId }}
+                            reasons={requestReasons}
+                          />
                         )}
                       </Card>
                     )}

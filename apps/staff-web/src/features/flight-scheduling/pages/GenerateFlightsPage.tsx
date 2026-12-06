@@ -776,6 +776,8 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
                                   <RequestAircraft
                                     key={`${r.key}-${r.aircraft}`}
                                     title={`${r.flight} · ${r.origin} to ${r.destination}`}
+                                    flightNumber={r.flight}
+                                    serviceDate={r.date}
                                     body={{
                                       route_id: r.routeId,
                                       flight_number: r.flight,
