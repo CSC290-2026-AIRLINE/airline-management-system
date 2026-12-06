@@ -21,6 +21,7 @@ export interface RouteRow {
   distance_km: number
   block_time_min: number
   is_active: boolean
+  live_flights?: number // flights still scheduled, delayed, holding or diverted on the route; the list endpoint counts them
   pattern_count?: number // timetables that use the route; the list endpoint counts them
 }
 
@@ -33,7 +34,7 @@ export interface AirportRow {
   timezone: string
   min_turnaround_min: number
   is_active: boolean
-  active_routes?: number // active routes that use the airport; the list endpoint counts them
+  active_routes?: string[] // active routes that use the airport, as 'BKK to CNX'; the list endpoint names them
 }
 
 export interface TimetableRow {

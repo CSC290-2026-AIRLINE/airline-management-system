@@ -181,12 +181,14 @@ export function RoutesPage() {
                 {CONNECTED.partnerRoutes && <TableHead>Partner airlines</TableHead>}
                 <TableHead>Used by</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {routes.rows.map((r) => {
                 const partners = partnersFor(r.origin, r.destination)
                 const used = r.pattern_count ?? 0
+                const live = r.live_flights ?? 0
                 return (
                   <TableRow key={r.id}>
                     <TableCell className="fs-route">
@@ -224,6 +226,30 @@ export function RoutesPage() {
                     </TableCell>
                     <TableCell>
                       <StatusPill status={r.is_active ? 'active' : 'disabled'} />
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        disabled={r.is_active && live > 0}
+                        onClick={() =>
+                          void update(
+                            r,
+                            { is_active: !r.is_active },
+                            r.is_active
+                              ? `Route ${r.origin} to ${r.destination} disabled. It can no longer be picked for new flights; it is never deleted.`
+                              : `Route ${r.origin} to ${r.destination} enabled again.`,
+                          )
+                        }
+                      >
+                        {r.is_active ? 'Disable' : 'Enable'}
+                      </Button>
+                      {r.is_active && live > 0 && (
+                        <div className="fs-sub">
+                          {live} {live === 1 ? 'flight' : 'flights'} still scheduled. Cancel or finish {live === 1 ? 'it' : 'them'} first.
+                        </div>
+                      )}
                     </TableCell>
                   </TableRow>
                 )

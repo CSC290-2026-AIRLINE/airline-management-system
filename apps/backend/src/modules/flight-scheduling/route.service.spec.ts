@@ -15,7 +15,7 @@ describe('RouteService', () => {
   const db = {
     route: { findMany: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
     airport: { findMany: jest.fn() },
-    flight: { count: jest.fn() },
+    flight: { count: jest.fn(), groupBy: jest.fn() },
     flight_pattern: { count: jest.fn() },
   }
   const service = new RouteService(db as never)
@@ -24,6 +24,7 @@ describe('RouteService', () => {
     jest.resetAllMocks()
     db.airport.findMany.mockResolvedValue(airports())
     db.flight.count.mockResolvedValue(0)
+    db.flight.groupBy.mockResolvedValue([])
     db.flight_pattern.count.mockResolvedValue(0)
   })
 
@@ -104,7 +105,13 @@ describe('RouteService', () => {
     it('paginates with filters', async () => {
       db.route.findMany.mockResolvedValue([{ id: 'a' }, { id: 'b' }, { id: 'c' }])
       const result = await service.list({ limit: '2', origin: 'aaa', is_active: 'true', cursor: ID })
-      expect(result).toEqual({ data: [{ id: 'a' }, { id: 'b' }], nextCursor: 'b' })
+      expect(result).toEqual({
+        data: [
+          { id: 'a', live_flights: 0 },
+          { id: 'b', live_flights: 0 },
+        ],
+        nextCursor: 'b',
+      })
       expect(db.route.findMany.mock.calls[0][0]).toMatchObject({
         where: { origin: 'AAA', destination: undefined, is_active: true },
         take: 3,
@@ -117,7 +124,18 @@ describe('RouteService', () => {
       db.route.findMany.mockResolvedValue([{ id: 'a', _count: { flight_pattern: 2 } }])
       const result = await service.list({})
       expect(db.route.findMany.mock.calls[0][0]).toMatchObject({ include: { _count: { select: { flight_pattern: true } } } })
-      expect(result.data[0]).toEqual({ id: 'a', pattern_count: 2 })
+      expect(result.data[0]).toEqual({ id: 'a', pattern_count: 2, live_flights: 0 })
+    })
+
+    it('counts the live flights of each route', async () => {
+      db.route.findMany.mockResolvedValue([{ id: 'a' }, { id: 'b' }])
+      db.flight.groupBy.mockResolvedValue([{ route_id: 'a', _count: { _all: 3 } }])
+      const { data } = await service.list({})
+      expect(data.map((x) => [x.id, x.live_flights])).toEqual([
+        ['a', 3],
+        ['b', 0],
+      ])
+      expect(db.flight.groupBy.mock.calls[0][0].where.status).toEqual({ in: ['scheduled', 'delayed', 'holding', 'diverted'] })
     })
 
     it.each([{ is_active: 'x' }, { origin: 'A' }, { cursor: 'nope' }, { limit: '101' }])('rejects %j', async (query) => {

@@ -95,7 +95,7 @@ describe('AirportService', () => {
   })
 
   describe('list', () => {
-    it('counts the active routes that use each airport', async () => {
+    it('names the active routes that use each airport', async () => {
       db.airport.findMany.mockResolvedValue([{ iata_code: 'AAA' }, { iata_code: 'BBB' }])
       db.route.findMany.mockResolvedValue([
         { origin: 'AAA', destination: 'BBB' },
@@ -104,8 +104,8 @@ describe('AirportService', () => {
       ])
       const { data } = await service.list({})
       expect(data.map((a) => [a.iata_code, a.active_routes])).toEqual([
-        ['AAA', 3],
-        ['BBB', 2],
+        ['AAA', ['AAA to BBB', 'BBB to AAA', 'AAA to CCC']],
+        ['BBB', ['AAA to BBB', 'BBB to AAA']],
       ])
       expect(db.route.findMany.mock.calls[0][0].where).toMatchObject({ is_active: true })
     })
@@ -119,8 +119,8 @@ describe('AirportService', () => {
       const result = await service.list({ limit: '2', country: 'th', is_active: 'true', cursor: 'zzz', q: 'bang' })
       expect(result).toEqual({
         data: [
-          { iata_code: 'AAA', active_routes: 0 },
-          { iata_code: 'BBB', active_routes: 0 },
+          { iata_code: 'AAA', active_routes: [] },
+          { iata_code: 'BBB', active_routes: [] },
         ],
         nextCursor: 'BBB',
       })
