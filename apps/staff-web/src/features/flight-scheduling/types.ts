@@ -33,6 +33,7 @@ export interface AirportRow {
   timezone: string
   min_turnaround_min: number
   is_active: boolean
+  active_routes?: number // active routes that use the airport; the list endpoint counts them
 }
 
 export interface TimetableRow {

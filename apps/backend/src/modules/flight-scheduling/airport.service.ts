@@ -33,7 +33,19 @@ export class AirportService {
       take: limit + 1,
       ...(cursor && { cursor: { iata_code: cursor }, skip: 1 }),
     })
-    const data = rows.slice(0, limit)
+    const page = rows.slice(0, limit)
+    // How many active routes use each airport; the server refuses to disable one that is in use, so the screen can say so first.
+    const iatas = page.map((a) => a.iata_code)
+    const routes = iatas.length
+      ? await this.db.route.findMany({
+          where: { is_active: true, OR: [{ origin: { in: iatas } }, { destination: { in: iatas } }] },
+          select: { origin: true, destination: true },
+        })
+      : []
+    const data = page.map((a) => ({
+      ...a,
+      active_routes: routes.filter((r) => r.origin === a.iata_code || r.destination === a.iata_code).length,
+    }))
     return { data, nextCursor: rows.length > limit ? data[data.length - 1].iata_code : null }
   }
 

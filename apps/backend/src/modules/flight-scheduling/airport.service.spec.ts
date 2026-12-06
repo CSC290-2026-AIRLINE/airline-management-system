@@ -17,13 +17,14 @@ const prismaError = (code: string) => Object.assign(new Error(code), { code })
 describe('AirportService', () => {
   const db = {
     airport: { findMany: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
-    route: { count: jest.fn() },
+    route: { count: jest.fn(), findMany: jest.fn() },
   }
   const service = new AirportService(db as never)
 
   beforeEach(() => {
     jest.resetAllMocks()
     db.route.count.mockResolvedValue(0)
+    db.route.findMany.mockResolvedValue([])
   })
 
   describe('create', () => {
@@ -94,6 +95,21 @@ describe('AirportService', () => {
   })
 
   describe('list', () => {
+    it('counts the active routes that use each airport', async () => {
+      db.airport.findMany.mockResolvedValue([{ iata_code: 'AAA' }, { iata_code: 'BBB' }])
+      db.route.findMany.mockResolvedValue([
+        { origin: 'AAA', destination: 'BBB' },
+        { origin: 'BBB', destination: 'AAA' },
+        { origin: 'AAA', destination: 'CCC' },
+      ])
+      const { data } = await service.list({})
+      expect(data.map((a) => [a.iata_code, a.active_routes])).toEqual([
+        ['AAA', 3],
+        ['BBB', 2],
+      ])
+      expect(db.route.findMany.mock.calls[0][0].where).toMatchObject({ is_active: true })
+    })
+
     it.each([{ is_active: 'maybe' }, { cursor: 'nope' }, { limit: '0' }])('rejects %j', async (query) => {
       await expect(service.list(query)).rejects.toBeInstanceOf(BadRequestException)
     })
@@ -101,7 +117,13 @@ describe('AirportService', () => {
     it('paginates and applies filters', async () => {
       db.airport.findMany.mockResolvedValue([{ iata_code: 'AAA' }, { iata_code: 'BBB' }, { iata_code: 'CCC' }])
       const result = await service.list({ limit: '2', country: 'th', is_active: 'true', cursor: 'zzz', q: 'bang' })
-      expect(result).toEqual({ data: [{ iata_code: 'AAA' }, { iata_code: 'BBB' }], nextCursor: 'BBB' })
+      expect(result).toEqual({
+        data: [
+          { iata_code: 'AAA', active_routes: 0 },
+          { iata_code: 'BBB', active_routes: 0 },
+        ],
+        nextCursor: 'BBB',
+      })
       const args = db.airport.findMany.mock.calls[0][0]
       expect(args).toMatchObject({ take: 3, cursor: { iata_code: 'ZZZ' }, skip: 1 })
       expect(args.where).toMatchObject({ country: 'th', is_active: true })

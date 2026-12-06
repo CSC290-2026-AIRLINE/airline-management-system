@@ -253,6 +253,12 @@ export function AirportsPage() {
                     <Button
                       variant="outline"
                       type="button"
+                      disabled={a.is_active && (a.active_routes ?? 0) > 0}
+                      title={
+                        a.is_active && (a.active_routes ?? 0) > 0
+                          ? `Used by ${a.active_routes} active routes. Disable them first.`
+                          : undefined
+                      }
                       onClick={() =>
                         void update(
                           a,
