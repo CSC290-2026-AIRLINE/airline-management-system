@@ -52,10 +52,9 @@ export function AircraftRequestsPage() {
         body: JSON.stringify(body),
       })
       say(res.ok ? done : await errorMessage(res))
-      if (res.ok) {
-        setAnswering(null)
-        list.reload()
-      }
+      if (res.ok) setAnswering(null)
+      // Also after a refusal: the status on screen may be what is out of date.
+      list.reload()
     } catch (e) {
       say(e instanceof Error ? e.message : String(e))
     } finally {
@@ -160,7 +159,7 @@ export function AircraftRequestsPage() {
             <SelectField label="Aircraft to offer" value={aircraft} onChange={(e) => setAircraft(e.target.value)}>
               <option value="">Choose an aircraft</option>
               {fleet.map((a) => (
-                <option key={a.id} value={a.id}>
+                <option key={a.id} value={a.id} disabled={!a.usable}>
                   {a.label}
                 </option>
               ))}
