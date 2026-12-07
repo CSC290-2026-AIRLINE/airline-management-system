@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Callout } from '../components/Callout'
 import { Card } from '../components/Card'
 import { FormField } from '../components/FormField'
-import { TimeField } from '../components/TimeField'
+import { TIME_RE, TimeField } from '../components/TimeField'
 import { DateField } from '../components/DateField'
 import { ListState } from '../components/ListState'
 import { NotConnected } from '../components/NotConnected'
@@ -61,7 +61,7 @@ export function ApprovalsPage() {
 
   // The revised request keeps the flight's length; the departure is the local date and time picked at the airport.
   function revisedTimes(r: ApprovalRow) {
-    if (!/^\d\d:\d\d$/.test(time) || !/^\d{4}-\d\d-\d\d$/.test(date)) return null
+    if (!TIME_RE.test(time) || !/^\d{4}-\d\d-\d\d$/.test(date)) return null
     const dep = localToIso(date, time, zone(r))
     const length = Date.parse(r.proposed_arr_at) - Date.parse(r.proposed_dep_at)
     return { dep_at: dep, arr_at: new Date(Date.parse(dep) + length).toISOString() }

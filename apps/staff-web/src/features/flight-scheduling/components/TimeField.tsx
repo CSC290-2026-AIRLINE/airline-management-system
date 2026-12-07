@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { Button } from '@staff-web/components/ui/button'
 import { Input } from '@staff-web/components/ui/input'
 import { Label } from '@staff-web/components/ui/label'
 
@@ -25,11 +26,12 @@ interface TimePartProps {
   options: string[]
   value: string
   onChange: (value: string) => void
+  onEnter: () => void
 }
 
 // A box that can be typed in, with the whole list under it while it is open. Not a <datalist>: that one only offers what matches the
 // text already in the box.
-function TimePart({ options, value, onChange, invalid, label, ...input }: TimePartProps) {
+function TimePart({ options, value, onChange, onEnter, invalid, label, ...input }: TimePartProps) {
   const [open, setOpen] = useState(false)
   // Open at the chosen value instead of at 00.
   const showChosen = (list: HTMLDivElement | null) => {
@@ -50,10 +52,16 @@ function TimePart({ options, value, onChange, invalid, label, ...input }: TimePa
           e.target.select()
           setOpen(true)
         }}
-        onClick={() => setOpen(true)}
+        // Select again on click: Safari drops the selection made on focus, and maxLength then refuses the typed digits.
+        onClick={(e) => {
+          e.currentTarget.select()
+          setOpen(true)
+        }}
         onBlur={() => setOpen(false)}
         onKeyDown={(e) => {
           if (e.key === 'Escape' || e.key === 'Enter') setOpen(false)
+          // Enter submits the form without leaving the field, so pad first.
+          if (e.key === 'Enter') onEnter()
         }}
         onChange={(e) => onChange(e.target.value.replace(/\D/g, ''))}
       />
@@ -62,25 +70,29 @@ function TimePart({ options, value, onChange, invalid, label, ...input }: TimePa
           ref={showChosen}
           role="listbox"
           aria-label={label}
+          // Chrome makes a scrolling box tabbable; Tab has to go to the next field instead.
+          tabIndex={-1}
           className="absolute top-full right-0 left-0 z-50 mt-1 max-h-48 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
           // Keeps the focus in the box while the list is clicked or scrolled, so it does not close first.
           onMouseDown={(e) => e.preventDefault()}
         >
           {options.map((option) => (
-            <button
+            <Button
               key={option}
               type="button"
+              variant="ghost"
+              size="sm"
               role="option"
               tabIndex={-1}
               aria-selected={option === value}
-              className="block w-full rounded-sm px-2 py-1 text-left text-sm font-normal hover:bg-accent aria-selected:bg-accent"
+              className="w-full justify-start font-normal aria-selected:bg-accent"
               onClick={() => {
                 onChange(option)
                 setOpen(false)
               }}
             >
               {option}
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -109,6 +121,7 @@ export function TimeField({ label, value, onChange, invalid = false, error }: Ti
       options={options}
       value={text}
       onChange={set}
+      onEnter={finish}
     />
   )
   return (

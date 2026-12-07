@@ -131,7 +131,8 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
     const f = flight.trim().toUpperCase()
     const code = airlineCode ?? f.slice(0, 2)
     const digits = f.slice(code.length)
-    const prefixOk = f.length <= code.length ? code.startsWith(f) : f.startsWith(code) && /^\d{0,4}$/.test(digits)
+    const prefixOk =
+      /^[A-Z0-9]*$/.test(code) && (f.length <= code.length ? code.startsWith(f) : f.startsWith(code) && /^\d{0,4}$/.test(digits))
     const complete = f.length > code.length && prefixOk && /^[A-Z0-9]{2}$/.test(code)
     const hint = `Use ${airlineCode ?? 'the airline code'} followed by 1 to 4 digits, for example ${airlineCode ?? 'XX'}901.`
     return { complete, error: f !== '' && !prefixOk ? hint : undefined }

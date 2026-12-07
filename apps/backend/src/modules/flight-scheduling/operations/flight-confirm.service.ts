@@ -56,7 +56,7 @@ export class FlightConfirmService {
   }
 
   async confirm(input: ConfirmInput, actorId: string) {
-    await assertFlightNumber(this.db, input.flight_number)
+    await assertFlightNumber(this.db, input.flight_number, input.pattern_id)
     const route = await this.db.route.findUnique({
       where: { id: input.route_id },
       select: {

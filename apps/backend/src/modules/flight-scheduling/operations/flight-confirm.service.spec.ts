@@ -30,6 +30,7 @@ describe('FlightConfirmService.confirm', () => {
   const db = {
     route: { findUnique: jest.fn() },
     flight_setting: { findUnique: jest.fn() },
+    flight_pattern: { findUnique: jest.fn() },
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => {
       const result = await fn(tx)
       order.push('commit')
@@ -100,6 +101,22 @@ describe('FlightConfirmService.confirm', () => {
     db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
     await expect(service.confirm(input({ flight_number: 'SD232' }), STAFF)).rejects.toBeInstanceOf(BadRequestException)
     expect(tx.flight.create).not.toHaveBeenCalled()
+  })
+
+  it("accepts a pattern's own number even when it predates the airline code", async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    db.flight_pattern.findUnique.mockResolvedValueOnce({ flight_number: 'SD232' })
+
+    await service.confirm(input({ flight_number: 'SD232', pattern_id: 'p1' }), STAFF)
+
+    expect(tx.flight.create).toHaveBeenCalled()
+  })
+
+  it("refuses a number that is not the pattern's own and does not use the airline code", async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    db.flight_pattern.findUnique.mockResolvedValueOnce({ flight_number: 'SD232' })
+
+    await expect(service.confirm(input({ flight_number: 'SD999', pattern_id: 'p1' }), STAFF)).rejects.toBeInstanceOf(BadRequestException)
   })
 
   it('is blocked with 409 while schedule_approval is missing; nothing is saved or published', async () => {

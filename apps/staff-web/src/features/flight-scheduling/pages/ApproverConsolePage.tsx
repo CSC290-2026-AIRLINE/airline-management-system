@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Callout } from '../components/Callout'
 import { Card } from '../components/Card'
 import { FormField } from '../components/FormField'
-import { TimeField } from '../components/TimeField'
+import { TIME_RE, TimeField } from '../components/TimeField'
 import { ListState } from '../components/ListState'
 import { NotConnected } from '../components/NotConnected'
 import { SegmentedControl } from '../components/SegmentedControl'
@@ -27,7 +27,6 @@ const ANSWERS = ['Approve', 'Offer slots', 'Offer a window', 'Reject'] as const
 type Answer = (typeof ANSWERS)[number]
 // The reasons the backend accepts (schedule_approval.reject_reason).
 const REJECT_REASONS = ['curfew', 'capacity_full', 'no_slot_available', 'other']
-const TIME = /^\d\d:\d\d$/
 
 // A team member plays the slot coordinator. Requests come from GET /approvals?status=pending and each answer is POST /approvals/:id/respond.
 // Times typed here are local at the request's airport, on the date of the requested departure.
@@ -54,8 +53,8 @@ export function ApproverConsolePage() {
     .filter(Boolean)
   const ready =
     answer === 'Approve' ||
-    (answer === 'Offer slots' && slotTimes.length > 0 && slotTimes.every((t) => TIME.test(t))) ||
-    (answer === 'Offer a window' && TIME.test(from) && TIME.test(to) && to > from) ||
+    (answer === 'Offer slots' && slotTimes.length > 0 && slotTimes.every((t) => TIME_RE.test(t))) ||
+    (answer === 'Offer a window' && TIME_RE.test(from) && TIME_RE.test(to) && to > from) ||
     (answer === 'Reject' && reject !== '')
 
   function open(r: ApprovalRow) {
