@@ -5,6 +5,7 @@ import { SegmentedControl } from '../components/SegmentedControl'
 import { Callout } from '../components/Callout'
 import { DateField } from '../components/DateField'
 import { FormField } from '../components/FormField'
+import { TIME_RE, TimeField } from '../components/TimeField'
 import { PageHeader } from '../components/PageHeader'
 import { SelectField } from '../components/SelectField'
 import { StaffShell } from '../components/StaffShell'
@@ -92,7 +93,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
   const [note, setNote] = useState('')
   const [aircraft, setAircraft] = useState('')
   const [proposed, setProposed] = useState('') // YYYY-MM-DDTHH:mm, local at the origin; either part can still be empty
-  const proposedComplete = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(proposed)
+  const proposedComplete = /^\d{4}-\d{2}-\d{2}T/.test(proposed) && TIME_RE.test(proposed.slice(11))
   const [checks, setChecks] = useState<RescheduleCheck[] | null>(null)
   const [slot, setSlot] = useState<{ dep_at: string; arr_at: string } | null>(null)
   const [approval, setApproval] = useState<ApprovalRow | null>(null)
@@ -636,9 +637,8 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                           value={proposed.slice(0, 10)}
                           onChange={(date) => setProposedParts(date, proposed.slice(11, 16))}
                         />
-                        <FormField
+                        <TimeField
                           label="Proposed departure time"
-                          type="time"
                           value={proposed.slice(11, 16)}
                           onChange={(e) => setProposedParts(proposed.slice(0, 10), e.target.value)}
                         />
