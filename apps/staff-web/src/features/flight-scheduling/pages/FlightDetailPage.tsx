@@ -461,8 +461,8 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                 <>
                   {!can.change && (
                     <Callout tone="warn">
-                      <b>This flight has departed or is {f.status}.</b> It can no longer be delayed, cancelled, rescheduled or given another
-                      aircraft.
+                      <b>This flight {can.reason}.</b> It can no longer be delayed, cancelled, rescheduled{!can.divert && ', diverted'} or
+                      given another aircraft.
                     </Callout>
                   )}
                   <div className="fs-two">
@@ -584,7 +584,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                         ) : (
                           <Button
                             type="button"
-                            disabled={busy || !reason || !(Number.isInteger(Number(holdMinutes)) && Number(holdMinutes) > 0)}
+                            disabled={busy || !can.hold || !reason || !(Number.isInteger(Number(holdMinutes)) && Number(holdMinutes) > 0)}
                             onClick={() =>
                               void record('hold', { hold_minutes: Number(holdMinutes) }, `Holding for ${holdMinutes} min recorded.`)
                             }
@@ -615,7 +615,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                           <Button
                             variant="destructive"
                             type="button"
-                            disabled={busy}
+                            disabled={busy || !can.change}
                             onClick={() => {
                               setConfirmingCancel(false)
                               void record(
@@ -679,7 +679,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                             <div className="fs-form-actions">
                               <Button
                                 type="button"
-                                disabled={busy || checks.some((c) => c.label !== 'Passed')}
+                                disabled={busy || !can.change || checks.some((c) => c.label !== 'Passed')}
                                 onClick={() => void request(f)}
                               >
                                 Request approval for {proposed.slice(11, 16)}
@@ -688,7 +688,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                           )}
                           {approval?.status === 'approved' && (
                             <div className="fs-form-actions">
-                              <Button type="button" disabled={busy} onClick={() => void reschedule()}>
+                              <Button type="button" disabled={busy || !can.change} onClick={() => void reschedule()}>
                                 Reschedule to {proposed.slice(11, 16)}
                               </Button>
                               <span className="fs-sub">Approved by {approval.approver_airport}.</span>
