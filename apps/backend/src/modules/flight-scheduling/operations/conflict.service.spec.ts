@@ -49,7 +49,7 @@ describe('ConflictService', () => {
       id: CONFLICT,
       flight_id: FLIGHT,
       status: 'open',
-      flight: { route: { origin: 'ZZB', destination: 'ZZC' } },
+      flight: { status: 'scheduled', dep_at: new Date(SIM_NOW.getTime() + 3600000), route: { origin: 'ZZB', destination: 'ZZC' } },
     })
     db.partner_airline_route.count.mockResolvedValue(1)
     tx.schedule_conflict.findUnique.mockResolvedValue({ status: 'open' })
@@ -72,6 +72,21 @@ describe('ConflictService', () => {
   })
 
   describe('options', () => {
+    it.each([
+      ['departed', { status: 'scheduled', dep_at: new Date(SIM_NOW.getTime() - 1) }, 'The flight has already departed'],
+      ['cancelled', { status: 'cancelled', dep_at: new Date(SIM_NOW.getTime() + 3600000) }, 'The flight is cancelled'],
+    ])('offers nothing for a %s flight', async (_name, flight, blocked_by) => {
+      db.schedule_conflict.findUnique.mockResolvedValue({
+        id: CONFLICT,
+        status: 'open',
+        flight: { ...flight, route: { origin: 'ZZB', destination: 'ZZC' } },
+      })
+
+      const { options } = await service.options(CONFLICT)
+
+      expect(options.every((o) => !o.available && o.blocked_by === blocked_by)).toBe(true)
+    })
+
     it('offers the four resolutions on an open conflict', async () => {
       const { options } = await service.options(CONFLICT)
 

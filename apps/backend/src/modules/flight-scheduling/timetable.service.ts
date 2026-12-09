@@ -1,5 +1,6 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import { assertFlightNumber } from './flight-number'
 import { ListTimetablesQueryDto, parseTimetableBody } from './dto/timetable.dto'
 import { parseDate, parseLimit, prismaCode, UUID } from './pagination'
 
@@ -57,7 +58,7 @@ export class TimetableService {
 
   async create(body: unknown) {
     const input = parseTimetableBody(body)
-    await this.assertFlightNumber(input.flight_number)
+    await assertFlightNumber(this.db, input.flight_number)
     await this.assertRouteActive(input.route_id)
     try {
       return view(await this.db.flight_pattern.create({ data: input }))
@@ -75,7 +76,7 @@ export class TimetableService {
 
     const routeChanged = current.route_id !== input.route_id
     const numberChanged = current.flight_number !== input.flight_number
-    if (numberChanged) await this.assertFlightNumber(input.flight_number)
+    if (numberChanged) await assertFlightNumber(this.db, input.flight_number)
     if (routeChanged) await this.assertRouteActive(input.route_id)
     if (routeChanged || numberChanged) {
       const generated = await this.db.flight.count({ where: { pattern_id: timetableId } })
@@ -89,22 +90,6 @@ export class TimetableService {
     } catch (e) {
       if (prismaCode(e) === 'P2002') throw new ConflictException(`flight number ${input.flight_number} is already used by a timetable`)
       throw e
-    }
-  }
-
-  // Flight numbers are the airline code from flight_setting plus 1 to 4 digits.
-  private async assertFlightNumber(flightNumber: string) {
-    const setting = await this.db.flight_setting.findUnique({ where: { key: 'airline_code' } })
-    // ponytail: airline_code is not seeded yet, so fall back to any 2-character designator; tighten once the Database Team seeds it.
-    const ok = setting
-      ? flightNumber.startsWith(setting.value) && /^\d{1,4}$/.test(flightNumber.slice(setting.value.length))
-      : /^[A-Z0-9]{2}\d{1,4}$/.test(flightNumber)
-    if (!ok) {
-      throw new UnprocessableEntityException(
-        setting
-          ? `flight_number must be ${setting.value} followed by 1 to 4 digits`
-          : 'flight_number must be a 2-character airline code followed by 1 to 4 digits',
-      )
     }
   }
 
