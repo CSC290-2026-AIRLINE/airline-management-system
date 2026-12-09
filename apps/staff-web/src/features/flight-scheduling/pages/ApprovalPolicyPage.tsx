@@ -2,6 +2,7 @@ import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { useEffect, useState } from 'react'
 import { Card } from '../components/Card'
 import { FormField } from '../components/FormField'
+import { TIME_RE, TimeField } from '../components/TimeField'
 import { ListState } from '../components/ListState'
 import { NotConnected } from '../components/NotConnected'
 import { SelectField } from '../components/SelectField'
@@ -34,6 +35,8 @@ const toDraft = (p: ApprovalPolicy): Draft => ({
 
 // What is wrong with a draft, or null when it can be saved. The backend checks the same rules.
 function problem(d: Draft) {
+  if ((d.curfewFrom !== '' && !TIME_RE.test(d.curfewFrom)) || (d.curfewTo !== '' && !TIME_RE.test(d.curfewTo)))
+    return 'Use HH:MM for the curfew times.'
   if ((d.curfewFrom === '') !== (d.curfewTo === '')) return 'Set both curfew times, or clear both.'
   if (d.curfewFrom !== '' && d.curfewFrom === d.curfewTo) return 'The curfew start and end must differ.'
   if (d.maxPerHour !== '' && !(Number.isInteger(Number(d.maxPerHour)) && Number(d.maxPerHour) >= 1))
@@ -152,15 +155,13 @@ export function ApprovalPolicyPage() {
             <div>
               <h3 className="fs-section-title">Edit policy for {editing.airport}</h3>
               <div className="fs-form-grid">
-                <FormField
+                <TimeField
                   label="Curfew from (empty for none)"
-                  type="time"
                   value={editing.curfewFrom}
                   onChange={(e) => setEditing({ ...editing, curfewFrom: e.target.value })}
                 />
-                <FormField
+                <TimeField
                   label="Curfew to (empty for none)"
-                  type="time"
                   value={editing.curfewTo}
                   onChange={(e) => setEditing({ ...editing, curfewTo: e.target.value })}
                 />
