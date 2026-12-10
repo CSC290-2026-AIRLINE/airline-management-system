@@ -1,0 +1,465 @@
+/* Feature 6 customer check-in on the final F6 design. Desktop first (1440), one column from 720 px. */
+
+/* The body of the check-in page, under the shared page title: the window strip, the stepper, then the form and its side panel. */
+.flow {
+  font-family: var(--f6-ui);
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--f6-ink);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* The window strip: green while check-in is open, amber once it is not. */
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 24px;
+  border: 1px solid var(--f6-open-line);
+  border-radius: 10px;
+  background: var(--f6-open-bg);
+  color: var(--f6-open-text);
+  font-size: 14px;
+}
+
+.strip[data-open='false'] {
+  border-color: var(--f6-warn-line);
+  background: var(--f6-warn-bg);
+  color: var(--f6-warn-text);
+}
+
+.stripLabel {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Messages: success, info, warn and error. */
+.message {
+  padding: 12px 16px;
+  border: 1px solid var(--f6-line);
+  border-radius: 10px;
+  background: var(--f6-info-bg);
+  color: var(--f6-ink);
+  font-size: 16px;
+}
+
+.message[data-tone='success'] {
+  background: var(--f6-success-bg);
+  border-color: var(--f6-success-line);
+  color: var(--f6-success-text);
+}
+
+.message[data-tone='info'] {
+  background: var(--f6-info-bg);
+  border-color: var(--f6-info-line);
+  color: var(--f6-info-text);
+}
+
+.message[data-tone='warn'] {
+  background: var(--f6-warn-bg);
+  border-color: var(--f6-warn-line);
+  color: var(--f6-warn-text);
+}
+
+.message[data-tone='error'] {
+  background: var(--f6-error-bg);
+  border-color: var(--f6-error-line);
+  color: var(--f6-error-text);
+}
+
+.messageTitle {
+  display: block;
+  font-weight: 600;
+}
+
+.messageBody {
+  font-weight: 400;
+}
+
+/* The body row: the step card on the left, the trip summary on the right. */
+.layout {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 24px;
+  align-items: start;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  padding: 28px;
+  box-sizing: border-box;
+  background: var(--f6-paper);
+  border: 1px solid var(--f6-line);
+  border-radius: 16px;
+}
+
+/* The boarding pass has no card around it: the message and the pass fill the content column. */
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* The trip summary: a navy card with the flight on top. */
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: var(--f6-navy);
+  color: #fff;
+}
+
+.summaryTitle {
+  font-family: var(--f6-ui);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #fff;
+  margin: 0;
+}
+
+.summaryRows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.summaryRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.summaryLabel {
+  margin: 0;
+  color: #b0b7c3;
+  font-size: 12px;
+}
+
+.summaryValue {
+  margin: 0;
+  color: #fff;
+  font-weight: 500;
+  text-align: right;
+}
+
+/* "Before you start": the static card beside the find-booking form. */
+.sideCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: var(--f6-paper);
+  border: 1px solid var(--f6-line);
+}
+
+.sideTitle {
+  font-family: var(--f6-ui);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--f6-ink);
+  margin: 0;
+}
+
+.sideList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+}
+
+.sideList li {
+  display: flex;
+  gap: 8px;
+}
+
+.sideBullet {
+  color: var(--f6-amber);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* The form's own button sits at the right of the card; the button rows use .actions. */
+.form > .panelTitle {
+  font-family: var(--f6-ui);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--f6-ink);
+  margin: 0;
+}
+
+.panelHint {
+  margin: -12px 0 0;
+  color: var(--f6-muted);
+  font-size: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: relative;
+}
+
+.label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--f6-ink);
+}
+
+/* A white box with a visible border, so an empty field does not read as disabled. 16 px text keeps iOS from zooming. */
+.input {
+  font-family: var(--f6-ui);
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--f6-ink);
+  max-width: 100%;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: var(--f6-paper);
+  transition: border-color 0.15s;
+}
+
+.input::placeholder {
+  color: #9aa3b2;
+}
+
+.input:hover:not(:disabled) {
+  border-color: #9aa6b8;
+}
+
+.input:focus-visible {
+  border-color: var(--f6-blue);
+}
+
+.input:disabled {
+  background: var(--f6-page);
+  color: var(--f6-muted);
+}
+
+/* The form boxes are 460 px wide, as in the design. */
+.field .input {
+  width: 460px;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--f6-blue);
+  outline-offset: 1px;
+}
+
+.mrz {
+  font-family: var(--f6-mono);
+  letter-spacing: 0.08em;
+}
+
+.counter {
+  font-size: 12px;
+  color: var(--f6-muted);
+}
+
+/* The four MRZ check digits: a tick or a cross in front of every label. */
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--f6-ink);
+}
+
+.checkMark {
+  font-weight: 600;
+}
+
+.check[data-ok='true'] .checkMark {
+  color: var(--f6-good);
+}
+
+.check[data-ok='false'] .checkMark {
+  color: var(--f6-bad);
+}
+
+.checkLabel {
+  font-weight: 500;
+}
+
+/* The check the server refused is the one that is called out. */
+.check[data-failed='true'] .checkMark {
+  color: var(--f6-bad);
+}
+
+.actions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+/* The seat step keeps Back on the left and the other two buttons on the right. */
+.actionsSplit {
+  justify-content: space-between;
+}
+
+.actionGroup {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* The two allowance tiles of the baggage step. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 20px;
+  box-sizing: border-box;
+  background: var(--f6-paper);
+  border: 1px solid var(--f6-line);
+  border-radius: 16px;
+}
+
+.tileLabel {
+  font-size: 12px;
+  color: var(--f6-muted);
+}
+
+.tileValue {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  color: var(--f6-ink);
+}
+
+.tileNote {
+  font-size: 14px;
+  color: var(--f6-muted);
+}
+
+/* The bag counter: a button on each side of the number. */
+.countRow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.countGroup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.countValue {
+  min-width: 32px;
+  text-align: center;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--f6-ink);
+}
+
+/* The step title with a note on the right, as the seat step shows it. */
+.stepHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.stepNote {
+  font-size: 14px;
+  color: var(--f6-muted);
+  white-space: nowrap;
+}
+
+.stepNote strong {
+  color: var(--f6-ink);
+}
+
+.state {
+  margin: 0;
+  padding: 20px;
+  background: var(--f6-line-soft);
+  border-radius: 10px;
+  color: var(--f6-muted);
+  font-size: 14px;
+}
+
+.timer {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--f6-ink);
+}
+
+@media (max-width: 720px) {
+  .flow {
+    max-width: 100%;
+    padding: 20px 16px 48px;
+  }
+
+  .title {
+    font-size: 28px;
+  }
+
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .panel {
+    padding: 20px;
+  }
+
+  .strip {
+    padding: 12px 16px;
+  }
+
+  .actions {
+    justify-content: stretch;
+  }
+
+  .actions > button {
+    flex: 1 1 auto;
+  }
+
+  .steps {
+    flex-wrap: wrap;
+    overflow: visible;
+    padding: 12px 16px;
+  }
+}

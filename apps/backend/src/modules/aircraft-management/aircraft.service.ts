@@ -13,8 +13,8 @@ import {
   UpdateAircraftMaintenanceDto,
 } from './dto/aircraft.dto'
 import type { SeatLayout } from './dto/layout.dto'
-import { AuditService } from './audit.service'
-import { SimulationClockService } from './simulation-clock.service'
+import { FleetAuditService } from './fleet-audit.service'
+import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { computeCapacity, expandSeatMap, type SeatMap } from './seat-map'
 import { hasPrismaErrorCode, PRISMA_FOREIGN_KEY_VIOLATION, PRISMA_UNIQUE_VIOLATION } from './prisma-error'
 
@@ -40,6 +40,8 @@ export type AircraftSummary = {
 export type AircraftListItem = Omit<AircraftSummary, 'current_status'> & {
   current_status: string
   aircraft_type: { id: string; code: string; model: string }
+  /** Maintenance requests (from BI) waiting for Fleet to confirm or reject. Only the fleet list (`findAll`) sends it. */
+  pending_requests?: number
 }
 
 export type StatusPeriodSummary = {
@@ -62,7 +64,7 @@ export type MaintenanceSummary = {
   planned_end_date: string
   actual_end_date: string | null
   status: string
-  status_period_id: string
+  status_period_id: string | null
 }
 
 export type AvailabilityFailure = { check: string; reason: string }
@@ -88,6 +90,8 @@ function dayOfWeek(date: Date | string): number {
   const day = new Date(date).getUTCDay()
   return day === 0 ? 7 : day
 }
+
+const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 function toPeriodSummary(period: aircraft_status_period): StatusPeriodSummary {
   return {
@@ -125,9 +129,14 @@ export class AircraftService {
 
   constructor(
     private readonly db: DbService,
-    private readonly clock: SimulationClockService,
-    private readonly audit: AuditService,
+    private readonly clock: SimulationClock,
+    private readonly audit: FleetAuditService,
   ) {}
+
+  /** The simulated calendar date as `yyyy-mm-dd`. */
+  private today(): string {
+    return this.clock.now().toISOString().slice(0, 10)
+  }
 
   async findAll(filters: AircraftListQueryDto): Promise<AircraftListItem[]> {
     const aircraft = await this.db.aircraft.findMany({
@@ -142,6 +151,7 @@ export class AircraftService {
           where: { deleted_at: null },
           orderBy: { start_date: 'desc' },
         },
+        _count: { select: { aircraft_maintenance: { where: { status: 'pending_approval', deleted_at: null } } } },
       },
       orderBy: { created_at: 'desc' },
     })
@@ -155,6 +165,7 @@ export class AircraftService {
       base_airport_code: item.base_airport_code,
       current_status: this.currentStatus(item.aircraft_status_period).status,
       aircraft_type: item.aircraft_type,
+      pending_requests: item._count.aircraft_maintenance,
     }))
 
     return filters.status ? items.filter((item) => item.current_status === filters.status) : items
@@ -203,6 +214,7 @@ export class AircraftService {
     }
 
     try {
+      // No status row is written: an aircraft without a status period is in service.
       const created = await this.db.$transaction(async (tx) => {
         const newAircraft = await tx.aircraft.create({
           data: {
@@ -212,18 +224,18 @@ export class AircraftService {
             entry_into_service_date: new Date(entryDate),
           },
         })
-
-        await tx.aircraft_status_period.create({
-          data: {
-            aircraft_id: newAircraft.id,
-            status: 'in_service',
-            origin: 'manual',
-            reason: 'Initial status on registration',
-            start_date: new Date(entryDate),
-            created_by: staffId,
+        await this.audit.record(tx, staffId, {
+          action: 'create',
+          entityType: 'aircraft',
+          entityId: newAircraft.id,
+          summary: `Registered aircraft ${tailNumber}`,
+          after: {
+            tail_number: tailNumber,
+            aircraft_type_id: aircraftType.id,
+            base_airport_code: baseAirportCode,
+            entry_into_service_date: entryDate,
           },
         })
-
         return newAircraft
       })
 
@@ -239,7 +251,7 @@ export class AircraftService {
     }
   }
 
-  async update(id: string, dto: UpdateAircraftDto): Promise<AircraftSummary> {
+  async update(id: string, dto: UpdateAircraftDto, staffId: string): Promise<AircraftSummary> {
     const current = await this.findOne(id)
 
     const updateData: {
@@ -284,7 +296,25 @@ export class AircraftService {
     }
 
     try {
-      await this.db.aircraft.update({ where: { id }, data: updateData })
+      await this.db.$transaction(async (tx) => {
+        await tx.aircraft.update({ where: { id }, data: updateData })
+        await this.audit.record(tx, staffId, {
+          action: 'update',
+          entityType: 'aircraft',
+          entityId: id,
+          summary:
+            dto.retired_on !== undefined
+              ? `${dto.retired_on === null ? 'Reinstated' : 'Retired'} aircraft ${current.tail_number}`
+              : `Edited aircraft ${current.tail_number}`,
+          before: {
+            tail_number: current.tail_number,
+            aircraft_type_id: current.aircraft_type_id,
+            base_airport_code: current.base_airport_code,
+            retired_on: current.retired_on,
+          },
+          after: { ...dto },
+        })
+      })
     } catch (error) {
       if (hasPrismaErrorCode(error, PRISMA_UNIQUE_VIOLATION)) {
         throw new ConflictException(`Aircraft with tail number "${updateData.tail_number ?? ''}" already exists`)
@@ -336,7 +366,7 @@ export class AircraftService {
     const created = await this.db.$transaction(async (tx) => {
       await this.resolveOverlaps(tx, aircraftId, startDate, endDate)
 
-      return tx.aircraft_status_period.create({
+      const period = await tx.aircraft_status_period.create({
         data: {
           aircraft_id: aircraftId,
           status: dto.status,
@@ -347,13 +377,20 @@ export class AircraftService {
           created_by: staffId,
         },
       })
+      await this.audit.record(tx, staffId, {
+        action: 'create',
+        entityType: 'aircraft_status_period',
+        entityId: period.id,
+        summary: `Set ${dto.status} from ${startDate}${endDate ? ` to ${endDate}` : ''}`,
+        after: toPeriodSummary(period),
+      })
+      return period
     })
 
-    this.audit.record({ action: 'status_period.created', entity: 'aircraft_status_period', entity_id: created.id, actor_staff_id: staffId })
     return toPeriodSummary(created)
   }
 
-  async removeStatus(aircraftId: string, periodId: string): Promise<void> {
+  async removeStatus(aircraftId: string, periodId: string, staffId: string): Promise<void> {
     const period = await this.db.aircraft_status_period.findFirst({
       where: { id: periodId, aircraft_id: aircraftId, deleted_at: null },
     })
@@ -368,9 +405,19 @@ export class AircraftService {
       const now = new Date()
       await tx.aircraft_status_period.update({ where: { id: periodId }, data: { deleted_at: now, updated_at: now } })
       await this.restorePredecessor(tx, aircraftId, period)
+      await this.audit.record(tx, staffId, {
+        action: 'delete',
+        entityType: 'aircraft_status_period',
+        entityId: periodId,
+        summary: `Cancelled the ${period.status} record from ${toIsoDate(period.start_date)}`,
+        before: {
+          status: period.status,
+          origin: period.origin,
+          start_date: toIsoDate(period.start_date),
+          end_date: period.end_date ? toIsoDate(period.end_date) : null,
+        },
+      })
     })
-
-    this.audit.record({ action: 'status_period.cancelled', entity: 'aircraft_status_period', entity_id: periodId })
   }
 
   /**
@@ -525,11 +572,16 @@ export class AircraftService {
       where: { aircraft_id: aircraftId, deleted_at: null },
       orderBy: { planned_start_date: 'desc' },
     })
-    const today = this.clock.today()
+    const today = this.today()
     return windows.map((window) => toMaintenanceSummary(window, today))
   }
 
-  async createMaintenance(aircraftId: string, dto: CreateAircraftMaintenanceDto, staffId: string): Promise<MaintenanceSummary> {
+  async createMaintenance(
+    aircraftId: string,
+    dto: CreateAircraftMaintenanceDto,
+    staffId: string,
+    status: 'planned' | 'pending_approval' = 'planned',
+  ): Promise<MaintenanceSummary> {
     const aircraft = await this.db.aircraft.findFirst({ where: { id: aircraftId, deleted_at: null }, select: { id: true } })
     if (!aircraft) {
       throw new NotFoundException(`Aircraft with ID ${aircraftId} not found`)
@@ -542,38 +594,102 @@ export class AircraftService {
     }
 
     const created = await this.db.$transaction(async (tx) => {
-      await this.resolveOverlaps(tx, aircraftId, plannedStart, plannedEnd)
+      const statusPeriod =
+        status === 'planned'
+          ? await this.createMaintenancePeriod(tx, aircraftId, dto.maintenance_type, plannedStart, plannedEnd, staffId)
+          : null
 
-      const statusPeriod = await tx.aircraft_status_period.create({
-        data: {
-          aircraft_id: aircraftId,
-          status: 'in_maintenance',
-          origin: 'maintenance',
-          reason: `Scheduled ${dto.maintenance_type}`,
-          start_date: new Date(plannedStart),
-          end_date: new Date(plannedEnd),
-          created_by: staffId,
-        },
-      })
-
-      return tx.aircraft_maintenance.create({
+      const window = await tx.aircraft_maintenance.create({
         data: {
           aircraft_id: aircraftId,
           maintenance_type: dto.maintenance_type,
           planned_start_date: new Date(plannedStart),
           planned_end_date: new Date(plannedEnd),
-          status: 'planned',
-          status_period_id: statusPeriod.id,
+          status,
+          status_period_id: statusPeriod?.id ?? null,
           created_by: staffId,
         },
       })
+      await this.audit.record(tx, staffId, {
+        action: 'create',
+        entityType: 'aircraft_maintenance',
+        entityId: window.id,
+        summary: `${status === 'planned' ? 'Scheduled' : 'Requested'} ${dto.maintenance_type} from ${plannedStart} to ${plannedEnd}`,
+        after: toMaintenanceSummary(window, this.today()),
+      })
+      return window
     })
-
-    this.audit.record({ action: 'maintenance.created', entity: 'aircraft_maintenance', entity_id: created.id, actor_staff_id: staffId })
-    return toMaintenanceSummary(created, this.clock.today())
+    return toMaintenanceSummary(created, this.today())
   }
 
-  async updateMaintenance(aircraftId: string, maintenanceId: string, dto: UpdateAircraftMaintenanceDto): Promise<MaintenanceSummary> {
+  private async createMaintenancePeriod(
+    tx: Prisma.TransactionClient,
+    aircraftId: string,
+    maintenanceType: string,
+    start: string,
+    end: string,
+    staffId: string,
+  ) {
+    await this.resolveOverlaps(tx, aircraftId, start, end)
+    return tx.aircraft_status_period.create({
+      data: {
+        aircraft_id: aircraftId,
+        status: 'in_maintenance',
+        origin: 'maintenance',
+        reason: `Scheduled ${maintenanceType}`,
+        start_date: new Date(start),
+        end_date: new Date(end),
+        created_by: staffId,
+      },
+    })
+  }
+
+  async decideMaintenance(aircraftId: string, maintenanceId: string, decision: 'confirm' | 'reject', staffId: string) {
+    const updated = await this.db.$transaction(async (tx) => {
+      // Serialize decisions before creating a period or recording the outcome.
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT m.id FROM aircraft_maintenance m JOIN aircraft a ON a.id = m.aircraft_id
+        WHERE m.id = ${maintenanceId}::uuid AND a.id = ${aircraftId}::uuid
+          AND m.deleted_at IS NULL AND a.deleted_at IS NULL
+        FOR NO KEY UPDATE OF a, m`
+      if (locked.length === 0) throw new NotFoundException('Maintenance request not found')
+      const request = await tx.aircraft_maintenance.findUniqueOrThrow({ where: { id: maintenanceId } })
+      if (request.status !== 'pending_approval') throw new ConflictException('This maintenance request has already been decided')
+
+      const period =
+        decision === 'confirm'
+          ? await this.createMaintenancePeriod(
+              tx,
+              aircraftId,
+              request.maintenance_type,
+              toIsoDate(request.planned_start_date),
+              toIsoDate(request.planned_end_date),
+              staffId,
+            )
+          : null
+      const result = await tx.aircraft_maintenance.update({
+        where: { id: maintenanceId },
+        data: { status: period ? 'planned' : 'rejected', status_period_id: period?.id ?? null, updated_at: new Date() },
+      })
+      await this.audit.record(tx, staffId, {
+        action: 'status_change',
+        entityType: 'aircraft_maintenance',
+        entityId: maintenanceId,
+        summary: `${period ? 'Confirmed' : 'Rejected'} ${request.maintenance_type} maintenance request`,
+        before: toMaintenanceSummary(request, this.today()),
+        after: toMaintenanceSummary(result, this.today()),
+      })
+      return result
+    })
+    return toMaintenanceSummary(updated, this.today())
+  }
+
+  async updateMaintenance(
+    aircraftId: string,
+    maintenanceId: string,
+    dto: UpdateAircraftMaintenanceDto,
+    staffId: string,
+  ): Promise<MaintenanceSummary> {
     const maintenance = await this.db.aircraft_maintenance.findFirst({
       where: { id: maintenanceId, aircraft_id: aircraftId, deleted_at: null },
     })
@@ -582,6 +698,13 @@ export class AircraftService {
     }
     if (maintenance.status === 'cancelled') {
       throw new ConflictException('A cancelled maintenance window cannot be changed')
+    }
+    if (maintenance.status === 'completed') {
+      throw new ConflictException('A completed maintenance window cannot be changed')
+    }
+    const statusPeriodId = maintenance.status_period_id
+    if (!statusPeriodId) {
+      throw new ConflictException('Only scheduled maintenance windows can be changed here')
     }
 
     const actualEnd = dto.actual_end_date === undefined ? undefined : dto.actual_end_date === null ? null : toIsoDate(dto.actual_end_date)
@@ -606,7 +729,7 @@ export class AircraftService {
 
     const updated = await this.db.$transaction(async (tx) => {
       if (datesChange && dto.status !== 'cancelled') {
-        await this.resolveOverlaps(tx, aircraftId, plannedStart, finalActualEnd ?? plannedEnd, maintenance.status_period_id)
+        await this.resolveOverlaps(tx, aircraftId, plannedStart, finalActualEnd ?? plannedEnd, statusPeriodId)
       }
 
       const updateData: {
@@ -636,15 +759,25 @@ export class AircraftService {
         periodUpdate.end_date = new Date(toIsoDate(dto.planned_end_date))
       }
 
-      await tx.aircraft_status_period.update({ where: { id: maintenance.status_period_id }, data: periodUpdate })
+      const period = await tx.aircraft_status_period.update({ where: { id: statusPeriodId }, data: periodUpdate })
+      if (dto.status === 'cancelled') {
+        // Scheduling the window cut short a grounding that had no end; cancelling it must give that grounding back.
+        await this.restorePredecessor(tx, aircraftId, period)
+      }
+
+      const verb = dto.status === 'cancelled' ? 'Cancelled' : dto.status === 'completed' ? 'Completed' : 'Rescheduled'
+      await this.audit.record(tx, staffId, {
+        action: dto.status === undefined ? 'update' : 'status_change',
+        entityType: 'aircraft_maintenance',
+        entityId: updated.id,
+        summary: `${verb} the ${updated.maintenance_type} window of ${toIsoDate(updated.planned_start_date)}`,
+        before: toMaintenanceSummary(maintenance, this.today()),
+        after: toMaintenanceSummary(updated, this.today()),
+      })
 
       return updated
     })
-
-    const action =
-      dto.status === 'cancelled' ? 'maintenance.cancelled' : dto.status === 'completed' ? 'maintenance.completed' : 'maintenance.updated'
-    this.audit.record({ action, entity: 'aircraft_maintenance', entity_id: updated.id })
-    return toMaintenanceSummary(updated, this.clock.today())
+    return toMaintenanceSummary(updated, this.today())
   }
 
   async getOperatingDays(aircraftId: string): Promise<{ days: number[] }> {
@@ -660,7 +793,7 @@ export class AircraftService {
     return { days: rows.map((row) => row.day_of_week) }
   }
 
-  async setOperatingDays(aircraftId: string, dto: SetOperatingDaysDto): Promise<{ days: number[] }> {
+  async setOperatingDays(aircraftId: string, dto: SetOperatingDaysDto, staffId: string): Promise<{ days: number[] }> {
     const aircraft = await this.db.aircraft.findFirst({ where: { id: aircraftId, deleted_at: null }, select: { id: true } })
     if (!aircraft) {
       throw new NotFoundException(`Aircraft with ID ${aircraftId} not found`)
@@ -669,6 +802,7 @@ export class AircraftService {
     const days = [...new Set(dto.days)].sort((left, right) => left - right)
 
     return this.db.$transaction(async (tx) => {
+      const before = await tx.aircraft_operating_day.findMany({ where: { aircraft_id: aircraftId }, orderBy: { day_of_week: 'asc' } })
       await tx.aircraft_operating_day.deleteMany({ where: { aircraft_id: aircraftId } })
 
       if (days.length > 0) {
@@ -676,6 +810,15 @@ export class AircraftService {
           data: days.map((day) => ({ aircraft_id: aircraftId, day_of_week: day })),
         })
       }
+
+      await this.audit.record(tx, staffId, {
+        action: 'update',
+        entityType: 'aircraft_operating_day',
+        entityId: aircraftId,
+        summary: days.length === 0 ? 'Operating days cleared: the aircraft flies every day' : `Operating days set to ${days.join(', ')}`,
+        before: { days: before.map((row) => row.day_of_week) },
+        after: { days },
+      })
 
       return { days }
     })
@@ -729,7 +872,7 @@ export class AircraftService {
   }
 
   private currentStatus(periods: aircraft_status_period[]): AircraftStatusSummary {
-    const today = this.clock.today()
+    const today = this.today()
     const current = periods.find(
       (period) => toIsoDate(period.start_date) <= today && (period.end_date === null || toIsoDate(period.end_date) >= today),
     )
@@ -759,7 +902,7 @@ export class AircraftService {
     query: AvailabilityQueryDto,
   ): AvailabilityResult {
     const failing: AvailabilityFailure[] = []
-    const from = query.from ? toIsoDate(query.from) : this.clock.today()
+    const from = query.from ? toIsoDate(query.from) : this.today()
     const to = query.to ? toIsoDate(query.to) : from
 
     if (toIsoDate(aircraft.entry_into_service_date) > from || (aircraft.retired_on && toIsoDate(aircraft.retired_on) < to)) {
@@ -769,8 +912,8 @@ export class AircraftService {
     for (const period of aircraft.aircraft_status_period) {
       if (period.status === 'in_service') continue
       const periodStart = toIsoDate(period.start_date)
-      const periodEnd = period.end_date ? toIsoDate(period.end_date) : '9999-12-31'
-      if (periodStart <= to && periodEnd >= from) {
+      const periodEnd = period.end_date
+      if (periodStart <= to && (periodEnd === null || toIsoDate(periodEnd) >= from)) {
         failing.push({
           check: 'status',
           reason: `${period.status} from ${periodStart}${period.reason ? ` (${period.reason})` : ''}`,
@@ -782,7 +925,7 @@ export class AircraftService {
       const weekday = dayOfWeek(query.dep_date)
       const operatingDays = aircraft.aircraft_operating_day
       if (operatingDays.length > 0 && !operatingDays.some((day) => day.day_of_week === weekday)) {
-        failing.push({ check: 'operating_day', reason: `Does not fly on day ${weekday} of the week` })
+        failing.push({ check: 'operating_day', reason: `Does not fly on ${WEEKDAY_NAMES[weekday - 1]} (${weekday})` })
       }
     }
 

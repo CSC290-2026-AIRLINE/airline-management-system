@@ -43,6 +43,8 @@ export interface Aircraft {
   base_airport_code: string
   current_status: AircraftStatus
   aircraft_type?: AircraftTypeRef
+  /** Maintenance requests waiting for a confirm or reject. Only the list route sends it. */
+  pending_requests?: number
 }
 
 /** The aircraft as the detail, create and edit routes answer it, with the whole current status period. */
@@ -136,3 +138,9 @@ export interface FleetReserve {
 /** Monday is 1, matching the `day_of_week` column of `aircraft_operating_day`. */
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 export type Weekday = (typeof WEEKDAYS)[number]
+
+export interface FleetSettings {
+  reserve_ratio: number
+  updated_at: string | null
+  updated_by: string | null
+}
