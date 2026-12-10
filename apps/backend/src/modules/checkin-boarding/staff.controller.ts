@@ -5,6 +5,7 @@ import type {
   BagLookup,
   BoardingPassView,
   CheckedBagView,
+  ExcessPaymentView,
   FlightSummary,
   GateInfo,
   GateList,
@@ -77,7 +78,7 @@ export class StaffController {
   }
 
   @Post('check-ins/:id/bags/pay')
-  async payExcess(@CurrentActor() actor: Actor | null, @Param('id') id: string): Promise<StaffCheckInView> {
+  async payExcess(@CurrentActor() actor: Actor | null, @Param('id') id: string): Promise<ExcessPaymentView> {
     return this.counter.payExcess(requireActor(actor), id)
   }
 

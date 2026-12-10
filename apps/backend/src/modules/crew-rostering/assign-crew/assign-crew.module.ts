@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common'
 import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
+import { BookingPnrModule } from '@backend/modules/booking-pnr/booking-pnr.module'
 import { AssignCrewController } from './assign-crew.controller'
 import { AssignCrewService } from './assign-crew.service'
+import { Feature3PoliceSeats, POLICE_SEATS } from './police-seats'
 
 /**
  * Feature 8 · Step 3 — assign crew.
@@ -16,9 +18,10 @@ import { AssignCrewService } from './assign-crew.service'
  * Routes are authenticated by default via the global `JwtAuthGuard`; none is `@Public()`.
  */
 @Module({
-  imports: [AuditModule],
+  // BookingPnrModule is Feature 3's: its seat map tells whether a front aisle seat is free for each police officer.
+  imports: [AuditModule, BookingPnrModule],
   controllers: [AssignCrewController],
-  providers: [AssignCrewService],
+  providers: [AssignCrewService, { provide: POLICE_SEATS, useClass: Feature3PoliceSeats }],
   exports: [AssignCrewService],
 })
 export class AssignCrewModule {}

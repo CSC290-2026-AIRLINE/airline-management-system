@@ -111,7 +111,12 @@ export interface FixBreak {
   pairingCode: string
   /** `pairing_leg.id`, which `LegAssignment.leg.legId` matches. */
   legId: string
+  /** Every leg the item covers: one, or each short leg of a pairing for an empty seat (one crew flies the whole pairing). */
+  legIds: readonly string[]
+  /** The flight, or `XX748 + XX758` for an item over several legs. */
   flightNumber: string
+  /** The flights to open in Flight Scheduling: the item's legs, or every flight of a duty that runs too long. */
+  flights?: readonly { flightId: string; flightNumber: string }[]
   /** `P-102 · FD511 BKK ➔ ICN` */
   context: string
   /** The red box: why the roster is not legal yet. */
@@ -127,6 +132,8 @@ export interface FixBreak {
   /** Present only while the item is open. */
   replacement?: ReplacementSet
   resolution?: Resolution
+  /** The run is a draft and another pairing is crewed, so this item's pairing can wait for the next round. */
+  canMoveToNextRound: boolean
 }
 
 /** The published roster's state machine. Draft is what the wizard arrives in. */
@@ -170,6 +177,40 @@ export interface FixPublishData {
   remainingPairings: number
   /** Before publishing: pairings nobody is on, which publishing moves to a new draft run. */
   notCrewed: NotCrewedPairing[]
+  /** What Flight Scheduling (Feature 2) changed on this roster's flights after they were paired, newest first. */
+  flightChanges: FlightChange[]
+  /** Flights Feature 2 cancelled that came off this roster's pairings, newest first. */
+  cancellations?: Cancellation[]
+}
+
+/** A cancelled flight taken off a pairing of the roster, as the system logged it. */
+export interface Cancellation {
+  occurredAt: string
+  /** `XX791 cancelled by Flight Scheduling, so pairing P-188 could no longer return to base and was taken out …` */
+  summary: string
+  /** The pairing was taken out: its other flights wait in Build pairings to be paired and crewed again. */
+  pairingRemoved: boolean
+}
+
+/** One Feature 2 change to a flight of the roster. A break on the same leg may be its result. */
+export interface FlightChange {
+  /** `pairing_leg.id`, which `FixBreak.legId` matches. */
+  legId: string
+  /** The flight's id, to open it in Flight Scheduling. */
+  flightId: string
+  /** `P-101`. */
+  pairingCode: string
+  flightNumber: string
+  /** `YYYY-MM-DD`. */
+  serviceDate: string
+  type: 'delayed' | 'rescheduled' | 'aircraft_changed' | 'diverted' | 'cancelled'
+  delayMinutes: number | null
+  newDepAt: string | null
+  newDestination: string | null
+  fromAircraft: string | null
+  toAircraft: string | null
+  reasonCode: string | null
+  occurredAt: string
 }
 
 /** What an edit answers: the sentence for the panel, whether the item closed, and the new state. */

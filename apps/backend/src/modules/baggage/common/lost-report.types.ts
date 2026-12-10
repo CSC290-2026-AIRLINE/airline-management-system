@@ -46,6 +46,16 @@ export interface LostReportCase {
   cancelReason: string | null
 }
 
+/** The KPI counts on Lost bag cases, counted in the database so they cover every case, not just the capped list. */
+export interface LostReportSummary {
+  /** Open cases with no confirmed match and no pending one still offered for review. */
+  openNoMatch: number
+  /** Pending matches still offered for review (same rule as the Match review queue). */
+  matchesToReview: number
+  delivering: number
+  lost: number
+}
+
 /** A ticketed passenger and flight on a booking, so staff can pick who is reporting and for which flight. */
 export interface BookingCoupon {
   bookingPassengerId: string

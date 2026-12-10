@@ -1,7 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { AuditService, type AuditActor } from '@backend/modules/admin-console/audit/audit.service'
+import { ExpenseService } from '@backend/modules/pricing/finance/expense/expense.service'
 import { AUDIT_SOURCE_FEATURE } from './common/baggage.constants'
+import { bangkokDate } from './common/bangkok-date.util'
 import { FOUND_BAG_ERROR_CODES, FoundBagError } from './common/found-bag.errors'
 import { FOUND_BAG_CLOCK, type FoundBagClock } from './common/found-bag.ports'
 import { BAG_COST_KINDS, MAX_COST_AMOUNT, type BagCost, type BagCostKind, type BagCostSummary } from './common/lost-report.types'
@@ -77,7 +79,9 @@ function invalid(message: string): FoundBagError {
 
 /**
  * Recovery and delivery costs of a lost bag case. Each cost is a Feature 4 expense (category 'other') tied to the case by
- * a bag_cost row, so finance counts it and the amount is stored only once. Removing a cost soft-deletes its expense.
+ * a bag_cost row, so finance counts it and the amount is stored only once. Feature 4's ExpenseService writes the expense
+ * (and its own audit row) inside this service's transaction, so the cost and its expense are saved together. Removing a
+ * cost soft-deletes its expense.
  */
 @Injectable()
 export class BagCostService {
@@ -85,15 +89,18 @@ export class BagCostService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     @Inject(FOUND_BAG_CLOCK) private readonly clock: FoundBagClock,
+    private readonly expenses: ExpenseService,
   ) {}
 
   async add(input: AddBagCostInput): Promise<BagCost> {
     const staffId = input.staffId?.trim()
     const note = input.note?.trim() || null
 
-    if (!staffId || !UUID_PATTERN.test(staffId)) {
+    // Feature 4 records the expense as the signed-in user's staff member.
+    if (!staffId || !UUID_PATTERN.test(staffId) || !input.actor.id) {
       throw invalid('Recording staff member is required')
     }
+    const userId = input.actor.id
 
     if (!BAG_COST_KINDS.some((kind) => kind === input.kind)) {
       throw invalid('Invalid cost kind')
@@ -118,26 +125,18 @@ export class BagCostService {
       throw new FoundBagError(FOUND_BAG_ERROR_CODES.INVALID_STATUS, 'A cancelled case cannot have costs')
     }
 
-    // incurred_on decides the finance month, so it follows the simulation clock like other business dates.
-    const today = this.clock.now()
-    const incurredOn = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()))
+    // incurred_on decides the finance month, so it follows the simulation clock like other business dates. It is the
+    // Bangkok day: before 07:00 Bangkok time the UTC date is still the previous day.
+    const incurredOn = bangkokDate(this.clock.now())
     const description = `${KIND_LABELS[input.kind]} cost for lost bag case ${report.case_number}${note ? `: ${note}` : ''}`
-    const now = new Date()
 
     try {
       const row = await this.db.$transaction(async (tx) => {
-        const expense = await tx.expense.create({
-          data: {
-            category: 'other',
-            description,
-            amount: formatCents(cents),
-            incurred_on: incurredOn,
-            created_by: staffId,
-            created_at: now,
-            updated_at: now,
-          },
-          select: { id: true },
-        })
+        const expense = await this.expenses.create(
+          { category: 'other', description, amount: cents / 100, incurred_on: incurredOn },
+          userId,
+          tx,
+        )
 
         const cost = await tx.bag_cost.create({
           data: { report_id: report.id, expense_id: expense.id, kind: input.kind },

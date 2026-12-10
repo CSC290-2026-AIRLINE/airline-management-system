@@ -120,6 +120,7 @@ export class FlightsController {
   // subtracted first.
   @Post('stock-transfers')
   async transferStock(@Param('flightId') flightId: string, @CurrentStaff() staff: StaffContext) {
+    await this.cateringOrders.assertTransferReady(flightId)
     return this.transfers.transferCateringOrder(flightId, staff.id)
   }
 

@@ -228,5 +228,14 @@ export function useFoundBagApi() {
     stations: () => send<StationContact[]>('/api/staff/station-contacts'),
     saveStation: (airportCode: string, body: SaveStationContactBody) =>
       send<StationContact>(`/api/staff/station-contacts/${encodeURIComponent(airportCode)}`, { method: 'PUT', body: JSON.stringify(body) }),
+    settings: () => send<BaggageSettings>('/api/staff/baggage-settings'),
+    saveSettings: (body: BaggageSettings) =>
+      send<BaggageSettings>('/api/staff/baggage-settings', { method: 'PUT', body: JSON.stringify(body) }),
   }
+}
+
+/** Same shape as the backend's `BaggageSettings`: days until a case turns lost and a held bag turns unclaimed. */
+export interface BaggageSettings {
+  lostAfterDays: number
+  unclaimedAfterDays: number
 }

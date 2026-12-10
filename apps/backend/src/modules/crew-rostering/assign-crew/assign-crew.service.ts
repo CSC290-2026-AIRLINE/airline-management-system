@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { Prisma } from '@backend/db/generated/prisma/client'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
@@ -8,7 +8,8 @@ import { loadBaseContext } from '@backend/modules/crew-rostering/base-context'
 import { lockDraftRun } from '@backend/modules/crew-rostering/run-lock'
 import { cabinCrewFor, DEFAULT_SEATS_PER_CABIN_CREW, MIN_CABIN_CREW } from '@backend/modules/crew-rostering/cabin-crew'
 import { LOCAL_MISS_RATE, POLICE_SHORT_RATE, pickOne } from './random-pick'
-import { isoDate, isRestBetween, shortName } from '@backend/modules/crew-rostering/crew-format'
+import { POLICE_SEATS, type PoliceSeatSource } from './police-seats'
+import { abroadLanguages, isoDate, isRestBetween, shortName } from '@backend/modules/crew-rostering/crew-format'
 
 /**
  * Feature 8 · Step 3 — assign crew.
@@ -334,6 +335,8 @@ export class AssignCrewService {
     private readonly db: DbService,
     private readonly clock: SimulationClock,
     private readonly audit: AuditService,
+    /** Feature 3's seats, for `POLICE_NO_SEAT`. Optional: without it, no seat rule is judged. */
+    @Optional() @Inject(POLICE_SEATS) private readonly policeSeats?: PoliceSeatSource,
   ) {}
 
   /** Bases a run can be crewed from — the same set Build pairings offers. */
@@ -518,12 +521,8 @@ export class AssignCrewService {
             select: ASSIGNMENT_SELECT,
           })
 
-    const found = this.evaluate(
-      pairings.filter((pairing) => inScope.has(pairing.id)),
-      assignments,
-      this.busyByCrew(history),
-      context,
-    )
+    const judged = pairings.filter((pairing) => inScope.has(pairing.id))
+    const found = this.evaluate(judged, assignments, this.busyByCrew(history), context, await this.freePoliceSeats(judged, assignments))
     await this.storeBreaks(rosterRunId, found, inScope, run.status !== 'published', client)
     return this.toResult(
       run,
@@ -540,8 +539,9 @@ export class AssignCrewService {
    * Picks the people for one pairing, seat by seat.
    *
    * A candidate must hold the seat's role, a licence valid through the last flight date,
-   * the fleet of every leg (police travel as passengers and are exempt), a current type
-   * rating if a pilot, enough rest either side of the pairing and room under the 28-day
+   * and, if a pilot, the fleet and a current type rating of every leg (cabin crew are trained
+   * on every type the airline flies, and police travel as passengers, so the aircraft does not
+   * matter for them), enough rest either side of the pairing and room under the 28-day
    * cap. Among those, a person is picked at random, a local-language speaker first for the
    * cabin when one is legal and free, and the police complement is always filled. With nobody
    * legal a seat stays empty, which is a real `NO_LEGAL_CREW` shortage. Only with `demoBreaks`
@@ -568,7 +568,7 @@ export class AssignCrewService {
     const eligible = (member: CrewDbRow, seat: SeatRole, strict = true): boolean => {
       if (member.role !== seat || chosen.has(member.id)) return false
       if (isoDate(member.licence_expires_on) < lastDate) return false
-      if (seat !== 'police' && models.some((model) => member.fleet_aircraft_type !== model)) return false
+      if (isPilot(seat) && models.some((model) => member.fleet_aircraft_type !== model)) return false
       if (isPilot(seat) && models.some((model) => !this.rated(member, model, lastDate))) return false
       // Not strict means everything but rest and hours: the dice may pick such a person, and the check then reports the break.
       if (!strict) return true
@@ -631,7 +631,12 @@ export class AssignCrewService {
     const international = pairing.legs.some((leg) => leg.international)
     const policeWanted =
       demoBreaks && random() < POLICE_SHORT_RATE ? Math.max(0, limits.minPoliceInternational - 1) : limits.minPoliceInternational
-    const police = international ? pick('police', policeWanted) : []
+    // Police fly as passengers, so the aircraft does not matter: a free officer who speaks a language of the destination goes
+    // first, and anyone free fills the rest. Speaking it is a preference, never a requirement. The flight home is left out: a
+    // pairing ends at its base, so the country the last leg lands in is home, and everyone based there speaks its language.
+    const destinationLanguages = abroadLanguages(pairing.legs, last.destination === first.origin ? last.destinationCountry : undefined)
+    const policeSpeakers = international ? pick('police', policeWanted, (member) => speaks(member.languages, destinationLanguages)) : []
+    const police = international ? [...policeSpeakers, ...pick('police', policeWanted - policeSpeakers.length)] : []
 
     const plan: Record<SeatRole, CrewDbRow[]> = { captain, first_officer: firstOfficer, cabin_crew: cabin, police }
     for (const member of Object.values(plan).flat()) {
@@ -649,6 +654,27 @@ export class AssignCrewService {
       busy.set(member.id, theirs)
     }
     return plan
+  }
+
+  /**
+   * Free front aisle seats from Feature 3 for each international leg that has police on it. A leg Feature 3 cannot answer for is left
+   * out, so it raises nothing: an unknown seat is not a break.
+   */
+  private async freePoliceSeats(
+    pairings: RunPairing[],
+    assignments: { pairing_leg_id: string; role: string }[],
+  ): Promise<Map<string, number>> {
+    const out = new Map<string, number>()
+    if (!this.policeSeats) return out
+    const withPolice = new Set(assignments.filter((row) => row.role === 'police').map((row) => row.pairing_leg_id))
+    const legs = pairings.flatMap((pairing) => pairing.legs).filter((leg) => leg.international && withPolice.has(leg.id))
+    if (!legs.length) return out
+    const free = await this.policeSeats.freeSeats(legs.map((leg) => leg.flightId))
+    for (const leg of legs) {
+      const seats = free.get(leg.flightId)
+      if (seats !== undefined) out.set(leg.id, seats)
+    }
+    return out
   }
 
   private required(role: SeatRole, leg: Leg, limits: RuleLimitsRow): number {
@@ -673,6 +699,8 @@ export class AssignCrewService {
     assignments: (AssignmentDbRow & { crew: CrewDbRow })[],
     busy: Map<string, BusyLeg[]>,
     context: Context,
+    /** Free front aisle seats per leg from Feature 3, for the legs it could answer. A leg missing here is not judged. */
+    freeSeats: ReadonlyMap<string, number> = new Map(),
   ): FoundBreak[] {
     const found = new Map<string, FoundBreak>()
     const raise = (item: FoundBreak): void => {
@@ -738,6 +766,16 @@ export class AssignCrewService {
               detail: `${police} of ${limits.minPoliceInternational} police on international flight ${leg.flightNumber}.`,
             })
           }
+          const seatsFree = freeSeats.get(leg.id)
+          if (seatsFree !== undefined && police > 0 && seatsFree < police) {
+            raise({
+              ...base,
+              crewId: null,
+              role: null,
+              rule: 'POLICE_NO_SEAT',
+              detail: `${leg.flightNumber} has ${seatsFree} free front aisle ${seatsFree === 1 ? 'seat' : 'seats'} for ${police} police.`,
+            })
+          }
           if (leg.localCrewRequired > 0) {
             const speakers = cabin.filter((row) => speaks(row.crew.languages, leg.localLanguages)).length
             if (leg.localLanguages.length === 0) {
@@ -767,7 +805,8 @@ export class AssignCrewService {
           if (isoDate(member.licence_expires_on) < leg.serviceDate) {
             raise({ ...person, rule: 'LICENCE_EXPIRED', detail: `${name}'s licence expired on ${isoDate(member.licence_expires_on)}.` })
           }
-          if (row.role !== 'police' && member.fleet_aircraft_type !== leg.aircraftType) {
+          // Only pilots are tied to an aircraft type; cabin crew and police work on any of them.
+          if (isPilot(row.role) && member.fleet_aircraft_type !== leg.aircraftType) {
             raise({
               ...person,
               rule: 'WRONG_FLEET',
@@ -1001,10 +1040,10 @@ export class AssignCrewService {
 
   /* ── reads ──────────────────────────────────────────────────────────────── */
 
-  /** The aircraft models the pilots and cabin crew based at `base` fly (police are exempt from fleet). */
+  /** The aircraft models the pilots based at `base` fly (cabin crew and police work on any type). */
   private async fleetsAt(base: string, client: Prisma.TransactionClient = this.db): Promise<Set<string>> {
     const rows = await client.crew.findMany({
-      where: { deleted_at: null, base_airport: base, role: { not: 'police' } },
+      where: { deleted_at: null, base_airport: base, role: { in: ['captain', 'first_officer'] } },
       select: { fleet_aircraft_type: true },
       distinct: ['fleet_aircraft_type'],
     })

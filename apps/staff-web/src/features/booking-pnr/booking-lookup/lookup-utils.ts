@@ -132,7 +132,7 @@ export function lookupQuery(filters: LookupFilters, page = 1, pageSize = 20, now
   }
   return { page, pageSize, dateType: filters.dateType, ...range, ...(filters.status ? { status: filters.status } : {}) }
 }
-export const lookupMoney = (value: number, currency = 'USD') =>
+export const lookupMoney = (value: number, currency = 'THB') =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'code' }).format(value)
 // Flight dates and times take the departure or arrival airport's time zone, so every page shows the same local time.
 // Times that are not tied to an airport (booked at, history) leave it out and use the browser's zone.

@@ -26,6 +26,16 @@ describe('Screening boundary validation', () => {
     for (const change of [{ passengerId: 'bad' }, { occurredAt: '2026-01-01' }, { triggerPoint: 'manual' }])
       expect(() => new CheckPipe().transform({ ...check, ...change })).toThrow(BadRequestException)
   })
+  it('accepts seeded ids without an RFC 4122 version digit, and still rejects malformed ones', () => {
+    const check = { passengerId, flightId: '00000000-0000-0000-0000-e12000000002', triggerPoint: 'check_in' }
+    expect(new CheckPipe().transform(check)).toEqual(check)
+    for (const bad of [
+      '00000000-0000-0000-0000-e1200000000',
+      '00000000-0000-0000-0000-e12000000002x',
+      'g0000000-0000-0000-0000-e12000000002',
+    ])
+      expect(() => new CheckPipe().transform({ ...check, flightId: bad })).toThrow(BadRequestException)
+  })
   it('validates queue options without accepting arrays or unbounded pages', () => {
     expect(new QueuePipe().transform({ limit: '100', q: ' MAYA ' })).toMatchObject({ limit: 100, q: 'MAYA' })
     for (const query of [{ limit: '101' }, { limit: '1.5' }, { sort: 'sql' }, { q: ['a', 'b'] }, { userId: 'fake' }])

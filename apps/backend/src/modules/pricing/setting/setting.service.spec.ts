@@ -34,7 +34,7 @@ describe('SettingService', () => {
 
     expect(settings).toEqual([
       expect.objectContaining({ key: 'quote_hold_minutes', value: '20' }),
-      { key: 'base_currency', value: 'USD', updated_at: null, updated_by: null },
+      { key: 'base_currency', value: 'THB', updated_at: null, updated_by: null },
     ])
   })
 
@@ -46,7 +46,7 @@ describe('SettingService', () => {
   })
 
   it('refuses to change base_currency', async () => {
-    const error = await service.update('base_currency', 'USD', USER_ID).catch((e: unknown) => e)
+    const error = await service.update('base_currency', 'THB', USER_ID).catch((e: unknown) => e)
 
     expect(error).toBeInstanceOf(ConflictException)
     expect((error as ConflictException).getResponse()).toMatchObject({ error: { code: 'SETTING_READ_ONLY' } })
@@ -84,17 +84,17 @@ describe('SettingService', () => {
   })
 
   it('reads stored values for other modules', async () => {
-    db.pricing_setting.findUnique.mockResolvedValueOnce({ key: 'base_currency', value: 'USD' })
+    db.pricing_setting.findUnique.mockResolvedValueOnce({ key: 'base_currency', value: 'THB' })
     db.pricing_setting.findUnique.mockResolvedValueOnce({ key: 'quote_hold_minutes', value: '25' })
 
-    expect(await service.getBaseCurrency()).toBe('USD')
+    expect(await service.getBaseCurrency()).toBe('THB')
     expect(await service.getQuoteHoldMinutes()).toBe(25)
   })
 
   it('falls back to defaults when the rows are missing', async () => {
     db.pricing_setting.findUnique.mockResolvedValue(null)
 
-    expect(await service.getBaseCurrency()).toBe('USD')
+    expect(await service.getBaseCurrency()).toBe('THB')
     expect(await service.getQuoteHoldMinutes()).toBe(15)
   })
 })

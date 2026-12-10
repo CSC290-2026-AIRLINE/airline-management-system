@@ -2,6 +2,15 @@ jest.mock('@backend/db/db.service', () => ({ DbService: class DbService {} }))
 
 jest.mock('@nestjs/config', () => ({ ConfigService: class ConfigService {} }))
 
+// BaggageModule imports Feature 4's pricing module (for ExpenseService), whose DTOs are built with @nestjs/mapped-types.
+// That package is ESM only, so Jest cannot load it. The wiring test never inspects a DTO, so the mapped types pass through.
+jest.mock('@nestjs/mapped-types', () => ({
+  PartialType: (classRef: unknown) => classRef,
+  PickType: (classRef: unknown) => classRef,
+  OmitType: (classRef: unknown) => classRef,
+  IntersectionType: (...classRefs: unknown[]) => classRefs[classRefs.length - 1],
+}))
+
 import { Global, Module } from '@nestjs/common'
 import { Test, type TestingModule } from '@nestjs/testing'
 import { ConfigService } from '@nestjs/config'

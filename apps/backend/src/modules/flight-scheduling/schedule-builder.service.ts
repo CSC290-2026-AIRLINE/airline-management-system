@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { parseOneOffBody, parsePreviewBody } from './dto/schedule-builder.dto'
+import { assertFlightNumber } from './flight-number'
 import { formatLocal, localToUtc } from './local-time'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -107,6 +108,7 @@ export class ScheduleBuilderService {
 
   private async previewOneOff(body: unknown) {
     const input = parseOneOffBody(body)
+    await assertFlightNumber(this.db, input.flight_number)
     const route = await this.db.route.findUnique({ where: { id: input.route_id } })
     if (!route) throw new NotFoundException('route not found')
     const airports = await this.db.airport.findMany({ where: { iata_code: { in: [route.origin, route.destination] } } })

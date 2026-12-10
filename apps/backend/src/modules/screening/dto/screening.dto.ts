@@ -27,8 +27,10 @@ export function objectInput(value: unknown, fields: string[]): Record<string, un
   if (Object.keys(value).some((key) => !fields.includes(key))) throw invalidField('request', 'Unknown request field')
   return value as Record<string, unknown>
 }
+// Any value Postgres stores as uuid, not only RFC 4122 versions: the seeded ids (00000000-…-e12000000002) have no
+// version digit, and every other feature accepts them.
 export function uuid(value: unknown, field = 'id'): string {
-  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))
     throw invalidField(field, 'Expected a UUID')
   return value
 }

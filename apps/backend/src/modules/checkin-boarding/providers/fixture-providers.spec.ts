@@ -136,12 +136,19 @@ describe('FixturePricing and FixturePayments', () => {
     expect(await pricing.seatFee('economy', 'standard')).toBe(0)
   })
 
-  it('payments hand out a new id each time', async () => {
+  it('payments hand out a new id each time, paid on the spot', async () => {
     const payments = new FixturePayments()
-    expect(await payments.charge({ amount: 1500, currency: 'THB', purpose: 'excess_baggage', reference: 'r', bookingId: 'bk-1' })).toEqual({
+    const lines = [{ description: 'fee', amount: 1500, sourceRef: 'checked_bag:b1' }]
+    expect(
+      await payments.charge({ amount: 1500, currency: 'THB', purpose: 'excess_baggage', reference: 'r', bookingId: 'bk-1', lines }),
+    ).toEqual({
       paymentId: 'pay-1',
+      status: 'paid',
+      checkoutUrl: null,
     })
-    expect(await payments.charge({ amount: 250, currency: 'THB', purpose: 'seat', reference: 'r', bookingId: 'bk-1' })).toEqual({
+    expect(
+      await payments.charge({ amount: 250, currency: 'THB', purpose: 'seat', reference: 'r', bookingId: 'bk-1', lines }),
+    ).toMatchObject({
       paymentId: 'pay-2',
     })
   })

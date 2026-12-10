@@ -14,7 +14,7 @@ import { useState, type ReactNode } from 'react'
 import { Button, CheckIcon, EmptyFaceIcon } from '../../shared/ui'
 import { ROLE_LABELS, crewOn, languageName } from '../types/labels'
 import { ReplacementPicker } from './replacement-picker'
-import type { FixBreak, LegAssignment, RosterFact } from '../types/types'
+import type { FixBreak, FlightChange, LegAssignment, RosterFact } from '../types/types'
 
 interface FixPanelProps {
   item: FixBreak | null
@@ -33,6 +33,16 @@ interface FixPanelProps {
   /** The roster is live, so an empty seat with nobody legal can be left uncovered. */
   isPublished?: boolean
   onLeaveUncovered?: () => void
+  /** What Feature 2 changed on this roster's flights, newest first: a duty break names the flight to move. */
+  flightChanges?: readonly FlightChange[]
+  /** Opens a flight in Flight Scheduling, where it can be rescheduled. */
+  onOpenFlight?: (flightId: string) => void
+  /** Opens the Crew page, to add crew at the base when nobody there can take a seat. */
+  onAddCrew?: () => void
+  /** Takes everyone off the item's pairing, so it waits for the next round (draft runs, when another pairing is crewed). */
+  onMoveToNextRound?: (breakId: string) => void
+  /** Deletes the item's pairing from this draft roster; its flights go back to Build pairings. */
+  onRemovePairing?: (pairingId: string, pairingCode: string) => void
 }
 
 export function FixPanel({
@@ -47,6 +57,11 @@ export function FixPanel({
   onSwap,
   isPublished = false,
   onLeaveUncovered,
+  flightChanges = [],
+  onOpenFlight,
+  onAddCrew,
+  onMoveToNextRound,
+  onRemovePairing,
 }: FixPanelProps) {
   // Which candidate the operator picked, and for which item, so a pick never carries over to the next one.
   const [pick, setPick] = useState<{ itemId: string; ids: string[] } | null>(null)
@@ -161,7 +176,29 @@ export function FixPanel({
         </div>
       )}
 
-      {!closed && set && set.allowedCount === 0 && <NobodyLegal item={item} base={base} />}
+      {!closed && set && set.allowedCount === 0 && !isPairingRule(item) && (
+        <NobodyLegal
+          item={item}
+          base={base}
+          isBusy={isBusy}
+          compact={compact}
+          isPublished={isPublished}
+          onAddCrew={onAddCrew}
+          onMoveToNextRound={onMoveToNextRound}
+          onRemovePairing={onRemovePairing}
+        />
+      )}
+
+      {!closed && isPairingRule(item) && (
+        <PairingFix
+          item={item}
+          changes={flightChanges}
+          onOpenFlight={onOpenFlight}
+          onRemovePairing={isPublished ? undefined : onRemovePairing}
+          isBusy={isBusy}
+          compact={compact}
+        />
+      )}
 
       {!compact && canSwap && (
         <ApplySummary
@@ -234,6 +271,10 @@ function swapLabel(item: FixBreak, names: string[]): string {
 
 /** The small print above the buttons: what pressing them does, or why there is no override. */
 function footnote(item: FixBreak): string {
+  if (isPairingRule(item)) return 'Law rule · no override and no swap. It closes by itself when the next check finds the duty fits.'
+  if (item.severity === 'law' && (item.replacement?.allowedCount ?? 0) === 0) {
+    return 'Law rule · this break can’t be overridden. Use one of the ways out above.'
+  }
   if (item.severity === 'law') return 'Law rule · this break can’t be overridden. Pick a legal replacement to fix it.'
   if (item.code === 'POLICE_NO_SEAT') {
     return 'Company rule · it closes by itself when Feature 3 gives a seat, or Ops can override it with a reason.'
@@ -330,22 +371,166 @@ function ApplySummary({
   )
 }
 
+/** A break about the pairing's own times, which no person can fix: the duty limit. */
+function isPairingRule(item: FixBreak): boolean {
+  return item.code === 'DUTY_LIMIT'
+}
+
 /**
- * Nobody at the base passes every rule for this seat. Law rules cannot be overridden, so the only way out is more
- * crew (or freeing someone from another pairing). The note says so and stays on the page: the workspace holds the
- * operator's place, and sending them to another page to look would throw it away.
+ * The ways out of a duty that is too long, as buttons: move the flight in Flight Scheduling (named when Feature 2 already
+ * moved one of this pairing's flights), or, before publishing, take the pairing out of this roster so its flights can be
+ * paired again in Build pairings.
  */
-function NobodyLegal({ item, base }: { item: FixBreak; base: string }) {
+function PairingFix({
+  item,
+  changes,
+  onOpenFlight,
+  onRemovePairing,
+  isBusy,
+  compact,
+}: {
+  item: FixBreak
+  changes: readonly FlightChange[]
+  onOpenFlight?: (flightId: string) => void
+  onRemovePairing?: (pairingId: string, pairingCode: string) => void
+  isBusy: boolean
+  compact: boolean
+}) {
+  // Only a change to when a flight of this duty leaves can make the duty longer; an aircraft change or a diversion, or a change
+  // on another day of the pairing, did not, and naming it would send Ops to the wrong flight.
+  const moved = changes.find(
+    (change) =>
+      change.pairingCode === item.pairingCode &&
+      (change.type === 'delayed' || change.type === 'rescheduled') &&
+      (item.flights?.some((flight) => flight.flightId === change.flightId) ?? true),
+  )
+  // Nothing moved by Feature 2 (a stricter rule did it, say): any flight of the duty can be moved, so each one opens.
+  const duty = moved ? [] : (item.flights ?? [])
+  return (
+    <div className="mt-5 rounded-xl border border-blue-200 bg-info-bg px-4 py-3.5">
+      <p className="text-sm leading-relaxed text-blue-800">
+        {moved
+          ? `${moved.flightNumber} was moved by Flight Scheduling after this pairing was built, which made the duty too long. Reschedule it so the duty fits, and this break closes on its own.`
+          : `Shorten the duty: move a flight of ${item.pairingCode} in Flight Scheduling so the duty fits, and this break closes on its own.`}
+        {onRemovePairing && ` Or take ${item.pairingCode} out of this roster: its flights go back to Build pairings to pair again.`}
+      </p>
+      <div className={`mt-3 flex gap-3 ${compact ? 'flex-col' : 'flex-wrap justify-end'}`}>
+        {onRemovePairing && <RemovePairingButton item={item} onRemovePairing={onRemovePairing} isBusy={isBusy} compact={compact} />}
+        {moved && onOpenFlight && (
+          <Button className={`h-11 ${compact ? 'w-full' : 'px-6'}`} disabled={isBusy} onClick={() => onOpenFlight(moved.flightId)}>
+            Reschedule {moved.flightNumber}
+          </Button>
+        )}
+        {onOpenFlight &&
+          duty.map((flight) => (
+            <Button
+              key={flight.flightId}
+              variant="outline"
+              className={`h-11 ${compact ? 'w-full' : 'px-6'}`}
+              disabled={isBusy}
+              onClick={() => onOpenFlight(flight.flightId)}
+            >
+              Open {flight.flightNumber}
+            </Button>
+          ))}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Nobody at the base passes every rule for this seat, so no swap can close it. Instead of a dead end, the ways out are
+ * buttons: add crew at the base, or, before publishing, let this pairing wait for the next round (everyone comes off it,
+ * so the rest of the roster can be published) or take it out of the roster when it is the only pairing crewed.
+ */
+function NobodyLegal({
+  item,
+  base,
+  isBusy,
+  compact,
+  isPublished,
+  onAddCrew,
+  onMoveToNextRound,
+  onRemovePairing,
+}: {
+  item: FixBreak
+  base: string
+  isBusy: boolean
+  compact: boolean
+  isPublished: boolean
+  onAddCrew?: () => void
+  onMoveToNextRound?: (breakId: string) => void
+  onRemovePairing?: (pairingId: string, pairingCode: string) => void
+}) {
   const seat = seatName(item)
+  const nextRound = !isPublished && item.canMoveToNextRound && onMoveToNextRound
+  const remove = !isPublished && !item.canMoveToNextRound && onRemovePairing
+  const ways = [
+    `Add a ${seat} based at ${base}, then pick them here.`,
+    nextRound
+      ? `Or move ${item.pairingCode} to the next round: everyone comes off it, so the rest of this roster can be published now. Crew it afterwards with "Crew the other".`
+      : null,
+    remove ? `Or take ${item.pairingCode} out of this roster: its flights go back to Build pairings to pair again.` : null,
+    item.severity === 'company' ? 'Or override it with a reason.' : null,
+  ].filter((line): line is string => line !== null)
+
   return (
     <div className="mt-5 rounded-xl border border-border-desc/60 bg-page-bg/60 px-4 py-3.5">
-      <p className="text-sm leading-relaxed text-primary-text/75">
-        No {seat} based at {base} is free and legal for {item.flightNumber}.{' '}
-        {item.severity === 'law'
-          ? 'This is a law rule, so it cannot be overridden: add crew based at ' + base + ', or free one from another pairing in this run.'
-          : 'Add crew based at ' + base + ', free one from another pairing, or override it with a reason.'}
+      <p className="text-sm leading-relaxed font-semibold text-primary-text/85">
+        No {seat} based at {base} is free and legal for {item.flightNumber}.
       </p>
+      <ul className="mt-1.5 flex flex-col gap-1 text-sm leading-relaxed text-primary-text/70">
+        {ways.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+      <div className={`mt-3 flex gap-3 ${compact ? 'flex-col' : 'flex-wrap justify-end'}`}>
+        {onAddCrew && (
+          <Button variant="outline" className={`h-11 ${compact ? 'w-full' : 'px-6'}`} disabled={isBusy} onClick={onAddCrew}>
+            Add crew at {base}
+          </Button>
+        )}
+        {remove && <RemovePairingButton item={item} onRemovePairing={remove} isBusy={isBusy} compact={compact} />}
+        {nextRound && (
+          <Button className={`h-11 ${compact ? 'w-full' : 'px-6'}`} disabled={isBusy} onClick={() => nextRound(item.id)}>
+            Move {item.pairingCode} to the next round
+          </Button>
+        )}
+      </div>
     </div>
+  )
+}
+
+/** Deleting a pairing throws away its crew and its place in the run, so the button asks once more before it does. */
+function RemovePairingButton({
+  item,
+  onRemovePairing,
+  isBusy,
+  compact,
+}: {
+  item: FixBreak
+  onRemovePairing: (pairingId: string, pairingCode: string) => void
+  isBusy: boolean
+  compact: boolean
+}) {
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const width = compact ? 'w-full' : 'px-6'
+  if (confirming !== item.id) {
+    return (
+      <Button variant="outline" className={`h-11 ${width}`} disabled={isBusy} onClick={() => setConfirming(item.id)}>
+        Take {item.pairingCode} out of this roster
+      </Button>
+    )
+  }
+  return (
+    <>
+      <Button variant="outline" className={`h-11 ${width}`} disabled={isBusy} onClick={() => setConfirming(null)}>
+        Keep {item.pairingCode}
+      </Button>
+      <Button className={`h-11 ${width}`} disabled={isBusy} onClick={() => onRemovePairing(item.pairingId, item.pairingCode)}>
+        Yes, take {item.pairingCode} out
+      </Button>
+    </>
   )
 }
 

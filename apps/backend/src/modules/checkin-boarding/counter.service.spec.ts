@@ -179,7 +179,15 @@ describe('CounterService.tagBag', () => {
     expect((await counter.tagBag(staff, b1.id)).bag.tagNumber).toBe('0402000002')
     expect(t.view.issues).not.toContain('EXCESS_UNPAID')
     expect(payments.charges).toEqual([
-      { amount: 1500, currency: 'THB', purpose: 'excess_baggage', reference: `check_in:${id}:bags:1`, bookingId: 'bk-ec224g' },
+      {
+        amount: 1500,
+        currency: 'THB',
+        purpose: 'excess_baggage',
+        reference: `check_in:${id}:bags:1`,
+        bookingId: 'bk-ec224g',
+        // One line per bag that owes something: the 15 kg bag is not on the payment.
+        lines: [{ description: 'Excess baggage 3 kg', amount: 1500, sourceRef: `checked_bag:${b2.id}` }],
+      },
     ])
   })
 
@@ -243,6 +251,51 @@ describe('CounterService.tagBag', () => {
   })
 })
 
+describe('CounterService.payExcess through feature 5', () => {
+  it('bags paid on the provider page stay unpaid until feature 5 reports the payment', async () => {
+    const { counter, store, payments } = build()
+    const id = await pimId(store)
+    const v = await weigh(counter, id, 25)
+    jest.spyOn(payments, 'charge').mockResolvedValue({ paymentId: 'pay-9', status: 'pending', checkoutUrl: 'https://pay.example/9' })
+
+    const pending = await counter.payExcess(staff, id)
+    expect(pending.pendingPayment).toEqual({ paymentId: 'pay-9', checkoutUrl: 'https://pay.example/9' })
+    expect(pending.issues).toContain('EXCESS_UNPAID')
+    await expect(counter.tagBag(staff, v.bags[0].id)).rejects.toMatchObject({ code: 'EXCESS_UNPAID' })
+
+    const lines = [{ sourceRef: `checked_bag:${v.bags[0].id}`, amount: 2500 }]
+    await expect(counter.excessFeePaid(id, 'pay-9', lines)).resolves.toBe(true)
+    // A repeat of the same payment is a yes.
+    await expect(counter.excessFeePaid(id, 'pay-9', lines)).resolves.toBe(true)
+    expect((await counter.tagBag(staff, v.bags[0].id)).bag).toMatchObject({ status: 'tagged', excessPaymentId: 'pay-9' })
+  })
+
+  it('feature 5 is told no when the bags on the payment no longer owe that money', async () => {
+    const { counter, store } = build()
+    const id = await pimId(store)
+    const v = await weigh(counter, id, 25, 10)
+    // The second bag owes 5000 baht; a line of 2500 is not what it owes.
+    await expect(counter.excessFeePaid(id, 'pay-9', [{ sourceRef: `checked_bag:${v.bags[1].id}`, amount: 2500 }])).resolves.toBe(false)
+    // A bag removed since is not sold.
+    await counter.removeBag(staff, v.bags[1].id)
+    await expect(counter.excessFeePaid(id, 'pay-9', [{ sourceRef: `checked_bag:${v.bags[1].id}`, amount: 5000 }])).resolves.toBe(false)
+    // A bag of another check-in is not sold on this one.
+    await expect(
+      counter.excessFeePaid('other-check-in', 'pay-9', [{ sourceRef: `checked_bag:${v.bags[0].id}`, amount: 2500 }]),
+    ).resolves.toBe(false)
+    expect((await counter.detail(staff, id)).issues).toContain('EXCESS_UNPAID')
+  })
+
+  it('an excess fee feature 5 could not take leaves the bags unpaid', async () => {
+    const { counter, store, payments } = build()
+    const id = await pimId(store)
+    await weigh(counter, id, 25)
+    jest.spyOn(payments, 'charge').mockResolvedValue({ paymentId: 'pay-9', status: 'failed', checkoutUrl: null })
+    await expect(counter.payExcess(staff, id)).rejects.toMatchObject({ code: 'INVALID_STATE' })
+    expect((await counter.detail(staff, id)).issues).toContain('EXCESS_UNPAID')
+  })
+})
+
 describe('CounterService.removeBag', () => {
   it('removing a bag weighed by mistake recomputes the unpaid bags and never removes a tagged bag', async () => {
     const { counter, store } = build()
@@ -275,7 +328,7 @@ describe('CounterService.removeBag', () => {
     // The second bag was charged in the same payment, so it may not be removed.
     await expect(counter.removeBag(staff, v.bags[1].id)).rejects.toMatchObject({ code: 'INVALID_STATE' })
     expect(payments.charges).toEqual([
-      { amount: 7500, currency: 'THB', purpose: 'excess_baggage', reference: `check_in:${id}:bags:1`, bookingId: 'bk-ec224g' },
+      expect.objectContaining({ amount: 7500, purpose: 'excess_baggage', reference: `check_in:${id}:bags:1`, bookingId: 'bk-ec224g' }),
     ])
     expect((await counter.detail(staff, id)).bags).toHaveLength(2)
   })

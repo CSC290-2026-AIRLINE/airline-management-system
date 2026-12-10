@@ -51,8 +51,10 @@ export function usePublishedRosters(): PublishedRostersState {
   const loadRoster = useCallback(
     (runId: string) => {
       setRosters((current) => new Map(current).set(runId, { state: 'loading' }))
+      // Re-checked on opening, as Fix & publish does, so a flight Flight Scheduling cancelled since is already off its pairing
+      // here too and the two pages show the same roster.
       getApi()
-        .getRun(runId)
+        .check(runId)
         .then((data) => setRosters((current) => new Map(current).set(runId, { state: 'ready', data })))
         .catch((error: unknown) =>
           setRosters((current) =>

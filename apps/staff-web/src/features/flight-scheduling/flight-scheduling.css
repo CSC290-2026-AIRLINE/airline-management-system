@@ -505,6 +505,11 @@
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
+/* Fields with one-line labels line up at the top, so an error under one field does not push the others down. */
+.fs-form-grid-top {
+  align-items: start;
+}
+
 /* flight detail */
 .fs-back {
   display: inline-block;

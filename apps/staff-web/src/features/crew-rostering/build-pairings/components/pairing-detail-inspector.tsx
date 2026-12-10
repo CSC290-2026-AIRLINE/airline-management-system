@@ -37,6 +37,9 @@ export function PairingDetailInspector({
 }) {
   const committed = pairing.rosterRunId != null
   const invalid = evaluation.status === 'failed' && !committed
+  // Committed but failing a check now: Flight Scheduling moved one of its flights after the commit.
+  const broken = committed && evaluation.status === 'failed'
+  const published = pairing.rosterRunStatus === 'published' || pairing.published
   // The "each flight leaves where the last landed" row only earns its place once it fails.
   const checks = evaluation.checks.filter((check) => check.code !== 'SEQUENCE_BROKEN' || check.status === 'failed')
 
@@ -49,7 +52,9 @@ export function PairingDetailInspector({
           <RouteText route={evaluation.route} arrowClassName="text-primary-text" />
         </h2>
         <span className="flex shrink-0 items-center gap-2">
-          {committed ? (
+          {broken ? (
+            <span className="rounded-full bg-invalid/10 px-3 py-1 text-xs font-bold text-invalid">Committed · breaks a rule</span>
+          ) : committed ? (
             <span className="rounded-full bg-info-bg px-3 py-1 text-xs font-bold text-blue-700">Committed</span>
           ) : (
             <StatusBadge status={evaluation.status} />
@@ -128,7 +133,7 @@ export function PairingDetailInspector({
         </ul>
       </section>
 
-      {evaluation.primaryError && !committed && (
+      {evaluation.primaryError && (!committed || broken) && (
         <p role="alert" className="rounded-lg border border-invalid/30 bg-invalid/5 px-3.5 py-2.5 text-sm text-invalid">
           {evaluation.primaryError.code} · {evaluation.primaryError.detail}
         </p>
@@ -162,7 +167,25 @@ export function PairingDetailInspector({
         </section>
       )}
 
-      {committed ? (
+      {broken ? (
+        <section className="flex flex-col gap-3">
+          <p className="rounded-lg border border-invalid/30 bg-invalid/5 px-4 py-3 text-sm text-primary-text">
+            Flight Scheduling moved a flight of {pairing.code} after it was committed, so it now breaks a rule. Committed legs are locked:
+            reschedule the flight in Flight Scheduling so the pairing fits again
+            {published
+              ? '. It is in a published roster, so it cannot be deleted here.'
+              : ', or delete the pairing here and build it again.'}
+          </p>
+          {!published && (
+            <footer className={`flex gap-3 ${onClose ? 'justify-center' : 'justify-end'}`}>
+              <Button variant="danger" onClick={onDelete}>
+                <MinusIcon className="h-4 w-4" />
+                Delete pairing
+              </Button>
+            </footer>
+          )}
+        </section>
+      ) : committed ? (
         <p className="rounded-lg bg-info-bg px-4 py-3 text-sm text-primary">
           This pairing is already committed to a roster run, so it is not edited here. Continue to Assign crew to crew it.
         </p>

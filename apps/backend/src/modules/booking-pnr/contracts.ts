@@ -119,7 +119,8 @@ export interface FareQuoteLine {
 }
 
 export interface FareQuote {
-  // Feature 4's fare_quote.id. Null only for a lap infant, which is not priced, so the coupon stores null.
+  // Feature 4's fare_quote.id. Null for a lap infant, which is not priced, so the coupon stores null, and for a
+  // price-only answer (`PricingPort.price`) that Feature 4 did not save.
   fareQuoteId: string | null
   fareClassId: string
   currency: string
@@ -149,6 +150,8 @@ export interface SeatFeeRequest {
 export interface PricingPort {
   baseCurrency: () => Promise<string>
   quote: (request: FareQuoteRequest) => Promise<FareQuote>
+  // The same price as `quote` without saving a quote, for search results (most are never chosen).
+  price: (request: FareQuoteRequest) => Promise<FareQuote>
   cancelQuote: (request: CancelQuoteRequest) => Promise<CancelQuote>
   seatFee: (request: SeatFeeRequest) => Promise<number>
   // Counts the promo use once per quote at confirm (B1). Feature 4's `PromoCodeService.redeem`.
@@ -204,7 +207,9 @@ export interface RefundPort {
 }
 
 export interface ScreeningRequest {
+  bookingId: string
   passengerIds: string[]
+  flightIds: string[]
 }
 
 export interface ScreeningResult {

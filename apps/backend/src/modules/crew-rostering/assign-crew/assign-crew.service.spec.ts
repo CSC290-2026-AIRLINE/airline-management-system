@@ -145,6 +145,51 @@ describe('AssignCrewService auto-assign picks', () => {
     expect(plan.cabin_crew.map((member) => member.id)).toContain('cabin-5')
   })
 
+  it('puts police who speak a language of the destination on first, and fills up with anyone free', () => {
+    const officers = [crew('police-th', 'police', ['th']), crew('police-ja', 'police', ['ja', 'th']), crew('police-en', 'police', ['en'])]
+    const plan = internals(service()).planPairing(flight, [...pool.filter((member) => member.role !== 'police'), ...officers], busy(), {
+      random: always,
+    })
+
+    expect(plan.police).toHaveLength(2)
+    expect(plan.police[0].id).toBe('police-ja')
+  })
+
+  it('does not count the flight home: on BKK-ICN-BKK the officer who speaks KO goes first, not everyone who speaks TH', () => {
+    const seoulAndBack = pairing([
+      leg('1', '2026-09-15T01:00:00Z', '2026-09-15T08:15:00Z', { destination: 'ICN', destinationCountry: 'kr', localLanguages: ['ko'] }),
+      leg('2', '2026-09-16T03:00:00Z', '2026-09-16T05:45:00Z', {
+        origin: 'ICN',
+        destination: 'BKK',
+        destinationCountry: 'th',
+        localLanguages: ['th'],
+      }),
+    ])
+    const officers = [
+      crew('police-a', 'police', ['th', 'en']),
+      crew('police-b', 'police', ['th', 'en']),
+      crew('police-ko', 'police', ['ko']),
+    ]
+    const plan = internals(service()).planPairing(
+      seoulAndBack,
+      [...pool.filter((member) => member.role !== 'police'), ...officers],
+      busy(),
+      {
+        random: always,
+      },
+    )
+
+    expect(plan.police).toHaveLength(2)
+    expect(plan.police[0].id).toBe('police-ko')
+  })
+
+  it('still fills the police seats when nobody speaks the language', () => {
+    const korea = pairing([leg('1', '2026-09-15T01:00:00Z', '2026-09-15T07:00:00Z', { localLanguages: ['ko'] })])
+    const plan = internals(service()).planPairing(korea, pool, busy(), { random: always })
+
+    expect(plan.police).toHaveLength(2)
+  })
+
   it('plants breaks only in demo mode', () => {
     const plan = internals(service()).planPairing(flight, pool, busy(), { demoBreaks: true, random: always })
 
@@ -304,6 +349,110 @@ describe('AssignCrewService.storeBreaks', () => {
 
     expect(tx.rule_break.deleteMany).not.toHaveBeenCalled()
     expect(tx.rule_break.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['b-1', 'b-2'] } } }))
+  })
+})
+
+describe('AssignCrewService.evaluate police seats', () => {
+  const evaluate = (...args: unknown[]) =>
+    (service() as unknown as { evaluate: (...a: unknown[]) => { rule: string; legId: string; detail: string }[] }).evaluate(...args)
+  const flight = pairing([leg('1', '2026-09-03T01:00:00Z', '2026-09-03T05:00:00Z')])
+  const context = { defaults: LIMITS, countryRules: new Map(), airportCountry: new Map(), countryLanguages: new Map(), timeZone: 'UTC' }
+  const officers = ['p-1', 'p-2'].map((id) => ({
+    pairing_leg_id: '1',
+    pairing_id: 'p-1',
+    crew_id: id,
+    role: 'police',
+    crew: crew(id, 'police'),
+  }))
+  const noSeat = (freeSeats?: Map<string, number>) =>
+    evaluate([flight], officers, new Map(), context, freeSeats).filter((item) => item.rule === 'POLICE_NO_SEAT')
+
+  it('raises POLICE_NO_SEAT when Feature 3 has fewer free front aisle seats than police on the leg', () => {
+    const found = noSeat(new Map([['1', 1]]))
+
+    expect(found).toHaveLength(1)
+    expect(found[0].detail).toBe('TG1 has 1 free front aisle seat for 2 police.')
+  })
+
+  it('raises nothing when there is a seat for each officer', () => {
+    expect(noSeat(new Map([['1', 2]]))).toHaveLength(0)
+  })
+
+  it('raises nothing when Feature 3 could not answer for the leg, or is not connected', () => {
+    expect(noSeat(new Map())).toHaveLength(0)
+    expect(noSeat(undefined)).toHaveLength(0)
+  })
+})
+
+describe('AssignCrewService aircraft type', () => {
+  const RATED = new Date('2030-01-01T00:00:00Z')
+  const onA333 = (id: string, role: string) => ({
+    ...crew(id, role),
+    fleet_aircraft_type: 'A333',
+    crew_certification: [{ aircraft_type: 'A333', expires_on: RATED }],
+  })
+  const a333 = pairing([leg('1', '2026-09-15T01:00:00Z', '2026-09-15T07:00:00Z', { aircraftType: 'A333' })])
+
+  it('ties only pilots to the aircraft type: cabin crew and police on the A320 still crew an A333', () => {
+    const pool = [
+      crew('captain-320', 'captain'),
+      onA333('captain-333', 'captain'),
+      onA333('fo-333', 'first_officer'),
+      ...['1', '2', '3', '4'].map((id) => crew(`cabin-${id}`, 'cabin_crew')),
+      crew('police-1', 'police'),
+      crew('police-2', 'police'),
+    ]
+
+    const plan = internals(service()).planPairing(a333, pool, new Map(), { random: () => 0 })
+
+    expect(plan.captain.map((member) => member.id)).toEqual(['captain-333'])
+    expect(plan.first_officer.map((member) => member.id)).toEqual(['fo-333'])
+    expect(plan.cabin_crew).toHaveLength(4)
+    expect(plan.police).toHaveLength(2)
+  })
+
+  it('raises WRONG_FLEET for a pilot on another type, never for cabin crew', () => {
+    const evaluate = (...args: unknown[]) =>
+      (service() as unknown as { evaluate: (...a: unknown[]) => { rule: string; crewId: string | null }[] }).evaluate(...args)
+    const context = { defaults: LIMITS, countryRules: new Map(), airportCountry: new Map(), countryLanguages: new Map(), timeZone: 'UTC' }
+    const seat = (id: string, role: string) => ({ pairing_leg_id: '1', pairing_id: 'p-1', crew_id: id, role, crew: crew(id, role) })
+
+    const found = evaluate([a333], [seat('captain-320', 'captain'), seat('cabin-320', 'cabin_crew')], new Map(), context)
+    const wrongFleet = found.filter((item) => item.rule === 'WRONG_FLEET').map((item) => item.crewId)
+
+    expect(wrongFleet).toEqual(['captain-320'])
+  })
+})
+
+describe('AssignCrewService.check reads police seats from Feature 3', () => {
+  it('asks only for international legs that have police on them', async () => {
+    const asked: string[] = []
+    const instance = new AssignCrewService(
+      {} as unknown as DbService,
+      fakeClock() as unknown as SimulationClock,
+      fakeAudit() as unknown as AuditService,
+      {
+        freeSeats: (flightIds: readonly string[]) => {
+          asked.push(...flightIds)
+          return Promise.resolve(new Map(flightIds.map((id) => [id, 4])))
+        },
+      },
+    )
+    const domestic = leg('2', '2026-09-03T08:00:00Z', '2026-09-03T10:00:00Z', { international: false })
+    const international = leg('1', '2026-09-03T01:00:00Z', '2026-09-03T05:00:00Z')
+    const free = await (
+      instance as unknown as { freePoliceSeats: (p: unknown, a: unknown) => Promise<Map<string, number>> }
+    ).freePoliceSeats(
+      [pairing([international, domestic])],
+      [
+        { pairing_leg_id: '1', role: 'police' },
+        { pairing_leg_id: '2', role: 'police' },
+        { pairing_leg_id: '1', role: 'captain' },
+      ],
+    )
+
+    expect(asked).toEqual(['f-1'])
+    expect([...free]).toEqual([['1', 4]])
   })
 })
 

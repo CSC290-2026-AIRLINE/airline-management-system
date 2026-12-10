@@ -6,6 +6,11 @@
 import { ROSTER_TIME_ZONE } from '../../build-pairings/types/format'
 import type { CrewMember, CrewRole, FixBreak, LegAssignment } from './types'
 
+/** Whether an item is about this leg: an empty seat can cover every short leg of its pairing, not just the one it is named by. */
+export function covers(item: Pick<FixBreak, 'legId' | 'legIds'>, legId: string): boolean {
+  return item.legId === legId || (item.legIds ?? []).includes(legId)
+}
+
 /** `15 Sep` — the day without the weekday, which the table's flight cell prints. */
 const dayMonthFormatter = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', timeZone: ROSTER_TIME_ZONE })
 

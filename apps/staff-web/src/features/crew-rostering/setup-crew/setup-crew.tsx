@@ -70,7 +70,10 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
             <CrewProfileView
               crew={crew}
               expiryWarningDays={state.expiryWarningDays}
-              onEditProfile={() => setEditingProfile(true)}
+              onEditProfile={() => {
+                state.clearSaveError()
+                setEditingProfile(true)
+              }}
               onAddCertification={() => setAddingCertification(true)}
               onEditCertification={(certification) => setEditingCertification(certification)}
             />
@@ -88,7 +91,10 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
                 onSearchChange={state.setSearch}
                 onBaseChange={state.setBase}
                 onRoleChange={state.setRole}
-                onCreate={() => setCreating(true)}
+                onCreate={() => {
+                  state.clearSaveError()
+                  setCreating(true)
+                }}
               />
 
               {isLoading && <p className="text-sm text-primary-text/60">Loading crew…</p>}
@@ -142,7 +148,11 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
           languages={state.languages}
           suggestedEmployeeNo={state.suggestedEmployeeNo}
           takenNumbers={state.employeeNumbersInUse(null)}
-          onCancel={() => setCreating(false)}
+          saveError={state.saveError}
+          onCancel={() => {
+            state.clearSaveError()
+            setCreating(false)
+          }}
           onSubmit={async (input) => {
             if (await state.createCrew(input)) setCreating(false)
           }}
@@ -158,7 +168,11 @@ export function SetupCrewPage({ crewId }: { crewId?: string }) {
           languages={state.languages}
           suggestedEmployeeNo={crew.employeeNo}
           takenNumbers={state.employeeNumbersInUse(crew.id)}
-          onCancel={() => setEditingProfile(false)}
+          saveError={state.saveError}
+          onCancel={() => {
+            state.clearSaveError()
+            setEditingProfile(false)
+          }}
           onSubmit={async (input) => {
             if (await state.updateCrew(crew.id, input)) setEditingProfile(false)
           }}

@@ -389,3 +389,110 @@ describe('BuildPairingService.flightImpact', () => {
     expect(db.pairing_leg_assignment.findMany).not.toHaveBeenCalled()
   })
 })
+
+describe('BuildPairingService.releaseCancelledFlights', () => {
+  /** A pairing in a published run, with the flights it holds; the ones with `status: 'cancelled'` came off in Feature 2. */
+  function setupCancel(flights: ReturnType<typeof flight>[]) {
+    const row = {
+      id: 'pairing-1',
+      code: 'P-1',
+      base_airport: 'BKK',
+      pairing_leg: flights.map((item, index) => ({ id: `leg-${index + 1}`, added_by: 'auto', flight: item })),
+      roster_run_pairing: { roster_run: { id: 'run-1', status: 'published' } },
+    }
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'run-1' }]),
+      roster_run_pairing: { findUnique: jest.fn().mockResolvedValue({ roster_run_id: 'run-1' }), deleteMany: jest.fn() },
+      rule_break: { deleteMany: jest.fn() },
+      pairing_leg_assignment: { deleteMany: jest.fn() },
+      pairing_leg: { deleteMany: jest.fn() },
+      pairing: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn(), delete: jest.fn() },
+    }
+    const db = {
+      crew_setting: { findMany: jest.fn().mockResolvedValue([]) },
+      country_legality_rule: { findMany: jest.fn().mockResolvedValue([]) },
+      airport: {
+        findMany: jest.fn().mockResolvedValue([
+          { iata_code: 'BKK', country: 'TH', timezone: 'Asia/Bangkok' },
+          { iata_code: 'CNX', country: 'TH', timezone: 'Asia/Bangkok' },
+          { iata_code: 'NRT', country: 'JP', timezone: 'Asia/Tokyo' },
+        ]),
+      },
+      pairing_leg: {
+        findMany: jest.fn().mockResolvedValue(flights.some((item) => item.status === 'cancelled') ? [{ pairing_id: 'pairing-1' }] : []),
+      },
+      pairing: { findUnique: jest.fn().mockResolvedValue({ base_airport: 'BKK' }) },
+      $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) => run(tx)),
+    }
+    const audit = fakeAudit()
+    return { audit, tx, db, service: new BuildPairingService(db as unknown as DbService, audit as unknown as AuditService) }
+  }
+
+  it('takes the pairing out of its run when the way home is cancelled, so its other flight goes back to Build pairings', async () => {
+    const { service, tx, audit } = setupCancel([flight('1', 'BKK', 'CNX', 1, 2), flight('2', 'CNX', 'BKK', 4, 5, { status: 'cancelled' })])
+
+    const [outcome] = await service.releaseCancelledFlights({ flightId: '2' })
+
+    expect(outcome).toEqual({
+      pairingCode: 'P-1',
+      rosterRunId: 'run-1',
+      result: 'pairing-removed',
+      cancelledFlightNumbers: ['FD2'],
+      releasedFlightNumbers: ['FD1'],
+    })
+    // Under the run's lock, published or not; then breaks, crew and run link go, then the pairing.
+    expect(tx.$queryRaw).toHaveBeenCalled()
+    expect(tx.rule_break.deleteMany).toHaveBeenCalledWith({ where: { pairing_id: 'pairing-1' } })
+    expect(tx.pairing_leg_assignment.deleteMany).toHaveBeenCalledWith({ where: { pairing_id: 'pairing-1' } })
+    expect(tx.roster_run_pairing.deleteMany).toHaveBeenCalledWith({ where: { pairing_id: 'pairing-1' } })
+    expect(tx.pairing.delete).toHaveBeenCalledWith({ where: { id: 'pairing-1' } })
+    // Logged by the system, with the run, so Fix & publish can say what happened.
+    expect(audit.resolveActor).toHaveBeenCalledWith(undefined)
+    expect(audit.write).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'delete',
+        entityId: 'pairing-1',
+        summary: expect.stringContaining('FD2 cancelled by Flight Scheduling, so pairing P-1 could no longer return to base'),
+        before: { flights: ['FD1', 'FD2'], rosterRunId: 'run-1' },
+      }),
+      tx,
+    )
+  })
+
+  it('keeps the pairing without the cancelled legs when the rest still returns to base', async () => {
+    const { service, tx } = setupCancel([
+      flight('1', 'BKK', 'NRT', 1, 6),
+      flight('2', 'NRT', 'BKK', 7, 12),
+      flight('3', 'BKK', 'CNX', 30, 31, { status: 'cancelled' }),
+      flight('4', 'CNX', 'BKK', 33, 34, { status: 'cancelled' }),
+    ])
+
+    const [outcome] = await service.releaseCancelledFlights({ rosterRunId: 'run-1' })
+
+    expect(outcome).toMatchObject({ result: 'leg-removed', cancelledFlightNumbers: ['FD3', 'FD4'], releasedFlightNumbers: [] })
+    expect(tx.rule_break.deleteMany).toHaveBeenCalledWith({ where: { pairing_leg_id: { in: ['leg-3', 'leg-4'] } } })
+    expect(tx.pairing_leg_assignment.deleteMany).toHaveBeenCalledWith({ where: { pairing_leg_id: { in: ['leg-3', 'leg-4'] } } })
+    expect(tx.pairing_leg.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['leg-3', 'leg-4'] } } })
+    expect(tx.pairing.delete).not.toHaveBeenCalled()
+  })
+
+  it('keeps a leg that already flew, so the crew keep the work they did', async () => {
+    const { service, tx } = setupCancel([
+      flight('1', 'BKK', 'CNX', 1, 2, { status: 'arrived' }),
+      flight('2', 'CNX', 'BKK', 4, 5, { status: 'cancelled' }),
+    ])
+
+    const [outcome] = await service.releaseCancelledFlights({ flightId: '2' })
+
+    expect(outcome).toMatchObject({ result: 'kept-flown', releasedFlightNumbers: [] })
+    expect(tx.pairing_leg.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['leg-2'] } } })
+    expect(tx.pairing.delete).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when no flight of the run is cancelled', async () => {
+    const { service, db } = setupCancel([flight('1', 'BKK', 'CNX', 1, 2), flight('2', 'CNX', 'BKK', 4, 5)])
+
+    expect(await service.releaseCancelledFlights({ rosterRunId: 'run-1' })).toEqual([])
+    expect(db.$transaction).not.toHaveBeenCalled()
+  })
+})

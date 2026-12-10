@@ -1,10 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import type { Actor } from './actor'
+import { SYSTEM_ACTOR } from './actor'
 import type {
   BagAllowance,
   BagLookup,
   BoardingPassView,
   CheckedBagView,
+  ExcessPaymentView,
   FlightSummary,
   IssueCode,
   StaffCheckInRow,
@@ -259,8 +261,12 @@ export class CounterService {
     return { bag: toBagView(tagged), view: await this.detail(actor, record.id) }
   }
 
-  /** The agent took the excess fee: every unpaid bag of the check-in is charged in one payment. */
-  async payExcess(actor: Actor, checkInId: string): Promise<StaffCheckInView> {
+  /**
+   * The agent takes the excess fee: every unpaid bag of the check-in is charged through feature 5 in one payment, one
+   * line per bag. The bags count as paid only once feature 5 reports it (`excessFeePaid`). Paid on the spot, they are
+   * paid when this returns; on the provider's page, the view carries the page and the bags follow the payment.
+   */
+  async payExcess(actor: Actor, checkInId: string): Promise<ExcessPaymentView> {
     this.staffIdOf(actor)
     const record = await this.requireCheckIn(actor, checkInId)
     if (record.status !== 'started' && record.status !== 'checked_in') {
@@ -268,25 +274,64 @@ export class CounterService {
     }
     const bags = await this.bagsOf(record)
     const unpaid = bags.filter((b) => b.excess_fee > 0 && !b.excess_payment_id)
-    if (unpaid.length > 0) {
-      const amount = Math.round(unpaid.reduce((sum, b) => sum + b.excess_fee, 0) * 100) / 100
-      const booking = await this.bookingOf(record)
-      // The reference counts the payments of this check-in: the first one is 1, the next one is 2.
-      const payments = new Set(bags.filter((b) => b.excess_payment_id !== null).map((b) => b.excess_payment_id)).size
-      const charge = await this.payments.charge({
-        amount,
-        currency: 'THB',
-        purpose: 'excess_baggage',
-        reference: `check_in:${record.id}:bags:${payments + 1}`,
-        bookingId: booking.bookingId,
-      })
-      // Bags paid together share one payment id.
-      for (const other of unpaid) {
-        await this.store.updateBag(other.id, { excess_payment_id: charge.paymentId })
-      }
-      await this.record(actor, 'checked_bag.pay_excess', 'check_in', record.id, `excess of ${unpaid.length} bag(s) paid, ${amount} THB`)
+    if (unpaid.length === 0) return { ...(await this.detail(actor, record.id)), pendingPayment: null }
+
+    const amount = Math.round(unpaid.reduce((sum, b) => sum + b.excess_fee, 0) * 100) / 100
+    const booking = await this.bookingOf(record)
+    // The reference counts the payments of this check-in: the first one is 1, the next one is 2.
+    const payments = new Set(bags.filter((b) => b.excess_payment_id !== null).map((b) => b.excess_payment_id)).size
+    const lines = unpaid.map((b) => ({
+      description: `Excess baggage ${b.excess_kg} kg`,
+      amount: b.excess_fee,
+      sourceRef: `checked_bag:${b.id}`,
+    }))
+    const charge = await this.payments.charge({
+      amount,
+      currency: 'THB',
+      purpose: 'excess_baggage',
+      reference: `check_in:${record.id}:bags:${payments + 1}`,
+      bookingId: booking.bookingId,
+      lines,
+    })
+    await this.record(actor, 'checked_bag.pay_excess', 'check_in', record.id, `excess of ${unpaid.length} bag(s) charged, ${amount} THB`)
+    // Feature 5 already asked when it settled on the spot; asking again is a yes for the bags it marked then.
+    if (charge.status === 'paid' && (await this.excessFeePaid(record.id, charge.paymentId, lines))) {
+      return { ...(await this.detail(actor, record.id)), pendingPayment: null }
     }
-    return this.detail(actor, record.id)
+    if (charge.status === 'pending') {
+      return { ...(await this.detail(actor, record.id)), pendingPayment: { paymentId: charge.paymentId, checkoutUrl: charge.checkoutUrl } }
+    }
+    throw invalidState('The excess fee was not paid')
+  }
+
+  /**
+   * Feature 5's question once an excess-baggage payment is authorised: do the bags on its lines still owe exactly that?
+   * A yes marks them paid (bags paid together share one payment id) and the card is captured; a no voids the card, for
+   * example when a bag was removed or another one changed the fee since. Safe to repeat.
+   */
+  async excessFeePaid(checkInId: string, paymentId: string, lines: { sourceRef: string | null; amount: number }[]): Promise<boolean> {
+    const record = await this.store.getCheckIn(checkInId)
+    if (!record || lines.length === 0) return false
+    const toMark: CheckedBagRecord[] = []
+    for (const line of lines) {
+      const bagId = /^checked_bag:(.+)$/.exec(line.sourceRef ?? '')?.[1]
+      const bag = bagId ? await this.store.getBag(bagId) : null
+      if (!bag || bag.deleted_at || bag.check_in_id !== record.id) return false
+      if (bag.excess_payment_id === paymentId) continue
+      if (bag.excess_payment_id || Math.round(bag.excess_fee * 100) !== Math.round(line.amount * 100)) return false
+      toMark.push(bag)
+    }
+    if (toMark.length === 0) return true
+    if (record.status !== 'started' && record.status !== 'checked_in') return false
+    for (const bag of toMark) await this.store.updateBag(bag.id, { excess_payment_id: paymentId })
+    await this.record(
+      SYSTEM_ACTOR,
+      'checked_bag.excess_paid',
+      'check_in',
+      record.id,
+      `excess of ${toMark.length} bag(s) paid by payment ${paymentId}`,
+    )
+    return true
   }
 
   /** Feature 10 looks a bag up by the number on its tag. */
@@ -488,8 +533,8 @@ export class CounterService {
 
   private async record(actor: Actor, action: string, entityType: string, entityId: string, summary: string): Promise<void> {
     await this.audit.record({
-      actorType: actor.staffId ? 'staff' : 'customer',
-      actorId: actor.userId,
+      actorType: actor === SYSTEM_ACTOR ? 'system' : actor.staffId ? 'staff' : 'customer',
+      actorId: actor === SYSTEM_ACTOR ? null : actor.userId,
       action,
       entityType,
       entityId,

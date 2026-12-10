@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import type { Prisma } from '@backend/db/generated/prisma/client'
 import { PricingAudit } from '../../pricing.audit'
 import { PricingErrorCode, pricingError } from '../../pricing.errors'
 import { staffIdFor } from '../../pricing.staff'
@@ -29,23 +30,28 @@ export class ExpenseService {
     return expense
   }
 
-  async create(dto: CreateExpenseDto, userId: string) {
-    const staffId = await staffIdFor(this.db, userId)
-    return this.db.$transaction(async (tx) => {
-      const row = await tx.expense.create({ data: { ...dto, incurred_on: new Date(dto.incurred_on), created_by: staffId } })
-      await this.audit.write(
-        userId,
-        {
-          action: 'create',
-          entityType: 'expense',
-          entityId: row.id,
-          summary: `Created expense ${row.description ?? row.category}`,
-          after: row,
-        },
-        tx,
-      )
-      return row
-    })
+  // Pass `tx` to save the expense inside the caller's own transaction (Feature 10 saves a bag cost with its expense), so
+  // both are saved together or not at all. Without it, the expense and its audit entry get a transaction of their own.
+  async create(dto: CreateExpenseDto, userId: string, tx?: Prisma.TransactionClient) {
+    if (tx) return this.createIn(tx, dto, userId)
+    return this.db.$transaction((own) => this.createIn(own, dto, userId))
+  }
+
+  private async createIn(tx: Prisma.TransactionClient, dto: CreateExpenseDto, userId: string) {
+    const staffId = await staffIdFor(tx, userId)
+    const row = await tx.expense.create({ data: { ...dto, incurred_on: new Date(dto.incurred_on), created_by: staffId } })
+    await this.audit.write(
+      userId,
+      {
+        action: 'create',
+        entityType: 'expense',
+        entityId: row.id,
+        summary: `Created expense ${row.description ?? row.category}`,
+        after: row,
+      },
+      tx,
+    )
+    return row
   }
 
   async update(id: string, dto: UpdateExpenseDto, userId: string) {

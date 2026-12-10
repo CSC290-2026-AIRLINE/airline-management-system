@@ -90,31 +90,40 @@ export class ConflictService {
     const open = conflict.status === 'open'
     const { origin, destination } = conflict.flight.route
     const partners = await this.db.partner_airline_route.count({ where: { route: { origin, destination } } })
+    // Every resolution changes the flight, which the operations refuse once it has left or is no longer scheduled or delayed.
+    const { status, dep_at } = conflict.flight
+    const locked =
+      dep_at <= this.clock.now()
+        ? 'The flight has already departed'
+        : status !== 'scheduled' && status !== 'delayed'
+          ? `The flight is ${status}`
+          : null
+    const options: ResolutionOption[] = [
+      {
+        resolution: 'change_aircraft',
+        available: open && this.aircraft.connected,
+        needs: ['aircraft_id'],
+        notes: [],
+        ...(!this.aircraft.connected && { blocked_by: F9_NOT_CONNECTED }),
+      },
+      {
+        resolution: 'reschedule',
+        available: open,
+        needs: ['approval_id', 'dep_at', 'arr_at'],
+        notes: [],
+      },
+      { resolution: 'cancel_refund', available: open, needs: ['reason_code'], notes: [] },
+      {
+        resolution: 'rebook_partner',
+        available: open && partners > 0,
+        needs: ['reason_code', 'partner_airline'],
+        notes: [],
+        ...(partners === 0 && { blocked_by: `No partner airline flies ${origin}-${destination}` }),
+      },
+    ]
     return {
       conflict,
-      options: [
-        {
-          resolution: 'change_aircraft',
-          available: open && this.aircraft.connected,
-          needs: ['aircraft_id'],
-          notes: [],
-          ...(!this.aircraft.connected && { blocked_by: F9_NOT_CONNECTED }),
-        },
-        {
-          resolution: 'reschedule',
-          available: open,
-          needs: ['approval_id', 'dep_at', 'arr_at'],
-          notes: [],
-        },
-        { resolution: 'cancel_refund', available: open, needs: ['reason_code'], notes: [] },
-        {
-          resolution: 'rebook_partner',
-          available: open && partners > 0,
-          needs: ['reason_code', 'partner_airline'],
-          notes: [],
-          ...(partners === 0 && { blocked_by: `No partner airline flies ${origin}-${destination}` }),
-        },
-      ],
+      options: locked ? options.map((o) => ({ ...o, available: false, blocked_by: locked })) : options,
     }
   }
 

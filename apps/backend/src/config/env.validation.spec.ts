@@ -51,4 +51,53 @@ describe('validateEnv', () => {
 
     expect(() => validateEnv(env)).toThrow('Missing required environment variable(s): ACCESS_TOKEN_SECRET, CLERK_SECRET_KEY_STAFF')
   })
+
+  it('defaults PAYMENT_PROVIDER to fake and needs no Stripe keys', () => {
+    const config = validateEnv(validEnv)
+
+    expect(config.PAYMENT_PROVIDER).toBe('fake')
+    expect(config.STRIPE_SECRET_KEY).toBe('')
+  })
+
+  it('rejects an unknown PAYMENT_PROVIDER', () => {
+    expect(() => validateEnv({ ...validEnv, PAYMENT_PROVIDER: 'paypal' })).toThrow('PAYMENT_PROVIDER must be one of: fake, stripe')
+  })
+
+  it('needs both Stripe keys when PAYMENT_PROVIDER is stripe', () => {
+    expect(() => validateEnv({ ...validEnv, PAYMENT_PROVIDER: 'stripe' })).toThrow(
+      'PAYMENT_PROVIDER=stripe needs: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET',
+    )
+  })
+
+  // TODO(F5-dev): delete these two tests with the PAYMENT_DEV_TOOLS setting before the PR merges.
+  it('keeps the payment dev tools off unless they are asked for', () => {
+    expect(validateEnv(validEnv).PAYMENT_DEV_TOOLS).toBe(false)
+    expect(validateEnv({ ...validEnv, PAYMENT_DEV_TOOLS: 'false' }).PAYMENT_DEV_TOOLS).toBe(false)
+    expect(validateEnv({ ...validEnv, PAYMENT_DEV_TOOLS: 'TRUE' }).PAYMENT_DEV_TOOLS).toBe(true)
+  })
+
+  it('refuses the payment dev tools in production', () => {
+    expect(() => validateEnv({ ...validEnv, NODE_ENV: 'production', PAYMENT_DEV_TOOLS: 'true' })).toThrow(
+      'PAYMENT_DEV_TOOLS must not be on when NODE_ENV is production',
+    )
+    expect(validateEnv({ ...validEnv, NODE_ENV: 'production' }).PAYMENT_DEV_TOOLS).toBe(false)
+  })
+
+  it('keeps the seed route off unless it is asked for', () => {
+    expect(validateEnv(validEnv).DEV_SEED_ENABLED).toBe(false)
+    expect(validateEnv({ ...validEnv, DEV_SEED_ENABLED: 'true' }).DEV_SEED_ENABLED).toBe(true)
+  })
+
+  it('allows the seed route in production, with an optional token', () => {
+    const production = { ...validEnv, NODE_ENV: 'production', DEV_SEED_ENABLED: 'true' }
+
+    expect(validateEnv(production)).toMatchObject({ DEV_SEED_ENABLED: true, DEV_SEED_TOKEN: '' })
+    expect(validateEnv({ ...production, DEV_SEED_TOKEN: 'secret' }).DEV_SEED_TOKEN).toBe('secret')
+  })
+
+  it('refuses a live Stripe key', () => {
+    const env = { ...validEnv, PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_live_x', STRIPE_WEBHOOK_SECRET: 'whsec_x' }
+
+    expect(() => validateEnv(env)).toThrow('STRIPE_SECRET_KEY must be a test-mode key (sk_test_...)')
+  })
 })

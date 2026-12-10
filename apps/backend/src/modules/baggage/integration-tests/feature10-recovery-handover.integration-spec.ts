@@ -29,6 +29,7 @@ import { PrismaCheckedBagLookup } from '@backend/modules/baggage/prisma-checked-
 import { PrismaReportRepository } from '@backend/modules/baggage/prisma-report.repository'
 import { ReportService } from '@backend/modules/baggage/report.service'
 import { OWNERSHIP_CHECK_ENTITY } from '@backend/modules/baggage/bag-delivery.service'
+import { repositoryMigrationCount } from './repository-migrations'
 
 const TEST_DATABASE = 'feature10_concurrency_test'
 const TEST_USER = 'feature10_test'
@@ -139,7 +140,12 @@ async function assertDatabaseIdentity(client: PrismaClient, connectionString: st
   assert.ok(identity[0].version.startsWith('16'), 'Expected PostgreSQL 16')
   assert.equal(identity[0].reportTable, 'lost_bag_report')
   assert.equal(identity[0].migrationTable, '_prisma_migrations')
-  assert.equal(Number(identity[0].migrations), 16, 'Expected all 16 repository migrations to be deployed')
+  const expectedMigrations = repositoryMigrationCount()
+  assert.equal(
+    Number(identity[0].migrations),
+    expectedMigrations,
+    `Expected all ${expectedMigrations} repository migrations to be deployed`,
+  )
 }
 
 async function snapshotConcurrencyCases(client: PrismaClient): Promise<string> {

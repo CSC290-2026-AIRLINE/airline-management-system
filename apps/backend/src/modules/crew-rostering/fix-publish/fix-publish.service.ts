@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { Prisma } from '@backend/db/generated/prisma/client'
+import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
 import { AuditService, type AuditWriteInput } from '@backend/modules/admin-console/audit/audit.service'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import {
@@ -15,8 +16,9 @@ import {
   type RunPairing,
   type SeatRole,
 } from '@backend/modules/crew-rostering/assign-crew/assign-crew.service'
-import { isoDate, shortName } from '@backend/modules/crew-rostering/crew-format'
+import { abroadLanguages, isRestBetween, isoDate, shortName } from '@backend/modules/crew-rostering/crew-format'
 import { RosteringErrorCode, rosteringError } from '@backend/modules/crew-rostering/rostering-error'
+import { lockDraftRun } from '@backend/modules/crew-rostering/run-lock'
 
 /**
  * Feature 8 · Step 4 — fix and publish.
@@ -124,7 +126,18 @@ export interface FixBreakRow {
   pairingCode: string
   /** `pairing_leg.id`. */
   legId: string
+  /**
+   * Every leg the item covers. One for most items; an empty seat covers every leg of its pairing that is short of that role,
+   * because one crew flies the whole pairing, so those legs are one item filled in one go.
+   */
+  legIds: string[]
+  /** The flight, or `XX748 + XX758` for an item over several legs. */
   flightNumber: string
+  /**
+   * The flights to open in Flight Scheduling for this item: its legs, or for a duty limit every flight of the duty that runs
+   * too long, since moving any of them can make it fit.
+   */
+  flights: { flightId: string; flightNumber: string }[]
   context: string
   explanation: string
   requiredAction: string
@@ -137,6 +150,12 @@ export interface FixBreakRow {
   /** Present while the item is open. */
   replacement?: ReplacementSetRow
   resolution?: ResolutionRow
+  /**
+   * True while the run is a draft, this item is open, and both its pairing and at least one other pairing have crew on them.
+   * Taking everyone off the pairing then moves it to the next round (see `moveToNextRound`), which is the way out when
+   * nobody at the base can legally take the seat.
+   */
+  canMoveToNextRound: boolean
 }
 
 export interface PublishCheckRow {
@@ -161,6 +180,48 @@ export interface FixPublishState {
   remainingPairings: number
   /** Before publishing: pairings of this run with nobody on them, which publishing moves to a new draft run. */
   notCrewed: NotCrewedRow[]
+  /** What Feature 2 changed on this roster's flights after they were paired, newest first. The page tags the breaks they may have caused. */
+  flightChanges: FlightChangeRow[]
+  /**
+   * Flights Feature 2 cancelled that came off this run's pairings, newest first: each says whether the pairing kept its other legs or was
+   * taken out (its flights back in Build pairings). Read from Feature 8's own system rows in the Feature 15 audit log.
+   */
+  cancellations: CancellationRow[]
+}
+
+export interface CancellationRow {
+  occurredAt: string
+  summary: string
+  /** The pairing was taken out, so its other flights wait in Build pairings to be paired and crewed again. */
+  pairingRemoved: boolean
+}
+
+/** The Feature 2 events that can move a roster: the same ones the flight-change listener re-checks on. */
+export const FLIGHT_CHANGE_TYPES = ['delayed', 'rescheduled', 'aircraft_changed', 'diverted', 'cancelled'] as const
+export type FlightChangeType = (typeof FLIGHT_CHANGE_TYPES)[number]
+
+/** One Feature 2 change to a flight of the roster, from its `flight_event` row. */
+export interface FlightChangeRow {
+  /** `pairing_leg.id`, which a break's `legId` matches. */
+  legId: string
+  /** The flight's id, to open it in Flight Scheduling. */
+  flightId: string
+  /** `P-101`. */
+  pairingCode: string
+  flightNumber: string
+  /** `YYYY-MM-DD`. */
+  serviceDate: string
+  type: FlightChangeType
+  delayMinutes: number | null
+  oldDepAt: string | null
+  newDepAt: string | null
+  /** Where a diverted flight went. */
+  newDestination: string | null
+  /** Tail numbers of an aircraft change. */
+  fromAircraft: string | null
+  toAircraft: string | null
+  reasonCode: string | null
+  occurredAt: string
 }
 
 export interface FixOutcome {
@@ -333,6 +394,8 @@ export class FixPublishService {
     private readonly assignCrew: AssignCrewService,
     private readonly audit: AuditService,
     private readonly clock: SimulationClock,
+    /** Feature 15's audit reader, for the cancellations Build pairings logged against this run. */
+    private readonly adminConsole: AdminConsoleService,
   ) {}
 
   /** One Feature 8 audit row, written with the caller's transaction client so it commits or rolls back with the change. */
@@ -364,6 +427,8 @@ export class FixPublishService {
           limits: null,
           remainingPairings: 0,
           notCrewed: [],
+          flightChanges: [],
+          cancellations: [],
         }
   }
 
@@ -427,8 +492,9 @@ export class FixPublishService {
    * duties. The break closes only if the re-check says its rule now passes.
    */
   async swap(breakId: string, replacementId: string, actorUserId: string | undefined): Promise<FixOutcome> {
-    const brk = await this.readBreak(breakId)
-    if (brk.resolved_at !== null) throw new ConflictException('This item is already closed')
+    const named = await this.readBreak(breakId)
+    const brk = await this.openBreakFor(this.db, named)
+    if (!brk) throw new ConflictException('This item is already closed')
 
     const world = await this.loadWorld(this.db, brk.roster_run_id)
     const plan = this.planFor(brk, world)
@@ -437,12 +503,20 @@ export class FixPublishService {
     const chosen = world.pool.find((member) => member.id === replacementId)
     if (!chosen) throw new NotFoundException('That crew member is not in the pool for this base')
 
-    const flightNumber = world.legs.get(brk.pairing_leg_id)?.flightNumber ?? 'this leg'
+    // An empty seat is filled on every short leg of the pairing, so the sentences name all of them.
+    const flightNumber =
+      plan.scope.length > 0
+        ? plan.scope.map((leg) => leg.flightNumber).join(' + ')
+        : (world.legs.get(brk.pairing_leg_id)?.flightNumber ?? 'this leg')
     const pairingCode = world.pairingById.get(brk.pairing_id)?.code ?? ''
     const fullName = `${chosen.first_name} ${chosen.last_name}`
 
     const actor = await this.audit.resolveActor(actorUserId)
-    const { names: outgoing, role } = await this.db
+    const {
+      names: outgoing,
+      role,
+      actedOn,
+    } = await this.db
       .$transaction(async (tx) => {
         // Run first, then crew: publish takes the run lock alone, so the two can never wait on each other in a circle.
         await tx.$queryRaw`SELECT id FROM roster_run WHERE id = ${brk.roster_run_id}::uuid FOR UPDATE`
@@ -450,8 +524,8 @@ export class FixPublishService {
 
         // Everything read before the lock may be stale: another operator can have fixed this break, or filled the seat,
         // while this one was choosing. Read both again now that nobody else can write to the run.
-        const current = await tx.rule_break.findUnique({ where: { id: breakId }, select: { resolved_at: true } })
-        if (!current || current.resolved_at !== null) throw new ConflictException(CLOSED_MEANWHILE)
+        const current = await this.openBreakFor(tx, brk)
+        if (!current) throw new ConflictException(CLOSED_MEANWHILE)
 
         const fresh = await this.loadWorld(tx, brk.roster_run_id)
         const freshPlan = this.planFor(brk, fresh)
@@ -490,12 +564,12 @@ export class FixPublishService {
         await this.writeAudit(tx, actor, {
           action: 'update',
           entityType: 'rule_break',
-          entityId: breakId,
+          entityId: current.id,
           summary,
-          before: { rule: brk.rule, detail: brk.detail, crew: left.map((member) => member.id) },
+          before: { rule: current.rule, detail: current.detail, crew: left.map((member) => member.id) },
           after: { resolution: 'swap', short: CLOSED_VERB[role], crew: chosen.id, role, legs: scopeIds },
         })
-        return { names, role }
+        return { names, role, actedOn: current }
       })
       .catch((error: unknown) => {
         // A seat with a unique index (one captain, one first officer) filled by a write this lock did not cover.
@@ -504,7 +578,8 @@ export class FixPublishService {
       })
 
     const state = await this.check(brk.roster_run_id)
-    const closed = state.breaks.find((item) => item.id === breakId)?.resolution !== undefined
+    // A grouped empty seat is closed only once every leg of it is: until then the item stays open for the next pick.
+    const closed = (await this.openBreakFor(this.db, actedOn)) === null
     const replaced = outgoing.length > 0 ? `replaced ${outgoing.join(', ')}` : 'added'
     return {
       closed,
@@ -559,6 +634,51 @@ export class FixPublishService {
       closed: true,
       state: await this.buildState(brk.roster_run_id),
       banner: `${brk.rule} overridden · "${reason}${reason.endsWith('.') ? '' : '.'}" Saved to the audit log (Feature 15).`,
+    }
+  }
+
+  /**
+   * Moves the pairing a break is on to the next round: everyone comes off it, so this round neither judges nor publishes it.
+   *
+   * This is the way out when nobody at the base can legally take the seat. Publishing then moves the pairing to a new
+   * draft run for the same window, where Assign crew ("Crew the other N") crews it once crew are free. The run's other
+   * crewed pairings are what keeps it in a round at all: with nobody left on any pairing, the check would judge every
+   * pairing again, so the only crewed pairing is refused. Rows are deleted rather than marked unassigned, as auto-assign
+   * does in a draft run, so nobody is recorded as having come off a seat.
+   */
+  async moveToNextRound(breakId: string, actorUserId: string | undefined): Promise<FixOutcome> {
+    const brk = await this.readBreak(breakId)
+    if (brk.resolved_at !== null) throw new ConflictException('This item is already closed')
+
+    const actor = await this.audit.resolveActor(actorUserId)
+    const code = await this.db.$transaction(async (tx) => {
+      await lockDraftRun(tx, brk.roster_run_id, 'This roster is published, so a pairing can no longer move to the next round')
+      const world = await this.loadWorld(tx, brk.roster_run_id)
+      const pairing = world.pairingById.get(brk.pairing_id)
+      if (!pairing) throw new ConflictException('This pairing is no longer in the run. Reload to see the roster as it is now.')
+      if (this.otherCrewedPairing(pairing.id, world) === null) {
+        throw new ConflictException(
+          `${pairing.code} is the only pairing with crew on it, so it cannot wait for the next round. Add crew, or take ${pairing.code} out of this roster.`,
+        )
+      }
+      const removed = await tx.pairing_leg_assignment.deleteMany({ where: { pairing_id: pairing.id, unassigned_at: null } })
+      await this.writeAudit(tx, actor, {
+        action: 'update',
+        entityType: 'roster_run',
+        entityId: brk.roster_run_id,
+        summary: `${pairing.code} moved to the next round: ${removed.count} ${removed.count === 1 ? 'seat' : 'seats'} cleared (${brk.rule} on ${world.legs.get(brk.pairing_leg_id)?.flightNumber ?? 'a leg'})`,
+        before: { pairing: pairing.code, seats: removed.count, rule: brk.rule },
+        after: { pairing: pairing.code, seats: 0, round: 'next' },
+      })
+      return pairing.code
+    })
+
+    // The re-check drops the pairing's open breaks: in a draft run, breaks of a pairing nobody is on are deleted, not fixed.
+    const state = await this.check(brk.roster_run_id)
+    return {
+      closed: true,
+      state,
+      banner: `${code} moved to the next round. Nobody is on it now, so it is not checked or published with this roster. After publishing, crew it with "Crew the other ${state.notCrewed.length}".`,
     }
   }
 
@@ -706,9 +826,12 @@ export class FixPublishService {
     const closedFixed = rows.filter((row) => row.resolved_at !== null && row.resolution === 'fixed').map((row) => row.id)
     const trail = await this.swapTrail(closedFixed)
 
-    const breaks = inFlightOrder(rows, world.legs, world.pairingById).map((row, index) => this.toFixBreakRow(row, index + 1, world, trail))
+    const draft = current.rosterRun.status === 'draft'
+    const breaks = groupSeatBreaks(inFlightOrder(rows, world.legs, world.pairingById)).map((group, index) =>
+      this.toFixBreakRow(group[0], index + 1, world, trail, draft, group),
+    )
     const uncovered = new Set(
-      breaks.filter((item) => item.resolution === undefined && item.code === 'NO_LEGAL_CREW').map((item) => item.legId),
+      breaks.filter((item) => item.resolution === undefined && item.code === 'NO_LEGAL_CREW').flatMap((item) => item.legIds),
     )
 
     // Only the batch is shown: the pairings nobody crewed are for the next round and do not belong on this page.
@@ -724,7 +847,89 @@ export class FixPublishService {
       limits: world.pairings[0]?.limits ?? world.context.defaults,
       remainingPairings,
       notCrewed: current.rosterRun.status === 'draft' ? current.notCrewed : [],
+      flightChanges: await this.flightChanges(world),
+      cancellations: await this.cancellations(rosterRunId),
     }
+  }
+
+  /**
+   * The cancellations `BuildPairingService.releaseCancelledFlights` handled for this run. It logs one system row per pairing with the
+   * run's id in `before`, and nothing else in Feature 8 writes as the system, so those rows are the whole list.
+   */
+  private async cancellations(rosterRunId: string): Promise<CancellationRow[]> {
+    const page = await this.adminConsole.listAudit({ source_feature: '8', actor_type: 'system', limit: 200 })
+    return page.items
+      .filter((item) => {
+        const before = item.before as { rosterRunId?: unknown } | null
+        return item.entity_type === 'pairing' && before?.rosterRunId === rosterRunId
+      })
+      .map((item) => ({ occurredAt: item.occurred_at, summary: item.summary ?? '', pairingRemoved: item.action === 'delete' }))
+  }
+
+  /**
+   * The Feature 2 changes made to this batch's flights after each was paired, newest first. A change from before the pairing is already
+   * in the flight's times, so it is not a reason for anything on this roster.
+   */
+  private async flightChanges(world: World): Promise<FlightChangeRow[]> {
+    const legs = [...world.legs.values()].filter((leg) => world.scope.has(leg.pairingId))
+    if (legs.length === 0) return []
+    const byFlight = new Map(legs.map((leg) => [leg.flightId, leg]))
+    const [paired, events] = await Promise.all([
+      this.db.pairing_leg.findMany({ where: { id: { in: legs.map((leg) => leg.id) } }, select: { id: true, created_at: true } }),
+      this.db.flight_event.findMany({
+        where: { flight_id: { in: [...byFlight.keys()] }, type: { in: [...FLIGHT_CHANGE_TYPES] } },
+        orderBy: { occurred_at: 'desc' },
+        take: 200,
+        select: {
+          flight_id: true,
+          type: true,
+          delay_minutes: true,
+          old_dep_at: true,
+          new_dep_at: true,
+          new_destination: true,
+          old_aircraft_id: true,
+          new_aircraft_id: true,
+          disruption_reason_code: true,
+          occurred_at: true,
+        },
+      }),
+    ])
+    const pairedAt = new Map(paired.map((row) => [row.id, row.created_at]))
+    const recent = events.filter((event) => {
+      const leg = byFlight.get(event.flight_id)
+      const since = leg ? pairedAt.get(leg.id) : undefined
+      return leg !== undefined && since !== undefined && event.occurred_at > since
+    })
+    const aircraftIds = [
+      ...new Set(recent.flatMap((event) => [event.old_aircraft_id, event.new_aircraft_id]).filter((id): id is string => id !== null)),
+    ]
+    const tails = new Map(
+      aircraftIds.length === 0
+        ? []
+        : (await this.db.aircraft.findMany({ where: { id: { in: aircraftIds } }, select: { id: true, tail_number: true } })).map((row) => [
+            row.id,
+            row.tail_number,
+          ]),
+    )
+    return recent.map((event) => {
+      const leg = byFlight.get(event.flight_id)!
+      return {
+        legId: leg.id,
+        flightId: leg.flightId,
+        pairingCode: leg.pairingCode,
+        flightNumber: leg.flightNumber,
+        serviceDate: leg.serviceDate,
+        type: event.type as FlightChangeType,
+        delayMinutes: event.delay_minutes,
+        oldDepAt: event.old_dep_at === null ? null : event.old_dep_at.toISOString(),
+        newDepAt: event.new_dep_at === null ? null : event.new_dep_at.toISOString(),
+        newDestination: event.new_destination,
+        fromAircraft: event.old_aircraft_id === null ? null : (tails.get(event.old_aircraft_id) ?? null),
+        toAircraft: event.new_aircraft_id === null ? null : (tails.get(event.new_aircraft_id) ?? null),
+        reasonCode: event.disruption_reason_code,
+        occurredAt: event.occurred_at.toISOString(),
+      }
+    })
   }
 
   /** Pairings waiting in a draft run of the same base and window that was made after this run: what its publish left over. */
@@ -747,11 +952,25 @@ export class FixPublishService {
     })
   }
 
+  /**
+   * When `pairingId` has crew on it and another pairing of the run does too, one of those others; otherwise null. Taking
+   * everyone off the only crewed pairing would leave a run nobody is on, which the check judges in full again, so the
+   * pairing could not leave this round that way.
+   */
+  private otherCrewedPairing(pairingId: string, world: World): string | null {
+    const crewed = new Set(world.assignments.map((item) => item.pairingId))
+    if (!crewed.has(pairingId)) return null
+    return [...crewed].find((id) => id !== pairingId) ?? null
+  }
+
   private toFixBreakRow(
     row: BreakDbRow,
     position: number,
     world: World,
     trail: Map<string, { summary: string; short: string }>,
+    draft: boolean,
+    /** The rows shown as this one item: the row itself, or every leg's row of one empty seat on the pairing. */
+    group: readonly BreakDbRow[] = [row],
   ): FixBreakRow {
     const leg = world.legs.get(row.pairing_leg_id)
     const pairing = world.pairingById.get(row.pairing_id)
@@ -760,14 +979,32 @@ export class FixPublishService {
     const plan = this.planFor(row, world)
     const seatRole = plan.role ?? (row.role as SeatRole | null)
     const subject = row.crew_id ? world.crewById.get(row.crew_id) : undefined
-    const removed = open && row.rule === 'NO_LEGAL_CREW' && row.role ? world.removed.get(`${row.pairing_leg_id}|${row.role}`) : undefined
 
-    const onLeg = world.assignments.filter((item) => item.legId === row.pairing_leg_id)
-    const count = (role: SeatRole): number => onLeg.filter((item) => item.role === role).length
+    // An open empty seat covers the legs still short of it; a closed one, the legs it was raised on.
+    const groupLegs = group.map((item) => world.legs.get(item.pairing_leg_id)).filter((item): item is Leg => item !== undefined)
+    const seatLegs = open && rule === 'NO_LEGAL_CREW' && plan.mode === 'add' ? plan.scope : groupLegs
+    const legs = seatLegs.length > 0 ? seatLegs : leg ? [leg] : []
+    const several = legs.length > 1
+    const flights = legs.map((item) => item.flightNumber)
+    const removed =
+      open && row.rule === 'NO_LEGAL_CREW' && row.role
+        ? legs.map((item) => world.removed.get(`${item.id}|${row.role}`)).find((item) => item !== undefined)
+        : undefined
+
+    const count = (role: SeatRole, legId: string = row.pairing_leg_id): number =>
+      world.assignments.filter((item) => item.legId === legId && item.role === role).length
+    const timeZone = world.context.timeZone
 
     const facts: RosterFactRow[] = [
       { label: 'Pairing', value: pairing?.code ?? '—' },
-      { label: 'Leg', value: leg ? `${leg.origin} ➔ ${leg.destination} · ${stamp(leg.dep, world.context.timeZone)}` : '—' },
+      several
+        ? {
+            label: 'Legs',
+            value: legs
+              .map((item) => `${item.flightNumber} ${item.origin} ➔ ${item.destination} · ${stamp(item.dep, timeZone)}`)
+              .join(' · '),
+          }
+        : { label: 'Leg', value: legs[0] ? `${legs[0].origin} ➔ ${legs[0].destination} · ${stamp(legs[0].dep, timeZone)}` : '—' },
     ]
     if (removed) facts.push({ label: 'Came off', value: `${removed.name} · ${ROLE_LABEL[removed.role]} · ${removed.reason}` })
     if (subject)
@@ -776,8 +1013,17 @@ export class FixPublishService {
       facts.push({ label: 'Police on this leg', value: `${count('police')} of ${pairing.limits.minPoliceInternational}`, danger: open })
     }
     if (row.rule === 'NO_LEGAL_CREW' && row.role) {
-      const need = row.role === 'cabin_crew' && leg ? leg.cabinCrewRequired : 1
-      facts.push({ label: ROLE_LABEL[row.role as SeatRole], value: `${count(row.role as SeatRole)} of ${need}`, danger: open })
+      const role = row.role as SeatRole
+      const need = (item: Leg) => (role === 'cabin_crew' ? item.cabinCrewRequired : 1)
+      facts.push({
+        label: ROLE_LABEL[role],
+        value: several
+          ? legs.map((item) => `${item.flightNumber} ${count(role, item.id)} of ${need(item)}`).join(' · ')
+          : legs[0]
+            ? `${count(role, legs[0].id)} of ${need(legs[0])}`
+            : '—',
+        danger: open,
+      })
     }
     if (row.rule === 'NO_LOCAL_CREW' && leg) {
       facts.push({
@@ -786,8 +1032,17 @@ export class FixPublishService {
         danger: open,
       })
     }
-    const requiredAction = this.requiredAction(row, plan, subject, leg, this.seatsToFill(plan, world))
+    const action = this.requiredAction(row, plan, subject, legs[0] ?? leg, this.seatsToFill(plan, world))
+    const requiredAction = several && rule === 'NO_LEGAL_CREW' ? `${action} on ${flights.join(' and ')}` : action
     if (open) facts.push({ label: 'Needed', value: requiredAction, danger: true })
+
+    // One sentence for an empty seat over several legs, rather than one per leg.
+    const detail =
+      several && rule === 'NO_LEGAL_CREW' && seatRole
+        ? seatRole === 'cabin_crew'
+          ? group.map((item) => item.detail).join(' ')
+          : `No legal ${ROLE_NOUN[seatRole].one} on ${flights.join(' and ')}.`
+        : row.detail
 
     return {
       id: row.id,
@@ -798,17 +1053,23 @@ export class FixPublishService {
       pairingId: row.pairing_id,
       pairingCode: pairing?.code ?? '',
       legId: row.pairing_leg_id,
-      flightNumber: leg?.flightNumber ?? '',
-      context: `${pairing?.code ?? ''} · ${leg?.flightNumber ?? ''} ${leg?.origin ?? ''} ➔ ${leg?.destination ?? ''}`,
-      explanation: row.detail,
+      legIds: legs.map((item) => item.id),
+      flightNumber: several ? flights.join(' + ') : (legs[0]?.flightNumber ?? ''),
+      flights: (rule === 'DUTY_LIMIT' && leg && pairing ? this.dutyFrom(leg, pairing) : legs).map((item) => ({
+        flightId: item.flightId,
+        flightNumber: item.flightNumber,
+      })),
+      context: `${pairing?.code ?? ''} · ${legs.map((item) => `${item.flightNumber} ${item.origin} ➔ ${item.destination}`).join(', ')}`,
+      explanation: detail,
       requiredAction,
-      shortDetail: row.detail,
+      shortDetail: detail,
       seatRole,
       subjectId: row.crew_id ?? undefined,
       removed,
       facts,
       replacement: open ? this.replacementSet(plan, world) : undefined,
       resolution: open ? undefined : this.resolutionFor(row, rule, seatRole, trail),
+      canMoveToNextRound: open && draft && this.otherCrewedPairing(row.pairing_id, world) !== null,
     }
   }
 
@@ -842,8 +1103,9 @@ export class FixPublishService {
   private requiredAction(row: BreakDbRow, plan: Plan, subject: CrewDbRow | undefined, leg: Leg | undefined, seats: number): string {
     switch (row.rule) {
       case 'POLICE_MIN':
-      case 'POLICE_NO_SEAT':
         return `Add ${seats} police ${seats === 1 ? 'officer' : 'officers'}`
+      case 'POLICE_NO_SEAT':
+        return 'Find the police a front aisle seat, then override with a reason'
       case 'NO_LOCAL_CREW':
         return plan.languages.length > 0
           ? `Add 1 cabin crew who speaks ${plan.languages.join(' or ').toUpperCase()}`
@@ -853,7 +1115,7 @@ export class FixPublishService {
         return `Add ${seats} ${ROLE_LABEL[role].toLowerCase()}${role === 'cabin_crew' && leg ? ` (${leg.cabinCrewRequired} on this leg)` : ''}`
       }
       case 'DUTY_LIMIT':
-        return 'Change the pairing in Build pairings'
+        return 'Move the flight, or rebuild the pairing'
       default:
         return subject ? `Replace ${shortName(subject)}` : 'Replace the crew member'
     }
@@ -890,8 +1152,20 @@ export class FixPublishService {
     const pairing = world.pairingById.get(row.pairing_id)
     if (!leg || !pairing) return none('This leg is no longer in the run.')
 
-    if (row.rule === 'NO_LEGAL_CREW' && row.role) return { mode: 'add', role: row.role as SeatRole, scope: [leg], languages: [] }
-    if (row.rule === 'POLICE_MIN' || row.rule === 'POLICE_NO_SEAT') return { mode: 'add', role: 'police', scope: [leg], languages: [] }
+    if (row.rule === 'NO_LEGAL_CREW' && row.role) {
+      // One crew flies every leg of a pairing, so an empty seat is filled on every leg of it that is short, in one go.
+      const role = row.role as SeatRole
+      const limits = this.limitsOf(leg, world)
+      const short = limits ? pairing.legs.filter((item) => this.seatGap(role, item, limits, world) > 0) : []
+      return { mode: 'add', role, scope: short.length > 0 ? short : [leg], languages: [] }
+    }
+    if (row.rule === 'POLICE_MIN') return { mode: 'add', role: 'police', scope: [leg], languages: [] }
+    if (row.rule === 'POLICE_NO_SEAT') {
+      // Adding an officer needs one more seat, and Feature 3 owns the seats, so no swap here can close this.
+      return none(
+        'There are fewer free front aisle seats than police on this flight, and no crew swap frees a seat. Arrange the seats with Seat & Booking, then close this item with an override and say where the police sit. It also closes by itself on re-check once enough seats are free.',
+      )
+    }
 
     if (row.rule === 'NO_LOCAL_CREW') {
       if (leg.localLanguages.length === 0) {
@@ -914,7 +1188,14 @@ export class FixPublishService {
       return { mode: 'replace-subject', role, scope, subjectId: row.crew_id, languages: [] }
     }
 
-    return none('This rule is about the pairing itself, not a person, so a swap cannot close it. Change the pairing in Build pairings.')
+    if (row.rule === 'DUTY_LIMIT') {
+      return none(
+        'The duty is too long, and no swap changes how long it is. It closes by itself once Flight Scheduling moves the flight so the duty fits again. Or delete the pairing in Build pairings and build it again.',
+      )
+    }
+    return none(
+      'This rule is about the pairing itself, not a person, so a swap cannot close it. Delete the pairing in Build pairings and build it again.',
+    )
   }
 
   /**
@@ -962,11 +1243,41 @@ export class FixPublishService {
    */
   private shortfall(plan: Plan, world: World): number | null {
     const leg = plan.scope[0]
-    if (plan.mode !== 'add' || plan.role === null || !leg) return null
-    const limits = world.pairings.find((pairing) => pairing.id === leg.pairingId)?.limits
+    const role = plan.role
+    if (plan.mode !== 'add' || role === null || !leg) return null
+    const limits = this.limitsOf(leg, world)
     if (!limits) return null
-    const need = plan.role === 'cabin_crew' ? leg.cabinCrewRequired : plan.role === 'police' ? limits.minPoliceInternational : 1
-    const have = world.assignments.filter((item) => item.legId === leg.id && item.role === plan.role).length
+    // The most any leg in scope is short: each person added goes on every one of them.
+    return Math.max(...plan.scope.map((item) => this.seatGap(role, item, limits, world)))
+  }
+
+  /** The limits of the pairing a leg belongs to. */
+  /** The duty that starts with `first`: it and the legs after it, up to the first rest long enough to end a duty. */
+  private dutyFrom(first: Leg, pairing: RunPairing): Leg[] {
+    const { limits } = pairing
+    const legs = [...pairing.legs].sort((a, b) => a.dep.getTime() - b.dep.getTime())
+    const duty: Leg[] = []
+    for (const leg of legs.slice(
+      Math.max(
+        0,
+        legs.findIndex((item) => item.id === first.id),
+      ),
+    )) {
+      const previous = duty[duty.length - 1]
+      if (previous && isRestBetween(previous.arr, leg.dep, limits.reportMinutes, limits.releaseMinutes, limits.minRestHours)) break
+      duty.push(leg)
+    }
+    return duty
+  }
+
+  private limitsOf(leg: Leg, world: World): RunPairing['limits'] | undefined {
+    return world.pairings.find((pairing) => pairing.id === leg.pairingId)?.limits
+  }
+
+  /** How many more people of `role` one leg needs right now; zero or less once it is full. */
+  private seatGap(role: SeatRole, leg: Leg, limits: RunPairing['limits'], world: World): number {
+    const need = role === 'cabin_crew' ? leg.cabinCrewRequired : role === 'police' ? limits.minPoliceInternational : 1
+    const have = world.assignments.filter((item) => item.legId === leg.id && item.role === role).length
     return need - have
   }
 
@@ -985,10 +1296,21 @@ export class FixPublishService {
 
     const scopeIds = new Set(plan.scope.map((leg) => leg.id))
     const taken = new Set(world.assignments.filter((item) => scopeIds.has(item.legId)).map((item) => item.crewId))
+    // Police fly as passengers, so the aircraft does not matter, but one who speaks a language of the destination is offered
+    // first (and so picked by default). A preference, never a requirement: the others stay allowed. A leg flying home to the
+    // base's country does not count, since every officer based there speaks its language.
+    const preferred = role === 'police' ? abroadLanguages(plan.scope, world.context.airportCountry.get(world.base)) : []
+    const speaksPreferred = (candidate: ReplacementCandidateRow) =>
+      preferred.some((language) => candidate.member.languages.includes(language))
     const candidates = world.pool
       .filter((member) => member.role === role && member.id !== plan.subjectId && !taken.has(member.id))
       .map((member) => this.candidateFor(member, plan, world))
-      .sort((a, b) => Number(b.allowed) - Number(a.allowed) || a.member.fullName.localeCompare(b.member.fullName))
+      .sort(
+        (a, b) =>
+          Number(b.allowed) - Number(a.allowed) ||
+          Number(speaksPreferred(b)) - Number(speaksPreferred(a)) ||
+          a.member.fullName.localeCompare(b.member.fullName),
+      )
 
     const allowed = candidates.filter((candidate) => candidate.allowed).length
     const flight = plan.scope[0]?.flightNumber ?? 'this leg'
@@ -998,11 +1320,12 @@ export class FixPublishService {
       allowedCount: allowed,
       seatsToFill: this.seatsToFill(plan, world),
       instruction:
-        plan.mode === 'replace-subject'
+        (plan.mode === 'replace-subject'
           ? `Swap a legal ${ROLE_LABEL[role].toLowerCase()} onto ${plan.scope.length > 1 ? 'this pairing' : flight}. Everyone else stays.`
           : plan.mode === 'replace-non-speaker'
             ? `Swap a ${speakers}-speaking cabin crew member onto ${flight}. One cabin crew member who does not speak it comes off.`
-            : `Add a legal ${ROLE_LABEL[role].toLowerCase()} to ${flight}. Everyone else stays.`,
+            : `Add a legal ${ROLE_LABEL[role].toLowerCase()} to ${flight}. Everyone else stays.`) +
+        (preferred.length > 0 ? ` Officers who speak ${preferred.join(' or ').toUpperCase()} are listed first.` : ''),
       blockedNote:
         allowed === 0
           ? `Every ${ROLE_LABEL[role].toLowerCase()} at ${world.base} fails at least one rule for ${flight}, so nobody can be added.`
@@ -1017,6 +1340,10 @@ export class FixPublishService {
     const limits = world.pairings.find((pairing) => pairing.id === scope[0]?.pairingId)?.limits ?? world.context.defaults
     const scopeIds = new Set(scope.map((leg) => leg.id))
     const others = (world.busy.get(member.id) ?? []).filter((item) => !scopeIds.has(item.legId))
+    // Their other legs on this same pairing are the same duty, flown by the same crew: the wait between an outbound and its
+    // return is not rest, and it is no clash. Rest and overlap are judged against their other pairings only.
+    const scopePairings = new Set(scope.map((leg) => leg.pairingId))
+    const elsewhere = others.filter((item) => !scopePairings.has(item.pairingId))
     const checks: CandidateCheckRow[] = []
 
     const lastDate = scope.reduce((latest, leg) => (leg.serviceDate > latest ? leg.serviceDate : latest), '')
@@ -1037,7 +1364,8 @@ export class FixPublishService {
       eligible = `${shortName(member)} came off this seat and cannot cover it.`
     } else if (isoDate(member.licence_expires_on) < lastDate) {
       eligible = `Licence expires ${isoDate(member.licence_expires_on)}, before ${lastDate}.`
-    } else if (role !== 'police' && scope.some((leg) => leg.aircraftType !== member.fleet_aircraft_type)) {
+    } else if (isPilot && scope.some((leg) => leg.aircraftType !== member.fleet_aircraft_type)) {
+      // Only pilots are tied to an aircraft type; cabin crew and police work on any of them.
       eligible = `Flies the ${member.fleet_aircraft_type}, but this flight is a ${model}.`
     } else if (
       isPilot &&
@@ -1061,7 +1389,7 @@ export class FixPublishService {
     const start = Math.min(...scope.map((leg) => leg.dep.getTime())) - limits.reportMinutes * 60_000
     const end = Math.max(...scope.map((leg) => leg.arr.getTime())) + limits.releaseMinutes * 60_000
     let gap = Number.POSITIVE_INFINITY
-    for (const other of others) {
+    for (const other of elsewhere) {
       const otherStart = other.dep.getTime() - limits.reportMinutes * 60_000
       const otherEnd = other.arr.getTime() + limits.releaseMinutes * 60_000
       gap = Math.min(gap, otherEnd <= start ? start - otherEnd : otherStart >= end ? otherStart - end : 0)
@@ -1088,14 +1416,12 @@ export class FixPublishService {
       reason: hoursOk ? undefined : `Would exceed ${limits.maxFlightHours28d} flight hours in 28 days (rule ${RULE_NUMBER.HOURS_28D}).`,
     })
 
-    const clash = others.find((other) => scope.some((leg) => other.dep < leg.arr && leg.dep < other.arr))
+    const clash = elsewhere.find((other) => scope.some((leg) => other.dep < leg.arr && leg.dep < other.arr))
     // Another pairing is one block for them, so a night away inside it counts as busy even when no two flights meet.
-    const scopePairings = new Set(scope.map((leg) => leg.pairingId))
     const inside = clash
       ? undefined
-      : others.find(
+      : elsewhere.find(
           (other) =>
-            !scopePairings.has(other.pairingId) &&
             other.blockDep.getTime() - limits.reportMinutes * 60_000 < end &&
             start < other.blockArr.getTime() + limits.releaseMinutes * 60_000,
         )
@@ -1253,6 +1579,22 @@ export class FixPublishService {
     return trail
   }
 
+  /**
+   * The open break a swap acts on, or `null` when there is none. A grouped empty-seat item is named by its first leg's break,
+   * which closes as soon as that leg is full while other legs of the pairing can still be short of the same role. A later
+   * swap on the same item then goes to a break of the group that is still open, instead of being refused.
+   */
+  private async openBreakFor(client: Prisma.TransactionClient, row: BreakDbRow): Promise<BreakDbRow | null> {
+    const current = await client.rule_break.findUnique({ where: { id: row.id }, select: BREAK_SELECT })
+    if (current && current.resolved_at === null) return current
+    if (row.rule !== 'NO_LEGAL_CREW' || !row.role) return null
+    return client.rule_break.findFirst({
+      where: { roster_run_id: row.roster_run_id, pairing_id: row.pairing_id, rule: 'NO_LEGAL_CREW', role: row.role, resolved_at: null },
+      select: BREAK_SELECT,
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+    })
+  }
+
   private async readBreak(breakId: string): Promise<BreakDbRow> {
     const row = await this.db.rule_break.findUnique({ where: { id: breakId }, select: BREAK_SELECT })
     if (!row) throw new NotFoundException(`Break ${breakId} was not found`)
@@ -1260,7 +1602,26 @@ export class FixPublishService {
   }
 }
 
-/** `15 Sep, 12:30` in the given timezone. */
+/**
+ * One item per empty seat on a pairing. The check stores `NO_LEGAL_CREW` per leg, which the roster tables read leg by leg,
+ * but one crew flies the whole pairing, so the legs of one pairing short of one role are fixed together and shown as one
+ * item. Closed ones are grouped only with those closed at the same moment. Every other break stays one item. The first row
+ * of a group (in the order given) is the one the item is named and acted on by.
+ */
+export function groupSeatBreaks<
+  T extends { id: string; rule: string; role: string | null; pairing_id: string; resolved_at: Date | null; resolution: string | null },
+>(rows: readonly T[]): T[][] {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const key =
+      row.rule === 'NO_LEGAL_CREW' && row.role
+        ? `seat|${row.pairing_id}|${row.role}|${row.resolved_at?.toISOString() ?? 'open'}|${row.resolution ?? ''}`
+        : row.id
+    groups.set(key, [...(groups.get(key) ?? []), row])
+  }
+  return [...groups.values()]
+}
+
 /**
  * Breaks in flight order: by departure, then pairing code (P-9 before P-10), so the breaks on one flight sit together.
  * Ties keep the order they were found in; a break whose leg is gone goes last.

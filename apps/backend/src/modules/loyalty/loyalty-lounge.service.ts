@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
-import { addHours, utcDateKey } from './domain/dates'
+import { addHours, bangkokDateKey } from './domain/dates'
 import { LOUNGE_WINDOW_HOURS, loungeRefusal, normaliseDeskQuery } from './domain/lounge'
 import { effectiveTier } from './domain/tier'
 import type { TierCode } from './domain/types'
@@ -97,10 +97,10 @@ export class LoyaltyLoungeService {
     return { outcome: 'admitted', member: desk, flightNumber: ticket.flightNumber, guests }
   }
 
-  /** GET /staff/loyalty/lounge-visits: today's visits on the simulation clock (UTC day), newest first, at most 50. */
+  /** GET /staff/loyalty/lounge-visits: today's visits on the simulation clock (Bangkok day), newest first, at most 50. */
   async visitsToday(): Promise<LoungeVisitDto[]> {
     const now = this.clock.now()
-    const start = new Date(`${utcDateKey(now)}T00:00:00.000Z`)
+    const start = new Date(`${bangkokDateKey(now)}T00:00:00.000+07:00`)
     const [rows, rules] = await Promise.all([
       this.db.loyalty_benefit_use.findMany({
         where: { benefit_type: 'lounge_visit', used_at: { gte: start, lte: now } },
@@ -126,7 +126,7 @@ export class LoyaltyLoungeService {
       )
       return {
         id: r.id,
-        time: r.used_at.toISOString().slice(11, 16),
+        time: localTime(r.used_at, 'Asia/Bangkok'),
         memberName: memberName(m),
         tierName: rules.find((t) => t.code === code)?.name ?? 'No tier',
         flightNumber: r.booking_coupon.booking_segment.seat_inventory.flight.flight_number,

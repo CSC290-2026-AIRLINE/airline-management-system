@@ -22,7 +22,7 @@ type LicenceView = ReturnType<typeof licenceState>
  *
  * Two layouts from one set of data. From `lg` it is two columns (contact and licence on the left, base and
  * ratings on the right) with the duties underneath. On a phone the same facts regroup into fewer, shorter
- * cards: base, fleet and licence share one, and the ratings become "Qualifications".
+ * cards: base and licence share one, and the ratings become "Qualifications".
  */
 export function CrewProfileView({
   crew,
@@ -56,7 +56,7 @@ export function CrewProfileView({
               <p className="mt-1 text-xs leading-relaxed text-primary-text/60 lg:hidden">
                 {crew.employeeNo} · {crew.role}
                 <br />
-                Base {crew.base} · Fleet {crew.fleet}
+                Base {crew.base}
               </p>
             </div>
           </div>
@@ -96,14 +96,10 @@ export function CrewProfileView({
         </div>
 
         <div className="flex flex-col gap-5">
-          <ProfileCard title="Base & fleet" subtitle="Used to match crew to eligible aircraft duties.">
+          <ProfileCard title="Home base" subtitle="Every pairing this crew member flies starts and ends here.">
             <dl className="mt-4 grid grid-cols-2 gap-x-6">
               <Field label="Home base" value={crew.base} />
-              <Field label="Fleet" value={crew.fleet} />
             </dl>
-            <p className="mt-4 rounded-lg bg-info-bg px-3.5 py-3 text-xs text-primary lg:text-[13px]">
-              Assigned only to {crew.fleet} duties; reassessed if the fleet changes.
-            </p>
           </ProfileCard>
 
           <ProfileCard
@@ -130,10 +126,9 @@ export function CrewProfileView({
           </p>
         </ProfileCard>
 
-        <ProfileCard title="Base, fleet & licence">
+        <ProfileCard title="Base & licence">
           <dl className="mt-3 grid grid-cols-2 gap-x-4">
             <Field label="Home base" value={crew.base} />
-            <Field label="Fleet" value={crew.fleet} />
           </dl>
           <div className="mt-4 flex items-end justify-between gap-3 border-t border-border-desc/30 pt-4">
             <div className="min-w-0">

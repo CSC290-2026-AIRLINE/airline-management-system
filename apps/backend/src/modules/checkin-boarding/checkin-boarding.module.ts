@@ -17,7 +17,10 @@ import { DbSeats } from './providers/db-seats'
 import { DbStaffIdentity } from './providers/db-staff-identity'
 import { F15Audit, F15Clock } from './providers/f15-adapters'
 import { F7Screening } from './providers/f7-screening'
+import { F13Notify } from './providers/f13-notify'
 import { ScreeningModule } from '@backend/modules/screening/screening.module'
+import { CustomerServiceModule } from '@backend/modules/customer-service'
+import { PaymentsCheckoutModule } from '@backend/modules/payments-checkout/payments-checkout.module'
 import {
   FixtureBookings,
   FixtureClock,
@@ -59,7 +62,6 @@ import { PrismaCheckInRepository } from './store/prisma-checkin-repository'
 const SHARED_PROVIDERS = [
   { provide: POLICE, useClass: FixturePolice },
   { provide: TIERS, useClass: FixtureTiers },
-  { provide: NOTIFY, useClass: LoggerNotify },
   { provide: SENSOR, useClass: FixtureSensor },
   { provide: STAFF_IDENTITY, useClass: DbStaffIdentity },
 ]
@@ -76,6 +78,7 @@ const MEMORY_PROVIDERS = [
   { provide: SETTINGS, useClass: FixtureSettings },
   { provide: AUDIT, useClass: LoggerAudit },
   { provide: SCREENING, useClass: FixtureScreening },
+  { provide: NOTIFY, useClass: LoggerNotify },
 ]
 
 /** 'db': the real tables of the other groups, behind the same provider interfaces. */
@@ -90,6 +93,7 @@ const DB_PROVIDERS = [
   { provide: PAYMENTS, useClass: DbPayments },
   { provide: SETTINGS, useClass: DbSettings },
   { provide: SCREENING, useClass: F7Screening },
+  { provide: NOTIFY, useClass: F13Notify },
 ]
 
 const EXPORTED_TOKENS = [
@@ -124,16 +128,24 @@ export class CheckinBoardingModule implements OnModuleInit {
     await this.adminConsole.registerSelfScreens(F06_SCREENS)
   }
 
+  /** One dynamic module per mode: Nest tells modules apart by reference, so a second import reuses the first one's providers. */
+  private static readonly registered = new Map<'memory' | 'db', DynamicModule>()
+
   /**
    * The module of feature 6. 'memory' runs on the fixtures and the in-memory store, 'db' on the Prisma repository and
-   * the real tables of the other groups.
+   * the real tables of the other groups. Every call for a mode answers the same module, so `AppModule` and feature 5's
+   * `PaymentsBookingModule` share one instance (one set of services and routes).
    */
   static register(mode: 'memory' | 'db'): DynamicModule {
+    const known = CheckinBoardingModule.registered.get(mode)
+    if (known) return known
     const db = mode === 'db'
     const repository = db ? PrismaCheckInRepository : CheckInStore
-    return {
+    const dynamic: DynamicModule = {
       module: CheckinBoardingModule,
-      imports: db ? [DbModule, AuditModule, ScreeningModule, AdminConsoleModule] : [DbModule],
+      imports: db
+        ? [DbModule, AuditModule, ScreeningModule, AdminConsoleModule, CustomerServiceModule, PaymentsCheckoutModule]
+        : [DbModule],
       controllers: [CheckInController, StaffController],
       providers: [
         ...(db ? DB_PROVIDERS : MEMORY_PROVIDERS),
@@ -146,7 +158,10 @@ export class CheckinBoardingModule implements OnModuleInit {
         ActorGuard,
         StaffGuard,
       ],
-      exports: [...EXPORTED_TOKENS, repository],
+      // Feature 5 asks the two services whether a paid seat or bag is still for sale (`CheckinSellerService`).
+      exports: [...EXPORTED_TOKENS, repository, CheckInService, CounterService],
     }
+    CheckinBoardingModule.registered.set(mode, dynamic)
+    return dynamic
   }
 }

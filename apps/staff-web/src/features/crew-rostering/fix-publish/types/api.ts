@@ -31,6 +31,9 @@ export function createFixPublishApi(fetchWithAuth: FetchWithAuth) {
 
     override: (breakId: string, reason: string) => post<FixOutcome>(`/breaks/${breakId}/override`, { reason }),
 
+    /** Takes everyone off the break's pairing, so it waits for the next round. Draft runs only. */
+    moveToNextRound: (breakId: string) => post<FixOutcome>(`/breaks/${breakId}/next-round`),
+
     sickCall: (rosterRunId: string, input: { legId: string; memberId: string; reason: string }) =>
       post<FixOutcome>(`/runs/${rosterRunId}/sick-calls`, input),
 

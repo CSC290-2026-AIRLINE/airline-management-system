@@ -5,7 +5,7 @@
 // Reuses the shared Toast, the Stock page's select/card patterns, and
 // the shared stock store. No "Simulated today" badge.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { CateringApiError, useOnboardApi } from '@staff-web/features/onboard-products/api'
 import { toast } from 'sonner'
@@ -42,6 +42,15 @@ function formatDateTime(iso: string, timeZone?: string | null): string {
     hour: '2-digit',
     minute: '2-digit',
     ...(timeZone ? { timeZone } : {}),
+  })
+}
+
+function departureDate(flight: Flight): string {
+  return new Date(flight.scheduledDeparture).toLocaleDateString('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    ...(flight.departureTimeZone ? { timeZone: flight.departureTimeZone } : {}),
   })
 }
 
@@ -87,6 +96,10 @@ function flightStatusToUi(status: FlightCateringStatus): UiStatus {
   }
 }
 
+function sortFlights(flights: Flight[]): Flight[] {
+  return [...flights].sort((a, b) => b.scheduledDeparture.localeCompare(a.scheduledDeparture) || a.id.localeCompare(b.id))
+}
+
 function uiStatus(flight: Flight, order: CateringOrder | null): UiStatus {
   // The catering order is only fetched for the selected flight, so it is
   // missing for every other row -- reading the status from it alone made
@@ -95,13 +108,17 @@ function uiStatus(flight: Flight, order: CateringOrder | null): UiStatus {
   // them, and prefer the fetched order when there is one: right after an
   // action it is the fresher of the two.
   const base = order
-    ? order.status === 'closed'
-      ? 'closed'
-      : order.status === 'loaded'
-        ? 'loaded'
-        : order.status === 'void'
-          ? 'void'
-          : 'order_ready'
+    ? order.status === 'open'
+      ? order.orderingOpen
+        ? 'ordering_open'
+        : 'no_order'
+      : order.status === 'closed'
+        ? 'closed'
+        : order.status === 'loaded'
+          ? 'loaded'
+          : order.status === 'void'
+            ? 'void'
+            : 'order_ready'
     : flight.status === 'open' && !flight.orderingOpen
       ? 'no_order'
       : flightStatusToUi(flight.status)
@@ -176,11 +193,18 @@ export function CateringOrdersPage() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Bumped whenever an action starts or ends, so a background poll that began before it cannot overwrite a fresher order.
+  const actionVersion = useRef(0)
+  useEffect(() => {
+    actionVersion.current += 1
+  }, [busy])
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [pageSize, setPageSize] = useState(8)
   const [searchText, setSearchText] = useState('')
   const [airportFilter, setAirportFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [dateFilter, setDateFilter] = useState('')
+  const [departureSort, setDepartureSort] = useState<'latest' | 'earliest'>('latest')
 
   function showToast(kind: 'success' | 'error', message: string) {
     if (kind === 'success') toast.success(message)
@@ -193,9 +217,10 @@ export function CateringOrdersPage() {
     Promise.all([api.orders.listCateringOrders(), api.stock.listWarehouses()])
       .then(async ([flightsData, warehousesData]) => {
         if (cancelled) return
-        setFlights(flightsData)
+        const sorted = sortFlights(flightsData)
+        setFlights(sorted)
         setWarehouses(warehousesData)
-        const initial = search.flightId != null ? (flightsData.find((f) => f.id === search.flightId) ?? flightsData[0]) : flightsData[0]
+        const initial = sorted.find((flight) => flight.id === search.flightId) ?? sorted[0]
         setSelectedId(initial?.id ?? null)
         if (initial) {
           const o = await api.orders.getCateringOrder(initial.id)
@@ -245,10 +270,49 @@ export function CateringOrdersPage() {
     }
   }, [selectedId, orders, api])
 
+  useEffect(() => {
+    let active = true
+    let request = 0
+    const update = () => {
+      const current = ++request
+      const version = actionVersion.current
+      void api.orders
+        .listCateringOrders()
+        .then((rows) => {
+          if (!active || current !== request) return
+          const sorted = sortFlights(rows)
+          setFlights(sorted)
+          setSelectedId((id) => (sorted.some((flight) => flight.id === id) ? id : (sorted[0]?.id ?? null)))
+        })
+        .catch(() => {
+          // Keep the loaded flight list if a background refresh fails.
+        })
+      if (selectedId) {
+        void api.orders
+          .getCateringOrder(selectedId)
+          .then((order) => {
+            if (active && current === request && version === actionVersion.current) setOrders((old) => ({ ...old, [selectedId]: order }))
+          })
+          .catch(() => {
+            // Keep the loaded order if a background refresh fails.
+          })
+      }
+    }
+    window.addEventListener('focus', update)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') update()
+    }, 30_000)
+    return () => {
+      active = false
+      window.removeEventListener('focus', update)
+      window.clearInterval(timer)
+    }
+  }, [selectedId, api])
+
   // Re-fetch the flight list (e.g. after a load/close that flips a chip).
   async function refreshFlights() {
     const data = await api.orders.listCateringOrders()
-    setFlights(data)
+    setFlights(sortFlights(data))
   }
 
   async function refreshSelectedOrder(): Promise<void> {
@@ -318,7 +382,8 @@ export function CateringOrdersPage() {
 
   const filteredFlights = useMemo(() => {
     const q = searchText.trim().toLowerCase()
-    return flights.filter((f) => {
+    const matches = flights.filter((f) => {
+      if (dateFilter && departureDate(f) !== dateFilter) return false
       if (airportFilter !== 'all' && f.departureAirport !== airportFilter) return false
       const o = orders[f.id] ?? null
       const ui = uiStatus(f, o)
@@ -329,7 +394,8 @@ export function CateringOrdersPage() {
       }
       return true
     })
-  }, [flights, orders, searchText, airportFilter, statusFilter])
+    return departureSort === 'earliest' ? matches.reverse() : matches
+  }, [flights, orders, searchText, airportFilter, statusFilter, dateFilter, departureSort])
 
   const visibleFlights = filteredFlights.slice(0, pageSize)
   const canShowMore = filteredFlights.length > pageSize
@@ -452,6 +518,35 @@ export function CateringOrdersPage() {
               </NativeSelect>
             </div>
 
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                Departure date
+                <Input
+                  type="date"
+                  className="min-w-0"
+                  value={dateFilter}
+                  onChange={(e) => {
+                    setDateFilter(e.target.value)
+                    setPageSize(8)
+                  }}
+                />
+              </label>
+              <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                Sort by departure
+                <NativeSelect
+                  className="w-full"
+                  value={departureSort}
+                  onChange={(e) => {
+                    setDepartureSort(e.target.value === 'earliest' ? 'earliest' : 'latest')
+                    setPageSize(8)
+                  }}
+                >
+                  <NativeSelectOption value="latest">Latest first</NativeSelectOption>
+                  <NativeSelectOption value="earliest">Earliest first</NativeSelectOption>
+                </NativeSelect>
+              </label>
+            </div>
+
             {loading ? (
               <div className="flex flex-col gap-2" aria-busy="true">
                 <Skeleton className="h-20 w-full" />
@@ -460,7 +555,12 @@ export function CateringOrdersPage() {
             ) : visibleFlights.length === 0 ? (
               <p className="m-0 py-6 text-center text-sm text-muted-foreground">No flights match these filters.</p>
             ) : (
-              <div className="flex flex-col gap-2">
+              <div
+                className="flex max-h-[min(30rem,55dvh)] flex-col gap-2 overflow-y-auto overscroll-contain p-1"
+                role="region"
+                aria-label="Flight results"
+                tabIndex={0}
+              >
                 {visibleFlights.map((f) => {
                   const o = orders[f.id] ?? null
                   const ui = uiStatus(f, o)
@@ -472,7 +572,7 @@ export function CateringOrdersPage() {
                       key={f.id}
                       type="button"
                       className={cn(
-                        'flex flex-col gap-1 rounded-lg border bg-card px-3 py-2.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                        'flex shrink-0 flex-col gap-1 rounded-lg border bg-card px-3 py-2.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50',
                         active && 'border-primary bg-accent ring-1 ring-primary',
                       )}
                       onClick={() => onSelectFlight(f.id)}
@@ -593,13 +693,35 @@ export function CateringOrdersPage() {
                   </Alert>
                 )}
 
-                {selectedStatus === 'ordering_open' && (
-                  <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                    <strong className="block text-foreground">No lines yet</strong>
-                    The catering order is generated automatically when ordering closes at{' '}
-                    {formatDateTime(selectedFlight.cutoffAt, selectedFlight.departureTimeZone)}. Refresh the page then.
-                  </div>
-                )}
+                {selectedOrder &&
+                  selectedOrder.confirmedPreorders &&
+                  (selectedStatus === 'ordering_open' || selectedStatus === 'order_ready') && (
+                    <section className="space-y-2" aria-label="Confirmed customer orders">
+                      <h3 className="text-sm font-semibold">Confirmed customer orders</h3>
+                      {selectedOrder.confirmedPreorders.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">No confirmed customer orders yet.</p>
+                      ) : (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Item</TableHead>
+                              <TableHead>Cabin</TableHead>
+                              <TableHead className="text-right">Ordered</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {selectedOrder.confirmedPreorders.map((item) => (
+                              <TableRow key={`${item.cabin}:${item.productId}`}>
+                                <TableCell>{item.productName}</TableCell>
+                                <TableCell>{cabinLabel(item.cabin)}</TableCell>
+                                <TableCell className="text-right tabular-nums">{formatQuantity(item.quantity)}</TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      )}
+                    </section>
+                  )}
 
                 {selectedStatus === 'not_loaded' && (
                   <Alert variant="destructive">
@@ -625,8 +747,9 @@ export function CateringOrdersPage() {
                   </Alert>
                 )}
 
-                {selectedOrder && selectedStatus !== 'ordering_open' && selectedStatus !== 'void' && (
+                {selectedOrder && selectedOrder.status !== 'open' && selectedStatus !== 'void' && (
                   <>
+                    <h3 className="text-sm font-semibold">Catering plan</h3>
                     <Table>
                       <TableHeader>
                         <TableRow>

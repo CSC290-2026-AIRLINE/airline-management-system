@@ -104,11 +104,12 @@ export function DecisionForm({
             Confirm that you compared the passport before you decide.
           </p>
         )}
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button type="button" variant="outline" onClick={() => submit('false_positive')}>
+        {/* Wraps by the card's own width, not the window's: the review column is narrow even on a wide screen. */}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" className="flex-1" onClick={() => submit('false_positive')}>
             Not the same person{!modal && ` · ${outcome === 'held' ? 'release hold' : 'clear flag'}`}
           </Button>
-          <Button type="button" variant="destructive" onClick={() => submit('confirmed')}>
+          <Button type="button" variant="destructive" className="flex-1" onClick={() => submit('confirmed')}>
             Same person{!modal && ' · confirm match'}
           </Button>
         </div>

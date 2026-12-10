@@ -97,7 +97,7 @@ export class ProductOrdersService {
     const productIds = menu.map((m) => m.productId)
     const products = productIds.length
       ? await this.db.product.findMany({
-          where: { id: { in: productIds }, deleted_at: null },
+          where: { id: { in: productIds }, deleted_at: null, is_active: true },
           include: { product_dietary: true },
         })
       : []
@@ -121,7 +121,12 @@ export class ProductOrdersService {
         hasTier = false
       }
     }
-    const pricing = { mealService: settings.mealService, includedPerPassenger: settings.includedPerPassenger, hasTier }
+    const pricing = {
+      mealService: settings.mealService,
+      includedPerPassenger: settings.includedPerPassenger,
+      snacksComplimentary: settings.snacksComplimentary,
+      hasTier,
+    }
     const customerPrice = (p: { id: string; category: string; price_amount: unknown; is_premium: boolean }) => {
       const basis = priceBasisFor(
         {
@@ -159,9 +164,9 @@ export class ProductOrdersService {
       bookingId: query.bookingId ?? null,
       cabin,
       settings,
+      catalogTime: now.toISOString(),
       cutoffAt: cutoff.toISOString(),
       orderWindowOpen: isOrderWindowOpen(now, cutoff),
-      // Prices are in F4's base currency (the doc: no currency column on product); the shop shows this code.
       currency: await this.cateringSettings.baseCurrency(),
       products: products.map((p) => {
         const available = availableByProduct.get(p.id) ?? 0
@@ -237,6 +242,7 @@ export class ProductOrdersService {
     const priced = priceOrder(pricingLines, {
       mealService: settings.mealService,
       includedPerPassenger: settings.includedPerPassenger,
+      snacksComplimentary: settings.snacksComplimentary,
       hasTier: tier !== 'none',
     })
 
@@ -310,6 +316,7 @@ export class ProductOrdersService {
           amount: priced.totalAmount,
           currency,
           customerId,
+          expiresAt,
         })
         // F5 refused the payment at once: nothing is stored (the transaction rolls back, so the reservation goes too).
         if (payment.status === 'failed') {
@@ -427,7 +434,10 @@ export class ProductOrdersService {
   // is left alone.
   async expireUnpaidOrders(now: Date): Promise<number> {
     const due = await this.db.product_order.findMany({
-      where: { status: 'pending_payment', expires_at: { lte: now } },
+      where: {
+        status: 'pending_payment',
+        expires_at: { lte: now },
+      },
       include: { product_order_line: { where: { deleted_at: null } } },
     })
     let expired = 0
@@ -566,7 +576,7 @@ export class ProductOrdersService {
   // The menu for a flight and cabin, resolved from the offering rows.
   async menuFor(flightId: string, routeId: string, cabin: F12Cabin): Promise<OfferingRow[]> {
     const rows = await this.db.product_offering.findMany({
-      where: { deleted_at: null, is_active: true },
+      where: { deleted_at: null },
     })
     const mapped: OfferingRow[] = (rows as unknown as OfferingDbRow[]).map((r) => ({
       id: r.id,
@@ -615,8 +625,8 @@ export class ProductOrdersService {
           product: line.productId,
         })
       }
-      if (product.category === 'snack' && !settings.snacksEnabled) {
-        throw new ApiErrorException('PRODUCT_NOT_OFFERED', 'Snacks are not offered in this cabin.', 409)
+      if ((product.category === 'snack' || product.category === 'beverage') && !settings.snacksEnabled) {
+        throw new ApiErrorException('PRODUCT_NOT_OFFERED', 'Snacks and drinks are not offered in this cabin.', 409)
       }
       if (product.category === 'duty_free' && !settings.dutyFreeEnabled) {
         throw new ApiErrorException('PRODUCT_NOT_OFFERED', 'Duty-free is not offered in this cabin.', 409)

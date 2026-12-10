@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { Card } from '../components/Card'
 import { FormField } from '../components/FormField'
+import { TIME_RE, TimeField } from '../components/TimeField'
 import { DateField } from '../components/DateField'
 import { ListState } from '../components/ListState'
 import { PageHeader } from '../components/PageHeader'
@@ -40,7 +41,12 @@ export function CongestionPage() {
   const overLimit = windows.rows.filter((w) => w.over_limit.length > 0)
 
   const ready =
-    form.airport !== '' && form.date !== '' && form.from !== '' && form.to !== '' && Number(form.limit) >= 1 && form.reason !== ''
+    form.airport !== '' &&
+    form.date !== '' &&
+    TIME_RE.test(form.from) &&
+    TIME_RE.test(form.to) &&
+    Number(form.limit) >= 1 &&
+    form.reason !== ''
 
   async function send(path: string, init: RequestInit) {
     const res = await fetchWithAuth(`${BASE}${path}`, init)
@@ -110,8 +116,8 @@ export function CongestionPage() {
                       ))}
                     </SelectField>
                     <DateField label="Date" value={form.date} onChange={(value) => setForm({ ...form, date: value })} />
-                    <FormField label="From" type="time" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
-                    <FormField label="To" type="time" value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} />
+                    <TimeField label="From" value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
+                    <TimeField label="To" value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} />
                     <FormField
                       label="Max movements per hour"
                       type="number"

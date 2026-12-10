@@ -602,3 +602,23 @@ describe('StaffLostReportService.cancel', () => {
     await expect(svc.cancel({ ...cancelInput, reportId: 'nope' })).rejects.toMatchObject({ code: 'REPORT_NOT_FOUND' })
   })
 })
+
+describe('StaffLostReportService.summary', () => {
+  it('counts the KPIs in the database over every case, with the Match review rule for pending matches', async () => {
+    const { svc, db } = makeSvc()
+    const lostCount = jest.fn().mockResolvedValueOnce(612).mockResolvedValueOnce(7).mockResolvedValueOnce(3)
+    const matchCount = jest.fn().mockResolvedValue(540)
+    Object.assign(db.lost_bag_report, { count: lostCount })
+    Object.assign(db, { bag_match: { count: matchCount } })
+
+    await expect(svc.summary()).resolves.toEqual({ openNoMatch: 612, matchesToReview: 540, delivering: 7, lost: 3 })
+
+    const reviewable = { status: { in: ['suggested', 'under_review'] }, found_bag: { status: 'held' } }
+    expect(lostCount).toHaveBeenNthCalledWith(1, {
+      where: { status: 'open', bag_match: { none: { OR: [{ status: 'confirmed' }, reviewable] } } },
+    })
+    expect(matchCount).toHaveBeenCalledWith({ where: { ...reviewable, lost_bag_report: { status: { in: ['open', 'lost'] } } } })
+    expect(lostCount).toHaveBeenNthCalledWith(2, { where: { status: 'delivering' } })
+    expect(lostCount).toHaveBeenNthCalledWith(3, { where: { status: 'lost' } })
+  })
+})

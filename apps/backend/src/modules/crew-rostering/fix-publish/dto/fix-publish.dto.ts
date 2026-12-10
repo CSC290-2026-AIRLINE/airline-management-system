@@ -4,7 +4,7 @@ import { Trim } from '@backend/modules/crew-rostering/dto/validation'
 
 /** `POST breaks/:breakId/swap`: who goes on the seat. */
 export class SwapDto {
-  @IsUUID('all', { message: 'replacementId must be a UUID' })
+  @IsUUID('loose', { message: 'replacementId must be a UUID' })
   replacementId!: string
 }
 
@@ -18,10 +18,10 @@ export class OverrideDto {
 
 /** `POST runs/:rosterRunId/sick-calls`: who comes off which leg, and why. */
 export class SickCallDto implements SickCallInput {
-  @IsUUID('all', { message: 'legId must be a UUID' })
+  @IsUUID('loose', { message: 'legId must be a UUID' })
   legId!: string
 
-  @IsUUID('all', { message: 'memberId must be a UUID' })
+  @IsUUID('loose', { message: 'memberId must be a UUID' })
   memberId!: string
 
   @Trim()

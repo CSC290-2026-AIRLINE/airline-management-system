@@ -86,6 +86,7 @@ export interface ProductOrderLine {
 }
 
 export interface ProductOrder {
+  paymentId?: string | null
   id: string
   bookingId: string
   flightId: string
@@ -108,7 +109,7 @@ export interface ProductOrder {
   // the order card's "Refund request RF-XXXX" notice.
   refundId: string | null
   totalAmount: number
-  currency: string // ISO 4217, e.g. "USD"
+  currency: string // ISO 4217, e.g. "THB"
   lines: ProductOrderLine[]
 }
 
@@ -161,6 +162,7 @@ export interface Product {
   // Replaces the price text when set (the no-pre-order choice on a
   // paid cabin is not "Free": nothing is served unless bought on board).
   priceLabel?: string
+  unavailableReason?: string
 }
 
 // Cabin's meal policy for a flight. Mirrors the `cabin_setting` row in
@@ -179,6 +181,7 @@ export interface CabinSetting {
   orderWindowHours: number
   premiumMealsAllowed: boolean
   snacksEnabled: boolean
+  snacksComplimentary?: boolean
   dutyFreeEnabled: boolean
 }
 

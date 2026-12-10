@@ -1,4 +1,4 @@
-import type { ApiError, BoardingPassView, CheckInView, SeatLock, SeatMap } from './types.ts'
+import type { ApiError, BoardingPassView, CheckInView, SeatConfirmView, SeatLock, SeatMap } from './types.ts'
 
 export interface CheckInApi {
   start(input: { pnr: string; lastName: string; firstName?: string }): Promise<CheckInView>
@@ -7,7 +7,8 @@ export interface CheckInApi {
   seatMap(flightId: string, checkInId?: string): Promise<SeatMap>
   holdSeat(flightId: string, input: { checkInId: string; seatCode: string }): Promise<SeatLock>
   releaseSeat(lockId: string): Promise<void>
-  confirmSeat(id: string, input: { lockId: string }): Promise<CheckInView>
+  /** A seat with a fee comes back with `pendingPayment` when the passenger pays it on the provider's page. */
+  confirmSeat(id: string, input: { lockId: string }): Promise<SeatConfirmView>
   declareBags(id: string, input: { declaredBags: number }): Promise<CheckInView>
   complete(id: string): Promise<BoardingPassView>
   boardingPass(id: string): Promise<BoardingPassView>
@@ -58,7 +59,7 @@ export function createHttpApi(fetchWithAuth: (path: string, init?: RequestInit) 
     releaseSeat: async (lockId) => {
       await request<void>(`/api/seat-locks/${lockId}`, { method: 'DELETE' })
     },
-    confirmSeat: (id, input) => request<CheckInView>(`/api/check-ins/${id}/seat`, put(input)),
+    confirmSeat: (id, input) => request<SeatConfirmView>(`/api/check-ins/${id}/seat`, put(input)),
     declareBags: (id, input) => request<CheckInView>(`/api/check-ins/${id}/baggage`, put(input)),
     complete: (id) => request<BoardingPassView>(`/api/check-ins/${id}/complete`, post()),
     boardingPass: (id) => request<BoardingPassView>(`/api/check-ins/${id}/boarding-pass`),

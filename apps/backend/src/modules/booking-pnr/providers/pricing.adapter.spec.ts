@@ -11,6 +11,7 @@ const NOW = new Date('2026-11-13T00:00:00.000Z')
 
 describe('PricingAdapter', () => {
   const create = jest.fn()
+  const price = jest.fn()
   const fee = jest.fn()
   const lookup = jest.fn()
   const checkPromo = jest.fn()
@@ -25,7 +26,7 @@ describe('PricingAdapter', () => {
   const clock = { now: () => NOW }
   const settings = { getBaseCurrency }
   const adapter = new PricingAdapter(
-    { create, fee } as never,
+    { create, price, fee } as never,
     { lookup } as never,
     { checkPromo, redeem } as never,
     db,
@@ -113,6 +114,33 @@ describe('PricingAdapter', () => {
       await adapter.quote({ flightId: 'flight-1', cabin: 'economy', fareClassId: 'class-1' })
 
       expect(create.mock.calls[0][0]).not.toHaveProperty('seat_type')
+    })
+  })
+
+  describe('price', () => {
+    it('asks Feature 4 for a price only, never a saved quote, and maps an unsaved answer to no quote id', async () => {
+      price.mockResolvedValue({
+        id: null,
+        fare_class_id: 'class-1',
+        currency: 'USD',
+        total_amount: 121.82,
+        fare_rule_snapshot: { refundable: true },
+        lines: [{ kind: 'base', label: 'Base fare', amount: 100 }],
+      })
+
+      const quote = await adapter.price({ flightId: 'flight-1', cabin: 'economy', fareClassId: 'class-1', seatType: 'standard' })
+
+      expect(create).not.toHaveBeenCalled()
+      expect(price).toHaveBeenCalledWith({ flight_id: 'flight-1', fare_class_id: 'class-1', seat_type: 'normal', promo_code: undefined })
+      expect(quote).toMatchObject({ fareQuoteId: null, fareClassId: 'class-1', currency: 'USD', pricePerPassenger: 121.82 })
+    })
+
+    it('translates a Feature 4 refusal like quote does', async () => {
+      price.mockRejectedValue(new ConflictException(pricingError(PricingErrorCode.FLIGHT_CANCELLED, 'This flight was cancelled')))
+
+      await expect(adapter.price({ flightId: 'flight-1', cabin: 'economy', fareClassId: 'class-1' })).rejects.toMatchObject({
+        code: 'FLIGHT_NOT_FOR_SALE',
+      })
     })
   })
 
@@ -375,12 +403,12 @@ describe('PricingAdapter', () => {
       expect(quote).toEqual({ currency: 'USD', fee: 10, refund: 90 })
     })
 
-    it('falls back to USD when the booking has no currency', async () => {
+    it('falls back to THB when the booking has no currency', async () => {
       findBooking.mockResolvedValue(null)
 
       const quote = await adapter.cancelQuote({ bookingId: 'booking-1' })
 
-      expect(quote).toEqual({ currency: 'USD', fee: 0, refund: 0 })
+      expect(quote).toEqual({ currency: 'THB', fee: 0, refund: 0 })
     })
   })
 })

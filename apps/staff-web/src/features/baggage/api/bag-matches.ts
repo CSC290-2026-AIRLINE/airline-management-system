@@ -66,7 +66,9 @@ export function useBagMatchApi() {
   const send = useBaggageSend()
 
   return {
-    list: () => send<BagMatch[]>('/api/staff/bag-matches'),
+    /** Every match, or only one case's (`reportId`), open ones first. */
+    list: (reportId?: string) => send<BagMatch[]>(`/api/staff/bag-matches${reportId ? `?reportId=${encodeURIComponent(reportId)}` : ''}`),
+    get: (id: string) => send<BagMatch>(`/api/staff/bag-matches/${id}`),
     link: (reportId: string, foundBagId: string) =>
       send<BagMatch>('/api/staff/bag-matches', { method: 'POST', body: JSON.stringify({ reportId, foundBagId }) }),
     confirm: (id: string, note: string) =>

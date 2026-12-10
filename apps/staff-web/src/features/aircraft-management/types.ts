@@ -43,6 +43,8 @@ export interface Aircraft {
   base_airport_code: string
   current_status: AircraftStatus
   aircraft_type?: AircraftTypeRef
+  /** Maintenance requests waiting for a confirm or reject. Only the list route sends it. */
+  pending_requests?: number
 }
 
 /** The aircraft as the detail, create and edit routes answer it, with the whole current status period. */

@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, Query, UseFilters, UseGuards } from '@nestjs/common'
-import type { BoardingPassView, CheckInView, SeatLock, SeatMap } from './api-types'
+import type { BoardingPassView, CheckInView, SeatConfirmView, SeatLock, SeatMap } from './api-types'
 import type { Actor } from './actor'
 import { BadIdFilter } from './bad-id.filter'
 import { CheckInService } from './checkin.service'
@@ -60,7 +60,7 @@ export class CheckInController {
   }
 
   @Put('check-ins/:id/seat')
-  async confirmSeat(@CurrentActor() actor: Actor | null, @Param('id') id: string, @Body() body: unknown): Promise<CheckInView> {
+  async confirmSeat(@CurrentActor() actor: Actor | null, @Param('id') id: string, @Body() body: unknown): Promise<SeatConfirmView> {
     return this.checkins.confirmSeat(requireActor(actor), id, { lockId: requireString(body, 'lockId', { max: 64 }) })
   }
 
