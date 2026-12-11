@@ -48,8 +48,8 @@ export class PromoCodeController {
   }
 }
 
-// Any signed-in caller: feature 3b or 5a counts a use when a booking is paid, and releases it on a refund or a failed
-// payment. Retrying either is safe.
+// Staff only. Feature 3b and 5a count a use when a booking is paid, and release it on a refund or a failed payment, by calling
+// PromoCodeService directly (not over HTTP). Retrying either is safe.
 @Controller('promo-codes')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
