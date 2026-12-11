@@ -26,6 +26,8 @@ describe('ApprovalService', () => {
   const db = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
     route: { findUnique: jest.fn() },
+    flight_setting: { findUnique: jest.fn() },
+    flight_pattern: { findUnique: jest.fn() },
     flight: { findUnique: jest.fn() },
     schedule_approval: { findMany: jest.fn(), findUnique: jest.fn() },
   }
@@ -52,6 +54,7 @@ describe('ApprovalService', () => {
     jest.resetAllMocks()
     db.$transaction.mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx))
     db.route.findUnique.mockResolvedValue(route())
+    db.flight_setting.findUnique.mockResolvedValue(null)
     db.schedule_approval.findUnique.mockResolvedValue({ id: ID, status: 'approved', schedule_approval_offer: [] })
     tx.schedule_approval.create.mockResolvedValue({ id: ID })
     tx.flight_setting.findMany.mockResolvedValue([]) // defaults: auto, no delay
@@ -60,6 +63,21 @@ describe('ApprovalService', () => {
   })
 
   describe('create', () => {
+    it('refuses a new flight whose number does not use the airline code', async () => {
+      db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+      await expect(service.create(request({ flight_number: 'SD232' }), STAFF)).rejects.toBeInstanceOf(BadRequestException)
+      expect(tx.schedule_approval.create).not.toHaveBeenCalled()
+    })
+
+    it("accepts a pattern's own number even when it predates the airline code", async () => {
+      db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+      db.flight_pattern.findUnique.mockResolvedValue({ flight_number: 'SD232' })
+
+      await service.create(request({ flight_number: 'SD232', pattern_id: 'p1' }), STAFF)
+
+      expect(tx.schedule_approval.create).toHaveBeenCalled()
+    })
+
     it('saves a pending request with the origin airport as approver, and the simulated approver approves it', async () => {
       const result = await service.create(request(), STAFF)
 

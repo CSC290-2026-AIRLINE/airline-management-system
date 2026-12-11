@@ -36,6 +36,14 @@ export interface LostReportCase {
   cancelReason: string | null
 }
 
+/** The Lost bag cases KPIs, counted by the server over every case (backend `LostReportSummary`). */
+export interface LostReportSummary {
+  openNoMatch: number
+  matchesToReview: number
+  delivering: number
+  lost: number
+}
+
 /** One recovery or delivery cost of a case. Money is a 2-decimal string in the finance base currency (baht). */
 export interface BagCost {
   id: string
@@ -104,6 +112,8 @@ export function useLostReportApi() {
 
   return {
     list: () => send<LostReportCase[]>('/api/staff/lost-reports'),
+    summary: () => send<LostReportSummary>('/api/staff/lost-reports/summary'),
+    get: (id: string) => send<LostReportCase>(`/api/staff/lost-reports/${id}`),
     listByTag: (tagNumber: string) => send<LostReportCase[]>(`/api/staff/lost-reports?tagNumber=${encodeURIComponent(tagNumber)}`),
     lookupBooking: (reference: string) => send<BookingLookup>(`/api/staff/lost-reports/bookings/${encodeURIComponent(reference)}`),
     create: (body: CreateLostReportBody) => send<LostReportCase>('/api/staff/lost-reports', { method: 'POST', body: JSON.stringify(body) }),

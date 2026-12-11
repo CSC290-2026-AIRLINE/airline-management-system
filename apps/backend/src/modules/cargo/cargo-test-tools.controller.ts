@@ -19,7 +19,7 @@ const TEST_AIRCRAFT_TYPE = {
   max_range_km: 6100,
   min_turnaround_minutes: 45,
   operating_cost_per_hour: 3500,
-  cost_currency: 'USD',
+  cost_currency: 'THB',
 }
 
 const TEST_TAIL = 'HS-TEST'
@@ -185,7 +185,7 @@ export class CargoTestToolsController {
             idempotency_key: `test-cargo-${booking.booking_ref}`,
             status: 'captured',
             provider: 'fake',
-            currency: 'USD',
+            currency: 'THB',
             amount_total: charge,
             voucher_amount: 0,
             card_amount: charge,

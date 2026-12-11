@@ -40,6 +40,8 @@ export type AircraftSummary = {
 export type AircraftListItem = Omit<AircraftSummary, 'current_status'> & {
   current_status: string
   aircraft_type: { id: string; code: string; model: string }
+  /** Maintenance requests (from BI) waiting for Fleet to confirm or reject. Only the fleet list (`findAll`) sends it. */
+  pending_requests?: number
 }
 
 export type StatusPeriodSummary = {
@@ -149,6 +151,7 @@ export class AircraftService {
           where: { deleted_at: null },
           orderBy: { start_date: 'desc' },
         },
+        _count: { select: { aircraft_maintenance: { where: { status: 'pending_approval', deleted_at: null } } } },
       },
       orderBy: { created_at: 'desc' },
     })
@@ -162,6 +165,7 @@ export class AircraftService {
       base_airport_code: item.base_airport_code,
       current_status: this.currentStatus(item.aircraft_status_period).status,
       aircraft_type: item.aircraft_type,
+      pending_requests: item._count.aircraft_maintenance,
     }))
 
     return filters.status ? items.filter((item) => item.current_status === filters.status) : items

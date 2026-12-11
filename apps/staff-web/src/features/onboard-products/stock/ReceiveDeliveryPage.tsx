@@ -32,7 +32,7 @@ import { ManageListDialog, type ManageListItem } from './ManageListDialog'
 const NEW_PRODUCT_SENTINEL = '__new__'
 
 function formatMoney(amount: number): string {
-  return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
+  return amount.toLocaleString('en-US', { style: 'currency', currency: 'THB' })
 }
 
 interface Row {
@@ -85,6 +85,8 @@ export function ReceiveDeliveryPage() {
   const [addingProductPrevious, setAddingProductPrevious] = useState<string>('')
   const [managingSuppliers, setManagingSuppliers] = useState(false)
   const [supplierManageBusy, setSupplierManageBusy] = useState(false)
+
+  const stockSearch = { airport: warehouses.find((warehouse) => warehouse.id === warehouseId)?.code ?? search.airport }
 
   function showToast(kind: 'success' | 'error', message: string) {
     if (kind === 'success') toast.success(message)
@@ -349,7 +351,7 @@ export function ReceiveDeliveryPage() {
   return (
     <div className="flex flex-col gap-6">
       <Button asChild variant="ghost" size="sm" className="-ml-2 self-start text-muted-foreground">
-        <Link to="/catering/stock">
+        <Link to="/catering/stock" search={stockSearch}>
           <ArrowLeft aria-hidden="true" />
           Back to Stock
         </Link>
@@ -435,7 +437,7 @@ export function ReceiveDeliveryPage() {
               <TableRow>
                 <TableHead>Product</TableHead>
                 <TableHead className="w-28 text-right">Quantity</TableHead>
-                <TableHead className="w-36 text-right">Unit cost (USD)</TableHead>
+                <TableHead className="w-36 text-right">Unit cost (THB)</TableHead>
                 <TableHead className="w-44">Expiry</TableHead>
                 <TableHead className="text-right">Line total</TableHead>
                 <TableHead className="w-24">
@@ -517,7 +519,12 @@ export function ReceiveDeliveryPage() {
             <span className="font-semibold text-foreground">{formatMoney(totals.total)}</span>
           </span>
           <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={() => void navigate({ to: '/catering/stock' })} disabled={submitting}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void navigate({ to: '/catering/stock', search: stockSearch })}
+              disabled={submitting}
+            >
               Cancel
             </Button>
             <Button type="button" onClick={() => void onSubmit()} disabled={submitting || validation.length > 0 || loading}>

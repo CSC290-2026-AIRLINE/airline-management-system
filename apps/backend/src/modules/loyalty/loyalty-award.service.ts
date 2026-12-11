@@ -12,6 +12,7 @@ import type {
   AwardAvailabilityDto,
   AwardCabinDto,
   AwardFlightDto,
+  AwardFlightPageDto,
   AwardRouteDto,
   AwardSearchDto,
   AwardSearchFlightDto,
@@ -81,7 +82,8 @@ export function awardCabins(rows: readonly InventoryRow[], seats: number, balanc
 /** Award seats per run of the return-to-cash job, so one run never locks every cabin at once. */
 const RETURN_BATCH = 200
 
-const FLIGHT_LIST_LIMIT = 200
+/** Award Release shows every flight in the date range, this many a page. */
+export const AWARD_PAGE_SIZE = 20
 
 const FLIGHT_SELECT = {
   id: true,
@@ -142,19 +144,28 @@ export class LoyaltyAwardService {
 
   // --- Staff: Award Release ----------------------------------------------------------------------------------
 
-  /** Flights departing between `from` and `to` that have seat inventory, earliest first. */
-  async listFlights(from?: Date, to?: Date): Promise<AwardFlightDto[]> {
+  /**
+   * Flights departing between `from` and `to` that have seat inventory, earliest first: all of them, 20 a page, with the
+   * total so the page can offer the next one.
+   */
+  async listFlights(from?: Date, to?: Date, page = 1): Promise<AwardFlightPageDto> {
     const now = this.clock.now()
-    const [rows, settings] = await Promise.all([
+    const where = {
+      dep_at: { gte: from ?? addDays(now, -1), lte: to ?? addDays(now, 90) },
+      seat_inventory: { some: {} },
+    } satisfies Prisma.flightWhereInput
+    const [total, rows, settings] = await Promise.all([
+      this.db.flight.count({ where }),
       this.db.flight.findMany({
-        where: { dep_at: { gte: from ?? addDays(now, -1), lte: to ?? addDays(now, 90) }, seat_inventory: { some: {} } },
-        orderBy: [{ dep_at: 'asc' }, { flight_number: 'asc' }],
-        take: FLIGHT_LIST_LIMIT,
+        where,
+        orderBy: [{ dep_at: 'asc' }, { flight_number: 'asc' }, { id: 'asc' }],
+        skip: (page - 1) * AWARD_PAGE_SIZE,
+        take: AWARD_PAGE_SIZE,
         select: FLIGHT_SELECT,
       }),
       this.data.settings(),
     ])
-    return rows.map((f) => this.toFlight(f, now, settings.awardCutoffHours))
+    return { flights: rows.map((f) => this.toFlight(f, now, settings.awardCutoffHours)), page, pageSize: AWARD_PAGE_SIZE, total }
   }
 
   /** `POST /staff/loyalty/awards`: the first release on a cabin. */

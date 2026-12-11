@@ -23,3 +23,8 @@ export function addDays(date: Date, days: number): Date {
 export function utcDateKey(date: Date): string {
   return date.toISOString().slice(0, 10)
 }
+
+// The airline's home calendar date (YYYY-MM-DD in Bangkok, UTC+7 with no DST), for screens a Bangkok desk reads as "today".
+export function bangkokDateKey(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(date)
+}

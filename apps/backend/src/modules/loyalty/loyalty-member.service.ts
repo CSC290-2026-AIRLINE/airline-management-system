@@ -64,11 +64,6 @@ export class LoyaltyMemberService {
       ON CONFLICT (customer_id) DO NOTHING`
   }
 
-  /** POST /loyalty/members. Kept for old clients: every customer is already a member, so it returns their summary. */
-  async join(userId: string): Promise<MemberSummaryDto> {
-    return this.me(userId)
-  }
-
   /** GET /loyalty/members/me. A customer with no member row yet is enrolled on the spot. */
   async me(userId: string): Promise<MemberSummaryDto> {
     return this.data.summary(await this.memberFor(userId), this.clock.now())

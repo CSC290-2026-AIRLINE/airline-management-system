@@ -1,9 +1,10 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
-import { Logger } from '@nestjs/common'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { BadRequestException, Logger } from '@nestjs/common'
 import type {
   AuthoriseResult,
   CaptureRequest,
   CaptureResult,
+  CheckoutLine,
   CheckoutRequest,
   CheckoutSession,
   PaymentGateway,
@@ -106,6 +107,34 @@ export class StripePaymentGateway implements PaymentGateway {
   }
 
   async createCheckout(request: CheckoutRequest): Promise<CheckoutSession> {
+    const minorTotal = toMinorUnits(request.amount, request.currency)
+    const buildItems = (items: CheckoutLine[], itemised: boolean) =>
+      items.map((item) => ({
+        quantity: item.quantity,
+        price_data: {
+          currency: request.currency.toLowerCase(),
+          unit_amount: toMinorUnits(item.unitAmount, request.currency),
+          product_data: {
+            name: item.name,
+            ...(itemised && item.quantity > 1
+              ? {
+                  description:
+                    new Intl.NumberFormat('en', { style: 'currency', currency: request.currency }).format(item.unitAmount) + ' each',
+                }
+              : {}),
+          },
+        },
+      }))
+    const sumOf = (items: ReturnType<typeof buildItems>) =>
+      items.reduce((sum, item) => sum + item.quantity * item.price_data.unit_amount, 0)
+    // Free lines (complimentary snacks, included meals) are not sent: Stripe rejects zero-amount line items.
+    const itemisedLines = (request.lines ?? []).filter((line) => line.unitAmount > 0 && line.quantity > 0)
+    let lineItems = buildItems(itemisedLines, true)
+    // If the itemised lines do not add up to the card amount (e.g. part of the payment is not on the card), charge
+    // the card amount as a single line instead of failing the checkout.
+    if (!lineItems.length || sumOf(lineItems) !== minorTotal) {
+      lineItems = buildItems([{ name: request.description, quantity: 1, unitAmount: request.amount }], false)
+    }
     const body = {
       mode: 'payment',
       client_reference_id: request.payment_id,
@@ -114,18 +143,23 @@ export class StripePaymentGateway implements PaymentGateway {
       expires_at: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
       metadata: { payment_id: request.payment_id },
       payment_intent_data: { capture_method: 'manual', metadata: { payment_id: request.payment_id } },
-      line_items: [
-        {
-          quantity: 1,
-          price_data: {
-            currency: request.currency.toLowerCase(),
-            unit_amount: toMinorUnits(request.amount, request.currency),
-            product_data: { name: request.description },
-          },
-        },
-      ],
+      line_items: lineItems,
     }
-    const session = await this.call('POST', '/checkout/sessions', body, `session:${request.payment_id}:${request.attempt_no}`)
+    let session: StripeObject
+    try {
+      // Stripe pins an idempotency key to the parameters it first saw, and a failed try does not advance attempt_no. The
+      // body (with its expiry time) is part of the key, so a repeat of the same request is deduplicated and a changed one is not.
+      const bodyHash = createHash('sha256').update(formEncode(body).join('&')).digest('hex').slice(0, 16)
+      session = await this.call('POST', '/checkout/sessions', body, `session:${request.payment_id}:${request.attempt_no}:${bodyHash}`)
+    } catch (error) {
+      // Stripe will not charge below its per-currency minimum. Tell the customer rather than answering 500.
+      if (error instanceof StripeApiError && error.code === 'amount_too_small') {
+        throw new BadRequestException(
+          `This order is below the minimum card payment (${error.message.match(/at least (\S+ \w+)/)?.[1] ?? 'the minimum'}). Add more items to pay by card.`,
+        )
+      }
+      throw error
+    }
     return { session_id: String(session.id), url: String(session.url), intent_id: str(session.payment_intent) }
   }
 

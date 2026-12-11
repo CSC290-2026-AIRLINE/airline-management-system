@@ -64,6 +64,7 @@ export interface PaymentRequest {
   currency: string
   // null for an on-board sale, which has no customer.
   customerId: string | null
+  expiresAt?: Date
 }
 
 export interface PaymentStartResult {

@@ -342,7 +342,7 @@ const AIRCRAFT_TYPES = [
     max_range_km: 6100,
     min_turnaround_minutes: 50,
     operating_cost_per_hour: 4500,
-    cost_currency: 'USD',
+    cost_currency: 'THB',
   },
   {
     code: 'ATR72',
@@ -354,7 +354,7 @@ const AIRCRAFT_TYPES = [
     max_range_km: 1500,
     min_turnaround_minutes: 35,
     operating_cost_per_hour: 1800,
-    cost_currency: 'USD',
+    cost_currency: 'THB',
   },
   {
     code: 'A321NEO',
@@ -366,7 +366,7 @@ const AIRCRAFT_TYPES = [
     max_range_km: 7400,
     min_turnaround_minutes: 50,
     operating_cost_per_hour: 5200,
-    cost_currency: 'USD',
+    cost_currency: 'THB',
   },
   {
     code: 'B777',
@@ -378,7 +378,7 @@ const AIRCRAFT_TYPES = [
     max_range_km: 13650,
     min_turnaround_minutes: 75,
     operating_cost_per_hour: 11800,
-    cost_currency: 'USD',
+    cost_currency: 'THB',
   },
 ]
 
@@ -4538,7 +4538,7 @@ async function seedFeature10Baggage(
   }
 
   // Bag deliveries (in_transit to hotel, delivered via airport_pickup)
-  await prisma.bag_delivery.upsert({
+  const hiroshiDelivery = await prisma.bag_delivery.upsert({
     where: { report_id: sid('r10', 1) },
     update: {},
     create: {
@@ -4558,6 +4558,59 @@ async function seedFeature10Baggage(
       status: 'delivered',
       delivered_at: utcDateTime(-2, 9),
     },
+  })
+
+  // Audit rows the passenger timeline reads for LB-2026-000001: the match confirmation and the hotel choice.
+  // The timeline only shows location events recorded after the confirmation, so record it just before the first one.
+  const firstHiroshiLocation = await prisma.bag_location_event.findFirst({
+    where: { found_bag_id: sid('f10', 1) },
+    orderBy: { created_at: 'asc' },
+    select: { created_at: true },
+  })
+  const hiroshiAuditRecordedAt = new Date((firstHiroshiLocation?.created_at ?? new Date()).getTime() - 60_000)
+  await prisma.audit_log.createMany({
+    data: [
+      {
+        id: sid('a10', 1),
+        occurred_at: utcDateTime(-2, 7, 45),
+        recorded_at: hiroshiAuditRecordedAt,
+        actor_type: 'staff',
+        actor_id: staffByRole.get('baggage')!.userId,
+        actor_role: 'baggage',
+        source_feature: '10',
+        action: 'status_change',
+        entity_type: 'bag_match',
+        entity_id: sid('m10', 1),
+        summary: `Match confirmed for lost bag report ${sid('r10', 1)}`,
+        reason: 'Tag 0999800003 and Rimowa black suitcase confirmed with passenger.',
+        before: { status: 'suggested' },
+        after: { status: 'confirmed', reportId: sid('r10', 1), foundBagId: sid('f10', 1), staffId: baggageStaffId },
+        is_sensitive: false,
+      },
+      {
+        id: sid('a10', 2),
+        occurred_at: utcDateTime(-2, 8, 30),
+        recorded_at: new Date(hiroshiAuditRecordedAt.getTime() + 1_000),
+        actor_type: 'customer',
+        actor_id: hiroshi.userId,
+        source_feature: '10',
+        action: 'update',
+        entity_type: 'bag_delivery',
+        entity_id: hiroshiDelivery.id,
+        summary: 'Delivery choice recorded by passenger for lost bag case LB-2026-000001',
+        before: { deliveryType: null, pickupAirport: null, status: 'waiting_choice' },
+        after: {
+          deliveryType: 'hotel',
+          pickupAirport: null,
+          status: 'preparing',
+          chosenBy: 'passenger',
+          customerId: hiroshi.customerId,
+          reportId: sid('r10', 1),
+        },
+        is_sensitive: false,
+      },
+    ],
+    skipDuplicates: true,
   })
 
   // Bag costs (linked 1:1 to F4 expense rows of category 'other')
@@ -4597,6 +4650,15 @@ async function seedFeature10Baggage(
     update: {},
     create: { report_id: sid('r10', 1), expense_id: bagExpenseId2, kind: 'forwarding' },
   })
+
+  // The reports above use fixed case numbers, so move the case sequence past them or new cases would reuse one.
+  // Never moves the sequence backwards, so re-seeding a used database is safe.
+  await prisma.$executeRaw`
+    SELECT setval('lost_bag_case_seq', GREATEST(
+      (SELECT COALESCE(max(right(case_number, 6)::int), 1) FROM lost_bag_report),
+      (SELECT last_value FROM lost_bag_case_seq)
+    ))
+  `
 
   return { lostReportIdForF13: sid('r10', 4) }
 }
@@ -6816,6 +6878,12 @@ async function seedFeature11Loyalty(
       create: { flight_id: ar.flight.id, cabin: ar.cabin, miles_cost: ar.miles_cost, released_by_staff_id: loyaltyStaffId },
     })
   }
+  // A cabin's award seats and its miles price are one release (F11 writes both together). The flight seeds set award_limit
+  // on every cabin, so give the seats of cabins without a release back to cash sale: miles cannot buy them anyway.
+  await prisma.seat_inventory.updateMany({
+    where: { award_limit: { gt: 0 }, award_held_count: 0, award_sold_count: 0, loyalty_award_release: { is: null } },
+    data: { award_limit: 0 },
+  })
 
   // Loyalty members (MUST start with miles_balance = 0; ledger trigger updates miles_balance!)
   const memberSpecs = [
@@ -6860,7 +6928,7 @@ async function seedFeature11Loyalty(
   // Append-only loyalty_transaction ledger (check existing count per member for idempotency)
   const arunMemberId = memberByKey.get('arun')!
   if ((await prisma.loyalty_transaction.count({ where: { member_id: arunMemberId } })) === 0) {
-    const adjTx = await prisma.loyalty_transaction.create({
+    await prisma.loyalty_transaction.create({
       data: {
         id: sid('b11', 1),
         member_id: arunMemberId,
@@ -6899,13 +6967,26 @@ async function seedFeature11Loyalty(
         occurred_at: utcDateTime(-4, 6),
       },
     })
-    // Small expiry example referencing an older balance portion
+    // Small expiry example: an older credit that ran out yesterday, expired in full. An expire row takes all that is left of
+    // one credit, so it must not point at the welcome credit above, which the expiry job will expire on its own date.
+    const oldTx = await prisma.loyalty_transaction.create({
+      data: {
+        member_id: arunMemberId,
+        type: 'adjust',
+        miles: 1200,
+        expires_at: utcDate(-1),
+        reason: 'Goodwill credit',
+        audit_log_id: loyaltyAdjustAuditId,
+        created_by_staff_id: loyaltyStaffId,
+        occurred_at: utcDateTime(-500, 3),
+      },
+    })
     await prisma.loyalty_transaction.create({
       data: {
         member_id: arunMemberId,
         type: 'expire',
         miles: -1200,
-        expired_transaction_id: adjTx.id,
+        expired_transaction_id: oldTx.id,
         occurred_at: utcDateTime(-1, 0),
       },
     })
@@ -8038,7 +8119,7 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
         max_range_km: 6300,
         min_turnaround_minutes: 30,
         operating_cost_per_hour: 4500,
-        cost_currency: 'USD',
+        cost_currency: 'THB',
       },
     }))
   ).id
@@ -8056,7 +8137,7 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
         max_range_km: 14000,
         min_turnaround_minutes: 60,
         operating_cost_per_hour: 12000,
-        cost_currency: 'USD',
+        cost_currency: 'THB',
       },
     }))
   ).id
@@ -8487,6 +8568,7 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
         order_window_hours: 48,
         premium_meals_allowed: true,
         snacks_enabled: true,
+        snacks_complimentary: false,
         duty_free_enabled: true,
         onboard_buffer_percent: 10,
       },
@@ -8504,6 +8586,7 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
         order_window_hours: 48,
         premium_meals_allowed: true,
         snacks_enabled: true,
+        snacks_complimentary: false,
         duty_free_enabled: true,
         onboard_buffer_percent: 10,
       },
@@ -9122,8 +9205,8 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
   // payment_id must be a UUID. Build a deterministic one from the
   // product_id so the upsert stays idempotent.
   for (const s of [
-    { flight_id: IDS.flight.F401, product_id: IDS.product.P012, qty: 2, price: '78.00', total: '156.00', currency: 'USD' },
-    { flight_id: IDS.flight.F401, product_id: IDS.product.P011, qty: 5, price: '4.00', total: '20.00', currency: 'USD' },
+    { flight_id: IDS.flight.F401, product_id: IDS.product.P012, qty: 2, price: '78.00', total: '156.00', currency: 'THB' },
+    { flight_id: IDS.flight.F401, product_id: IDS.product.P011, qty: 5, price: '4.00', total: '20.00', currency: 'THB' },
   ]) {
     const paymentId = `00000000-0000-0000-0000-f4010000${s.product_id.slice(-4)}`
     // product_sale.payment_id is a foreign key to F5's payment table, so the payment row has to exist first.

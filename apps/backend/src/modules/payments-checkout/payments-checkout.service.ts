@@ -69,7 +69,7 @@ const MIN_HOLD_MINUTES = 3
 export const RECONCILE_AFTER_MS = 2 * 60 * 1000
 
 /** The base currency every payment is started in. TODO(F5a): read it from a `payment_setting` row. */
-const BASE_CURRENCY = 'USD'
+const BASE_CURRENCY = 'THB'
 
 /** The default number of rows a list endpoint returns. */
 const DEFAULT_LIMIT = 50
@@ -555,12 +555,14 @@ export class PaymentsCheckoutService {
       if (url) return { payment_id: payment.id, checkout_url: url }
     }
 
+    const lines = payment.source_feature === 12 ? await this.repo.findOnboardCheckoutLines?.(payment.id) : undefined
     await this.endOpenSession(payment)
     const session = await this.gateway.createCheckout({
+      ...(lines?.length ? { lines } : {}),
       payment_id: payment.id,
       amount: payment.card_amount,
       currency: payment.currency,
-      description: `Booking ${payment.purchase_ref}`,
+      description: payment.source_feature === 12 ? 'Onboard products' : `Booking ${payment.purchase_ref}`,
       success_url: urls.success_url,
       cancel_url: urls.cancel_url,
       attempt_no: payment.attempts.length + 1,
@@ -909,6 +911,32 @@ export class PaymentsCheckoutService {
     payment.last_error = reason
     payment.updated_at = now
     return this.repo.update(payment)
+  }
+
+  async startOnboardCheckout(userId: string, paymentId: string, result: string): Promise<{ checkout_url: string }> {
+    const payment = await this.requirePayment(paymentId)
+    const customerId = await this.repo.resolveCustomerId(userId)
+    if (!customerId || payment.payer_customer_id !== customerId || payment.source_feature !== 12) {
+      throw new NotFoundException('Onboard payment not found')
+    }
+    if (payment.status !== 'created') return { checkout_url: result }
+    if (this.usesHostedCheckout()) {
+      return this.startCheckout(
+        userId,
+        paymentId,
+        { success_url: `${result}&outcome=paid`, cancel_url: `${result}&outcome=cancelled` },
+        { reuseOpen: true },
+      )
+    }
+    if (payment.provider !== this.gateway.name) {
+      throw new ConflictException(paymentFailure(PaymentErrorCode.PAYMENT_NOT_PAYABLE, 'Payment provider has changed'))
+    }
+    if (this.clock.now() > payment.expires_at) {
+      await this.expireIfPastDeadline(paymentId)
+    } else {
+      await this.settleWithSeller(payment.id)
+    }
+    return { checkout_url: result }
   }
 
   /** True when the provider serves its own payment page (Stripe), false when it approves on the spot (the fake one). */

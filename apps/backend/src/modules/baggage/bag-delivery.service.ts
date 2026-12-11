@@ -47,6 +47,8 @@ const MISMATCH_LABELS: Record<OwnershipMismatch, string> = {
 
 export interface DeliveryFilter {
   status?: DeliveryStatus
+  /** The delivery of one case (there is at most one). */
+  reportId?: string
 }
 
 /** How the passenger wants the bag back. */
@@ -249,13 +251,26 @@ export class BagDeliveryService {
   ) {}
 
   async list(filter: DeliveryFilter = {}): Promise<BagDelivery[]> {
-    const rows = await this.db.bag_delivery.findMany({
-      where: filter.status ? { status: filter.status } : {},
-      include: DELIVERY_INCLUDE,
-      // The newest rows; deliveryOrder then puts the ones to act on first.
-      orderBy: [{ updated_at: 'desc' }, { id: 'asc' }],
-      take: MAX_LIST_ROWS,
-    })
+    const reportId = filter.reportId?.trim()
+    if (reportId && !UUID_PATTERN.test(reportId)) return []
+
+    const find = (status: Prisma.bag_deliveryWhereInput['status'], take: number) =>
+      this.db.bag_delivery.findMany({
+        where: { ...(reportId ? { report_id: reportId } : {}), ...(status ? { status } : {}) },
+        include: DELIVERY_INCLUDE,
+        orderBy: [{ updated_at: 'desc' }, { id: 'asc' }],
+        take,
+      })
+    let rows: Awaited<ReturnType<typeof find>>
+    if (filter.status) {
+      rows = await find(filter.status, MAX_LIST_ROWS)
+    } else {
+      // The list is capped, so deliveries still to act on take the cap first and delivered ones fill what is left: a bag
+      // waiting to be sent must not drop out behind newer delivered rows. deliveryOrder then puts the ones to act on first.
+      const active = await find({ not: 'delivered' }, MAX_LIST_ROWS)
+      const delivered = active.length < MAX_LIST_ROWS ? await find('delivered', MAX_LIST_ROWS - active.length) : []
+      rows = [...active, ...delivered]
+    }
 
     return rows.map(toBagDelivery).sort(deliveryOrder)
   }

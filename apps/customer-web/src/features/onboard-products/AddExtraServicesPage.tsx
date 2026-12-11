@@ -26,7 +26,15 @@ import { Button } from '@customer-web/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@customer-web/components/ui/card'
 import { Skeleton } from '@customer-web/components/ui/skeleton'
 import { useAppAuth } from '../../auth/AuthProvider'
-import { fetchBooking, fetchProductOrdersForBooking, fetchShop, placeOrder, reportPayment } from './api'
+import {
+  cancelProductOrder,
+  fetchBooking,
+  fetchProductOrdersForBooking,
+  fetchShop,
+  openOrderCheckout,
+  placeOrder,
+  reportPayment,
+} from './api'
 import { CabinInfoStrip } from './CabinInfoStrip'
 import { CategoryTabs } from './CategoryTabs'
 import { CountdownBanner } from './CountdownBanner'
@@ -54,6 +62,7 @@ type CatalogState =
       products: Product[]
       setting: CabinSetting
       cutoffAt: string
+      clockOffsetMs?: number
       orderWindowOpen: boolean
       currency: string
     }
@@ -75,24 +84,20 @@ function tabLabel(tab: Tab): string {
   return 'Duty-free'
 }
 
-function tabSubtitle(tab: Tab, mealService: CabinSetting['mealService'] | null): string {
+function tabSubtitle(tab: Tab, setting: CabinSetting | null): string {
+  const mealService = setting?.mealService
   if (tab === 'meals') {
     if (mealService === 'paid') {
       return 'Tap a meal for the selected passenger. Meals are charged in this cabin; tier members get a regular meal free. Premium meals are always charged. Passengers who order nothing can buy a meal on board.'
     }
     return 'Tap a meal for the selected passenger. The included meal is free, and so is a regular meal for tier members. Premium meals are always charged. Passengers who choose nothing get the default meal at no charge.'
   }
-  if (tab === 'snacks') return 'Served in your cabin. Charged at full price, tier or not.'
+  if (tab === 'snacks') {
+    if (!setting?.snacksEnabled) return 'Snacks and drinks are unavailable in this cabin.'
+    return setting.snacksComplimentary ? 'Complimentary in this cabin.' : 'Available for purchase in this cabin.'
+  }
+  if (setting && !setting.dutyFreeEnabled) return 'Duty-free is unavailable in this cabin.'
   return 'Order ahead and collect on board. Alcohol is for adults only and ID is checked at collection.'
-}
-
-function useNow(intervalMs: number = 60_000): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), intervalMs)
-    return () => clearInterval(id)
-  }, [intervalMs])
-  return now
 }
 
 function cartFor(cart: NonNullable<Props['cart']>, somchaiId: string): Cart {
@@ -167,12 +172,12 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
   const [catalogState, setCatalogState] = useState<CatalogState>({ kind: 'idle' })
   const [isPlacingOrder, setIsPlacingOrder] = useState(false)
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null)
+  const [checkoutPaymentId, setCheckoutPaymentId] = useState<string | null>(null)
   const [isResolvingF5, setIsResolvingF5] = useState(false)
   const [paymentFailed, setPaymentFailed] = useState(false)
   const [orderConfirmed, setOrderConfirmed] = useState(false)
   const [confirmedOrderId, setConfirmedOrderId] = useState<string | null>(null)
   const [alert, setAlert] = useState<string | null>(null)
-  const now = useNow()
   const cartSeededRef = useRef(false)
 
   useEffect(() => {
@@ -222,22 +227,33 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
     if (!selectedFlightId || !readyBooking) return
     const flight = readyBooking.flights.find((f) => f.id === selectedFlightId)
     if (!flight) return
-    let cancelled = false
-    fetchShop(readyBooking, selectedFlightId, flight.cabinClass, fetchWithAuth)
-      .then(({ products, setting, cutoffAt, orderWindowOpen, currency }) => {
-        if (cancelled) return
-        setCatalogState({ kind: 'ready', flightId: selectedFlightId, products, setting, cutoffAt, orderWindowOpen, currency })
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return
-        setCatalogState({
-          kind: 'error',
-          flightId: selectedFlightId,
-          error: e instanceof Error ? e.message : 'Failed to load catalog',
+    let request = 0
+    const refreshCatalog = () => {
+      const currentRequest = ++request
+      fetchShop(readyBooking, flight.id, flight.cabinClass, fetchWithAuth)
+        .then(({ products, setting, cutoffAt, orderWindowOpen, currency, clockOffsetMs }) => {
+          if (request !== currentRequest) return
+          setCatalogState({ kind: 'ready', flightId: flight.id, products, setting, cutoffAt, orderWindowOpen, currency, clockOffsetMs })
         })
-      })
+        .catch((error: unknown) => {
+          if (request !== currentRequest) return
+          setCatalogState({
+            kind: 'error',
+            flightId: flight.id,
+            error: error instanceof Error ? error.message : 'Failed to load catalog',
+          })
+        })
+    }
+
+    refreshCatalog()
+    window.addEventListener('focus', refreshCatalog)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshCatalog()
+    }, 60_000)
     return () => {
-      cancelled = true
+      request++
+      window.removeEventListener('focus', refreshCatalog)
+      window.clearInterval(timer)
     }
   }, [selectedFlightId, readyBooking, fetchWithAuth])
 
@@ -283,7 +299,14 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
   const shop = catalogState.kind === 'ready' && catalogState.flightId === selectedFlightId ? catalogState : null
   const cutoffAt =
     shop?.cutoffAt || (selectedFlight ? (selectedFlight.cutoffAt ?? defaultCutoffFor(selectedFlight.scheduledDeparture)) : null)
-  const isOpen = shop ? shop.orderWindowOpen && (!cutoffAt || new Date(cutoffAt).getTime() > now) : false
+  // The server's answer is only refreshed now and then, so also close the window live against the server's clock.
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 5_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const pastCutoff = Boolean(shop?.cutoffAt) && nowMs + (shop?.clockOffsetMs ?? 0) >= new Date(shop?.cutoffAt ?? 0).getTime()
+  const isOpen = Boolean(shop?.setting.preorderEnabled && shop.orderWindowOpen && !pastCutoff)
 
   const catalog: { kind: 'loading' | 'error' | 'ready'; products: Product[]; setting: CabinSetting | null; error: string | null } =
     catalogState.kind === 'ready' && catalogState.flightId === selectedFlightId
@@ -296,21 +319,26 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
 
   // Meals already ordered on this flight (active orders only), by passenger.
   const orderedMeals: Record<string, string> = {}
+  const orderedMealIds: Record<string, string> = {}
   for (const order of existingOrders) {
     if (order.flightId !== selectedFlightId) continue
     if (order.status !== 'confirmed' && order.status !== 'pending_payment') continue
     for (const line of order.lines) {
-      if (line.category === 'meal' && line.passengerId) orderedMeals[line.passengerId] = line.productName
+      if (line.category === 'meal' && line.passengerId) {
+        orderedMeals[line.passengerId] = line.productName
+        orderedMealIds[line.passengerId] = line.productId
+      }
     }
   }
   const selectedHasMeal = selectedPassengerId != null && orderedMeals[selectedPassengerId] != null
 
-  const selectedMealProductId = useMemo(() => {
+  const selectedMealProductId = (() => {
     if (!selectedPassengerId) return null
-    const lines = cart[selectedPassengerId] ?? []
-    const mealLine = lines.find((l) => l.category === 'meal')
+    // A meal already ordered shows as the ticked choice (the list is locked in that case).
+    if (orderedMealIds[selectedPassengerId]) return orderedMealIds[selectedPassengerId]
+    const mealLine = (cart[selectedPassengerId] ?? []).find((l) => l.category === 'meal')
     return mealLine ? mealLine.productId : DEFAULT_MEAL_PRODUCT_ID
-  }, [selectedPassengerId, cart])
+  })()
 
   const quantities = useMemo(() => {
     const m = new Map<string, number>()
@@ -366,7 +394,7 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
   function handleAddOne(productId: string) {
     if (!selectedPassengerId || catalog.kind !== 'ready') return
     const product = catalog.products.find((p) => p.id === productId)
-    if (!product || product.category === 'meal') return
+    if (!product || product.category === 'meal' || product.unavailableReason || !isOpen) return
     const existing = cart[selectedPassengerId] ?? []
     const found = existing.find((l) => l.productId === productId)
     if (found) {
@@ -435,10 +463,50 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
         return
       }
       setPendingOrderId(placed.id)
+      if (placed.paymentId) {
+        setCheckoutPaymentId(placed.paymentId)
+        await openOrderCheckout(placed.paymentId, fetchWithAuth)
+      }
     } catch (e: unknown) {
       setAlert(e instanceof Error ? e.message : 'Failed to place order')
     } finally {
       setIsPlacingOrder(false)
+    }
+  }
+
+  const resumablePayment = existingOrders.find(
+    (order) => order.flightId === selectedFlightId && order.status === 'pending_payment' && order.paymentId,
+  )
+  const paymentToContinue = checkoutPaymentId ?? resumablePayment?.paymentId ?? null
+
+  // An unpaid order from an earlier try holds stock and is what "Continue to payment" pays, so the cart is locked while
+  // it exists. Cancelling it releases the stock and lets the cart be changed and placed as a new order.
+  const [isCancellingPending, setIsCancellingPending] = useState(false)
+  async function cancelPendingOrder() {
+    if (!resumablePayment) return
+    setIsCancellingPending(true)
+    setAlert(null)
+    try {
+      const cancelled = await cancelProductOrder(resumablePayment.id, fetchWithAuth, readyBooking)
+      setExistingOrders((orders) => orders.map((o) => (o.id === cancelled.id ? cancelled : o)))
+      setCheckoutPaymentId(null)
+    } catch (error) {
+      setAlert(error instanceof Error ? error.message : 'Could not cancel the pending order')
+    } finally {
+      setIsCancellingPending(false)
+    }
+  }
+
+  async function continuePayment() {
+    if (!paymentToContinue) return
+    setIsResolvingF5(true)
+    setAlert(null)
+    try {
+      await openOrderCheckout(paymentToContinue, fetchWithAuth)
+    } catch (error) {
+      setAlert(error instanceof Error ? error.message : 'Could not open checkout')
+    } finally {
+      setIsResolvingF5(false)
     }
   }
 
@@ -447,7 +515,7 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
     setIsResolvingF5(true)
     setAlert(null)
     try {
-      await reportPayment(pendingOrderId, 'paid', fetchWithAuth)
+      await reportPayment(pendingOrderId, 'paid')
       setPendingOrderId(null)
       setOrderConfirmed(true)
       setConfirmedOrderId(pendingOrderId)
@@ -464,7 +532,7 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
     setIsResolvingF5(true)
     setAlert(null)
     try {
-      await reportPayment(pendingOrderId, 'failed', fetchWithAuth)
+      await reportPayment(pendingOrderId, 'failed')
       setPendingOrderId(null)
       setPaymentFailed(true)
     } catch (e: unknown) {
@@ -541,6 +609,8 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
       <CountdownBanner
         cutoffAt={cutoffAt}
         isOpen={isOpen}
+        clockOffsetMs={shop?.clockOffsetMs}
+        preorderEnabled={shop?.setting.preorderEnabled}
         windowHours={shop?.setting.orderWindowHours ?? null}
         timeZone={selectedFlight?.departureTimeZone}
       />
@@ -565,7 +635,7 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
               <CardTitle>
                 {tabLabel(activeTab)} for {selectedPassenger?.firstName ?? ''}
               </CardTitle>
-              <CardDescription>{tabSubtitle(activeTab, catalog.setting?.mealService ?? null)}</CardDescription>
+              <CardDescription>{tabSubtitle(activeTab, catalog.setting)}</CardDescription>
             </CardHeader>
 
             {catalog.kind === 'loading' ? (
@@ -579,19 +649,38 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
                   <AlertDescription className="col-start-2">{catalog.error}</AlertDescription>
                 </Alert>
               </div>
+            ) : products.length === 0 ? (
+              <p className="px-6 pb-5 text-sm text-muted-foreground">No {tabLabel(activeTab).toLowerCase()} offered on this flight.</p>
             ) : (
-              <ProductList
-                products={products}
-                selectedMealProductId={selectedMealProductId}
-                quantities={quantities}
-                currency={shop?.currency ?? 'USD'}
-                onSelectMeal={handleSelectMeal}
-                onAddOne={handleAddOne}
-                onRemoveOne={handleRemoveOne}
-                disabled={
-                  !isOpen || pendingOrderId !== null || paymentFailed || orderConfirmed || (activeTab === 'meals' && selectedHasMeal)
-                }
-              />
+              <>
+                {activeTab === 'meals' && selectedHasMeal && selectedPassengerId ? (
+                  <div className="px-6">
+                    <Alert role="status">
+                      <AlertDescription className="col-start-2">
+                        {selectedPassenger?.firstName ?? 'This passenger'} already ordered {orderedMeals[selectedPassengerId]} for this
+                        flight. Cancel that order to choose a different meal.
+                      </AlertDescription>
+                    </Alert>
+                  </div>
+                ) : null}
+                <ProductList
+                  products={products}
+                  selectedMealProductId={selectedMealProductId}
+                  quantities={quantities}
+                  currency={shop?.currency ?? 'THB'}
+                  onSelectMeal={handleSelectMeal}
+                  onAddOne={handleAddOne}
+                  onRemoveOne={handleRemoveOne}
+                  disabled={
+                    !isOpen ||
+                    pendingOrderId !== null ||
+                    resumablePayment != null ||
+                    paymentFailed ||
+                    orderConfirmed ||
+                    (activeTab === 'meals' && selectedHasMeal)
+                  }
+                />
+              </>
             )}
           </Card>
         </div>
@@ -603,11 +692,14 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
             flightDestinationCode={selectedFlight.destination.code}
             cart={cart}
             passengers={booking.passengers}
-            currency={shop?.currency ?? 'USD'}
+            currency={shop?.currency ?? 'THB'}
             canPlaceOrder={canPlaceOrder && !paymentFailed && !orderConfirmed}
             isPlacingOrder={isPlacingOrder}
             isResolvingF5={isResolvingF5}
-            pendingOrderId={pendingOrderId}
+            pendingOrderId={pendingOrderId ?? resumablePayment?.id ?? null}
+            onContinuePayment={paymentToContinue ? continuePayment : undefined}
+            onCancelPending={resumablePayment ? cancelPendingOrder : undefined}
+            isCancellingPending={isCancellingPending}
             paymentFailed={paymentFailed}
             orderConfirmed={orderConfirmed}
             confirmedOrderId={confirmedOrderId}
