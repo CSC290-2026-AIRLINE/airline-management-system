@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Put, Post, Query, UsePipes } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UsePipes } from '@nestjs/common'
+import { PricingStaffGuard } from '../pricing.guard'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { BaggageChargeQueryDto } from './dto/baggage-charge-query.dto'
@@ -9,6 +10,7 @@ import { BaggageRateService } from './baggage-rate.service'
 import { pricingValidationPipe } from '../pricing.pipes'
 
 @Controller('staff/overweight-baggage-rates')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class BaggageRateController {
   constructor(private readonly baggageRateService: BaggageRateService) {}
