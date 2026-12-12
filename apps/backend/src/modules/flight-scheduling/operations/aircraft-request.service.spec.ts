@@ -59,7 +59,13 @@ describe('AircraftRequestService', () => {
   let current = flight()
   const db = {
     $transaction: jest.fn((fn: (tx: object) => unknown) => fn({})),
-    flight: { findUnique: jest.fn(() => Promise.resolve(current)), findMany: jest.fn(() => Promise.resolve([current])) },
+    flight: { findUnique: jest.fn(() => Promise.resolve(current)), findMany: jest.fn(() => Promise.resolve([current])), count: jest.fn() },
+    flight_setting: { findUnique: jest.fn(() => Promise.resolve(null)) },
+    route: {
+      findUnique: jest.fn(() =>
+        Promise.resolve({ is_active: true, ...flight().route, airport_route_originToairport: { timezone: 'Asia/Bangkok' } }),
+      ),
+    },
   }
   const feasibility = { checkAircraftFeasibility: jest.fn() }
   const operations = {
@@ -73,6 +79,7 @@ describe('AircraftRequestService', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     current = flight()
+    db.flight.count.mockResolvedValue(0)
     clock.now.mockReturnValue(NOW)
     feasibility.checkAircraftFeasibility.mockResolvedValue({ status: 'feasible', violations: [], pending: [] })
     store = new MemoryStore()
@@ -131,6 +138,29 @@ describe('AircraftRequestService', () => {
   it('refuses to offer the aircraft the flight already has', async () => {
     const { id } = await request()
     await expect(service.respond(id, { answer: 'offer', aircraft_id: OLD }, STAFF)).rejects.toThrow(UnprocessableEntityException)
+  })
+
+  const newFlight = () =>
+    service.create(
+      {
+        new_flight: { route_id: 'r', flight_number: 'XX901', service_date: flight().service_date, dep_at: DEP, arr_at: flight().arr_at },
+        reason: [],
+      },
+      STAFF,
+    )
+
+  it('refuses a new-flight request for a number and date that already have a flight', async () => {
+    db.flight.count.mockResolvedValue(1)
+    await expect(newFlight()).rejects.toThrow('flight XX901 already exists on 2026-12-10')
+    expect(store.rows).toHaveLength(0)
+  })
+
+  it('runs the gates again when a new-flight offer is accepted', async () => {
+    const { id } = await newFlight()
+    await offer(id)
+    feasibility.checkAircraftFeasibility.mockResolvedValue({ status: 'not_feasible', violations: [], pending: [] })
+    await expect(service.accept(id, STAFF)).rejects.toThrow(ConflictException)
+    expect(store.rows[0].status).toBe('offered')
   })
 
   it('requires an aircraft to offer and a note to reject', () => {

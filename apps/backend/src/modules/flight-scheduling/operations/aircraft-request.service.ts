@@ -139,6 +139,8 @@ export class AircraftRequestService {
   async accept(id: string, actorId: string) {
     const row = await this.openRequest(id, ['offered'])
     if (row.purpose === 'new_flight') {
+      // Saved flights may have changed since the offer. Confirm runs the gates once more, under the aircraft lock.
+      await this.assertCanFly(row, row.offered_aircraft_id!)
       await this.change(row, { status: 'accepted' })
     } else {
       await this.operations.run(
@@ -221,6 +223,8 @@ export class AircraftRequestService {
     const localDate = formatLocal(input.dep_at, route.airport_route_originToairport.timezone).slice(0, 10)
     if (localDate !== input.service_date.toISOString().slice(0, 10))
       throw new UnprocessableEntityException(`service_date must be ${localDate}, the departure's local date at ${route.origin}`)
+    if (await this.db.flight.count({ where: { flight_number: input.flight_number, service_date: input.service_date } }))
+      throw new ConflictException(`flight ${input.flight_number} already exists on ${localDate}`)
     return { ...input, purpose: 'new_flight', flight_id: null, flight_aircraft_id: null }
   }
 

@@ -238,9 +238,20 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
   // An accepted request outlives the preview: put its aircraft on the same flight again and rerun the gates.
   async function fillAccepted(previewed: Row[]) {
     if (!CONNECTED.aircraftRequests) return
-    const res = await fetchWithAuth(`${BASE}/aircraft-requests?status=accepted&limit=100`)
-    if (!res.ok) return say(await errorMessage(res))
-    const { data } = (await res.json()) as { data: AircraftRequestRow[] }
+    const data: AircraftRequestRow[] = []
+    // A failure here is only reported: it must not throw away the preview.
+    try {
+      let cursor: string | null = null
+      do {
+        const res: Response = await fetchWithAuth(`${BASE}/aircraft-requests?status=accepted&limit=100${cursor ? `&cursor=${cursor}` : ''}`)
+        if (!res.ok) return say(await errorMessage(res))
+        const page = (await res.json()) as { data: AircraftRequestRow[]; nextCursor: string | null }
+        data.push(...page.data)
+        cursor = page.nextCursor
+      } while (cursor)
+    } catch (e) {
+      return say(e instanceof Error ? e.message : String(e))
+    }
     const filled = previewed.flatMap((r) => {
       const found = r.skipped ? undefined : acceptedFor(data, r)
       return found?.offered_aircraft_id ? [{ ...r, aircraft: found.offered_aircraft_id }] : []

@@ -75,7 +75,6 @@ import { StaffActorService } from './operations/staff-actor.service'
     { provide: FLIGHT_CLOCK, useClass: InterimMachineClock },
     { provide: AUDIT_SINK, useClass: AuditServiceSink },
     { provide: SCHEDULE_APPROVALS, useClass: DbScheduleApprovals },
-    // The aircraft_request table does not exist yet, so the endpoints answer 502.
     { provide: AIRCRAFT_REQUESTS, useClass: DbAircraftRequestStore },
     AircraftRequestService,
     FlightEventWriter,
