@@ -34,6 +34,7 @@ import {
   BAGGAGE_ITEMS,
   PRICING_ITEMS,
   BI_ITEM,
+  REPORTS_ITEM,
   type NavItem,
 } from '../nav-items'
 
@@ -332,6 +333,7 @@ export function AppSidebar({ roleName, onSignOut, expandedGroup }: { roleName: s
           ))}
           <NavGroup label="Reports" defaultOpen={groupIsOpen('Reports')}>
             <LinkedItem item={BI_ITEM} pathname={pathname} indent />
+            <LinkedItem item={REPORTS_ITEM} pathname={pathname} indent />
           </NavGroup>
         </ScrollArea>
       </SidebarContent>

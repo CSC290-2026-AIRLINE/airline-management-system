@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react'
-import { AdminSidebar } from './AdminSidebar'
 import { FeatureErrorBoundary } from './components/FeatureErrorBoundary'
 import { ReportsSkeleton, ReportsStatusPill } from './components/OverviewStates'
 import { QaLogsPanel } from './QaLogsPanel'
@@ -56,8 +55,6 @@ export function ReportsAnalyticsPage() {
 
   return (
     <div className="raPage">
-      <AdminSidebar />
-
       <main className="raMain">
         <h1 className="raPageTitle">Reports &amp; Analytics</h1>
         <p className="raPageDescription">{activeTab.description}</p>

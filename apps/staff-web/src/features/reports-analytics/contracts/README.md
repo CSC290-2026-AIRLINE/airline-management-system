@@ -1,10 +1,10 @@
 # Reports & Analytics — API contract (F16)
 
-The frontend for this feature lives in `apps/customer-web/src/features/reports-analytics/` and talks to four
+The frontend for this feature lives in `apps/staff-web/src/features/reports-analytics/` and talks to four
 endpoints under `/api/reports/*`. This document is the contract between the frontend and the backend team.
 
 Everything here assumes the caller already sends `Authorization: Bearer <accessToken>` — the frontend wraps that
-for you via `useAppAuth().fetchWithAuth` (`apps/customer-web/src/auth/AuthProvider.tsx`).
+for you via `useAppAuth().fetchWithAuth` (`apps/staff-web/src/auth/AuthProvider.tsx`).
 
 ---
 

@@ -1,6 +1,7 @@
 import {
   Accessibility,
   CalendarClock,
+  Bot,
   ChartColumn,
   Globe,
   Gauge,
@@ -59,6 +60,8 @@ export type NavRoute =
   | '/payments/my-pay'
   // Feature 14 (Business intelligence).
   | '/bi'
+  // Feature 16 (IoT robot reports).
+  | '/reports'
 
 /** Sidebar contents, shared by the live sidebar and the Role access "Preview as user". `code` is the registered screen code. */
 export interface NavItem {
@@ -71,6 +74,9 @@ export interface NavItem {
 
 /** Feature 14: the Business intelligence page (`/bi`), with its own tabs for each report. */
 export const BI_ITEM: NavItem = { label: 'Business intelligence', icon: ChartColumn, to: '/bi', activePrefix: '/bi' }
+
+/** Feature 16: the airport robot's usage reports (`/reports`), under the screen code `f16.reports`. */
+export const REPORTS_ITEM: NavItem = { label: 'Robot reports', icon: Bot, to: '/reports', activePrefix: '/reports' }
 
 export const GROUPS: { label: string; items: NavItem[] }[] = [
   // Only screens with a page behind them are listed. A team adds its group here when its routes exist.

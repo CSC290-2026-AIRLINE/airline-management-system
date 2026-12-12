@@ -1,4 +1,4 @@
-import { useAppAuth } from '@customer-web/auth/AuthProvider'
+import { useAppAuth } from '@staff-web/auth/AuthProvider'
 
 /**
  * Build a single auth-wrapped fetch for the current render. `fetchWithAuth` from AuthProvider is not memoised, so
