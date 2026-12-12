@@ -26,7 +26,8 @@ export class SettingsService {
   // One key from PUT flight-settings/:key, with the value in `{ value }`. A numeric key also takes its number as text.
   updateOne(key: string, body: unknown) {
     if (!SETTING_KEYS.includes(key)) throw new NotFoundException(`unknown setting ${key}`)
-    const raw = isObject(body) ? body.value : undefined
+    if (!isObject(body)) throw new BadRequestException('body must be a JSON object')
+    const raw = body.value
     const numeric = key === 'holding_limit_minutes' || key === 'approval_response_delay_minutes'
     const value = numeric && typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw
     return this.update({ [key]: value })

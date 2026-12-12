@@ -75,6 +75,10 @@ describe('SettingsService', () => {
     )
   })
 
+  it.each([[], null, 'text'])('refuses %j for one key with 400 because it is not a JSON object', (body) => {
+    expect(() => service.updateOne('approval_mode', body)).toThrow(BadRequestException)
+  })
+
   it('refuses an unknown key with 404 and a missing or bad value with 422', async () => {
     await expect(Promise.resolve().then(() => service.updateOne('colour', { value: 'red' }))).rejects.toBeInstanceOf(NotFoundException)
     await expect(service.updateOne('approval_mode', {})).rejects.toBeInstanceOf(UnprocessableEntityException)
