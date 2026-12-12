@@ -12,7 +12,18 @@ export type LinkTo = ComponentProps<typeof Link>['to']
  * The menu search box at the top of the sidebar. Ctrl/Cmd+K focuses it from anywhere, Escape clears it, and Enter opens the
  * first match.
  */
-export function SidebarSearchInput({ value, onChange, first }: { value: string; onChange: (value: string) => void; first?: NavEntry }) {
+export function SidebarSearchInput({
+  value,
+  onChange,
+  first,
+  onPick,
+}: {
+  value: string
+  onChange: (value: string) => void
+  first?: NavEntry
+  /** Called after Enter opens `first`, so the sidebar can clear the search and show where it landed. */
+  onPick: (entry: NavEntry) => void
+}) {
   const inputRef = useRef<HTMLInputElement>(null)
   const navigate = useNavigate()
 
@@ -49,7 +60,7 @@ export function SidebarSearchInput({ value, onChange, first }: { value: string; 
               } else if (event.key === 'Enter' && first) {
                 event.preventDefault()
                 void navigate({ to: first.to as LinkTo, search: first.search as never })
-                onChange('')
+                onPick(first)
               }
             }}
             placeholder="Search menu…"

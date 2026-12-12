@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { ChevronRight, LogOut } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@staff-web/components/ui/collapsible'
@@ -67,12 +67,26 @@ function NavGroup({
   )
 }
 
+/** Identifies a sidebar link, so the sidebar can scroll to it. */
+const navKey = (entry: NavEntry) => `${entry.to}:${entry.label}`
+
 /** One sidebar link, used for the groups and for the search matches alike. */
-function NavLinkItem({ entry, pathname, indent }: { entry: NavEntry; pathname: string; indent: boolean }) {
+function NavLinkItem({
+  entry,
+  pathname,
+  indent,
+  onPick,
+}: {
+  entry: NavEntry
+  pathname: string
+  indent: boolean
+  /** Called when the link is clicked; the search uses it to put the sidebar back on the page it opened. */
+  onPick?: (entry: NavEntry) => void
+}) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={entry.isActive(pathname)} tooltip={entry.label} className={indent ? 'pl-4' : undefined}>
-        <Link to={entry.to as LinkTo} search={entry.search as never}>
+        <Link to={entry.to as LinkTo} search={entry.search as never} data-nav-key={navKey(entry)} onClick={() => onPick?.(entry)}>
           <entry.icon />
           <span>{entry.label}</span>
         </Link>
@@ -82,7 +96,7 @@ function NavLinkItem({ entry, pathname, indent }: { entry: NavEntry; pathname: s
 }
 
 /** The matches in the sidebar's own style: a lone match is just its item, several sit under their (open) group header. */
-function SearchResults({ entries, pathname }: { entries: NavEntry[]; pathname: string }) {
+function SearchResults({ entries, pathname, onPick }: { entries: NavEntry[]; pathname: string; onPick: (entry: NavEntry) => void }) {
   if (entries.length === 0) {
     return (
       <p role="status" className="px-4 py-3 text-sm text-sidebar-foreground/70">
@@ -99,7 +113,7 @@ function SearchResults({ entries, pathname }: { entries: NavEntry[]; pathname: s
         <SidebarGroup className="py-1">
           <SidebarGroupContent>
             <SidebarMenu>
-              <NavLinkItem entry={entries[0]} pathname={pathname} indent={false} />
+              <NavLinkItem entry={entries[0]} pathname={pathname} indent={false} onPick={onPick} />
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -107,7 +121,7 @@ function SearchResults({ entries, pathname }: { entries: NavEntry[]; pathname: s
         groupEntries(entries).map(({ group, items }) => (
           <NavGroup key={group} label={group} persist={false}>
             {items.map((entry) => (
-              <NavLinkItem key={`${entry.to}:${entry.label}`} entry={entry} pathname={pathname} indent />
+              <NavLinkItem key={navKey(entry)} entry={entry} pathname={pathname} indent onPick={onPick} />
             ))}
           </NavGroup>
         ))
@@ -137,6 +151,21 @@ export function AppSidebar({ roleName, onSignOut, expandedGroup }: { roleName: s
   // The icon rail has no room for the box, so a half-typed search must not keep hiding the groups there.
   const searching = query.trim() !== '' && (isMobile || state === 'expanded')
   const matches = searching ? searchEntries(visible, query) : []
+  // The link a search just opened. Its group is remounted open (`n` changes its key, and the saved state says open), then
+  // the sidebar scrolls to it, so the menu lands on the page you picked.
+  const [reveal, setReveal] = useState<{ group: string; key: string; n: number } | null>(null)
+  const pick = (entry: NavEntry) => {
+    writeOpen(groupKey(entry.group), true)
+    setQuery('')
+    setReveal((previous) => ({ group: entry.group, key: navKey(entry), n: (previous?.n ?? 0) + 1 }))
+  }
+  useEffect(() => {
+    if (!reveal) return
+    const frame = requestAnimationFrame(() => {
+      document.querySelector(`[data-nav-key="${CSS.escape(reveal.key)}"]`)?.scrollIntoView({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [reveal])
 
   return (
     <Sidebar collapsible="icon">
@@ -162,7 +191,7 @@ export function AppSidebar({ roleName, onSignOut, expandedGroup }: { roleName: s
           <SidebarTrigger aria-label="Collapse sidebar" className="ml-auto hidden md:inline-flex group-data-[collapsible=icon]:hidden" />
         </div>
         <p className="px-2 text-xs text-[#b7c1d1] uppercase group-data-[collapsible=icon]:hidden">Admin workspace</p>
-        <SidebarSearchInput value={query} onChange={setQuery} first={matches[0]} />
+        <SidebarSearchInput value={query} onChange={setQuery} first={matches[0]} onPick={pick} />
       </SidebarHeader>
 
       <SidebarContent className="relative gap-0 overflow-hidden">
@@ -172,13 +201,13 @@ export function AppSidebar({ roleName, onSignOut, expandedGroup }: { roleName: s
           type="scroll"
           className="min-h-0 flex-1 [&_[data-slot=scroll-area-scrollbar]]:w-1.5 [&_[data-slot=scroll-area-thumb]]:bg-sidebar-foreground/30 [&_[data-slot=scroll-area-viewport]>div]:block!"
         >
-          {searching && <SearchResults entries={matches} pathname={pathname} />}
+          {searching && <SearchResults entries={matches} pathname={pathname} onPick={pick} />}
           {/* Hidden, not unmounted, while searching, so each group keeps its open or closed state. */}
           <div hidden={searching}>
             {groupEntries(visible).map(({ group, items }) => (
-              <NavGroup key={group} label={group} defaultOpen={groupIsOpen(group)}>
+              <NavGroup key={`${group}:${reveal?.group === group ? reveal.n : 0}`} label={group} defaultOpen={groupIsOpen(group)}>
                 {items.map((entry) => (
-                  <NavLinkItem key={`${entry.to}:${entry.label}`} entry={entry} pathname={pathname} indent />
+                  <NavLinkItem key={navKey(entry)} entry={entry} pathname={pathname} indent />
                 ))}
               </NavGroup>
             ))}
