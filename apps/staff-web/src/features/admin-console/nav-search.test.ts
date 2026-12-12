@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { groupEntries, isUnder, searchEntries } from './nav-search.ts'
+
+const entries = [
+  { group: 'Crew & Rostering', label: 'Roster runs' },
+  { group: 'Crew & Rostering', label: 'Crew' },
+  { group: 'Payments & Refunds', label: 'Refund Queue' },
+  { group: 'Payments & Refunds', label: 'Payment Lookup' },
+  { group: 'Loyalty Programme', label: 'Member Lookup' },
+  { group: 'Flight Scheduling', label: 'Schedule board' },
+]
+
+const labels = (query: string) => searchEntries(entries, query).map((e) => e.label)
+
+describe('searchEntries', () => {
+  it('returns everything in sidebar order for a blank query', () => {
+    assert.deepEqual(
+      labels('  '),
+      entries.map((e) => e.label),
+    )
+  })
+
+  it('ignores case and punctuation', () => {
+    assert.deepEqual(labels('LOOKUP'), ['Payment Lookup', 'Member Lookup'])
+    assert.deepEqual(labels('schedule-board'), ['Schedule board'])
+  })
+
+  it('ranks the start of a label above its group name', () => {
+    assert.deepEqual(labels('crew'), ['Crew', 'Roster runs'])
+    assert.deepEqual(labels('pay'), ['Payment Lookup', 'Refund Queue'])
+  })
+
+  it('needs every word, in any order', () => {
+    assert.deepEqual(labels('lookup pay'), ['Payment Lookup'])
+    assert.deepEqual(labels('pay lookup'), ['Payment Lookup'])
+  })
+
+  it('forgives a small typo in a longer word', () => {
+    assert.deepEqual(labels('refnd'), ['Refund Queue'])
+    assert.deepEqual(labels('pament'), ['Payment Lookup'])
+  })
+
+  it('is not set off by one or two letters in the middle of a word', () => {
+    assert.deepEqual(labels('ay'), [])
+    assert.deepEqual(labels('ue'), [])
+  })
+
+  it('matches a single letter only at the start of a label word, never a group', () => {
+    assert.deepEqual(labels('p'), ['Payment Lookup'])
+  })
+
+  it('returns nothing when no entry matches', () => {
+    assert.deepEqual(labels('zzz'), [])
+  })
+
+  it('keeps sidebar order between equal matches', () => {
+    assert.deepEqual(labels('r'), ['Roster runs', 'Refund Queue'])
+  })
+})
+
+describe('groupEntries', () => {
+  it('orders groups by their best match and keeps rank inside each', () => {
+    const ranked = searchEntries(entries, 'lookup')
+    assert.deepEqual(
+      groupEntries(ranked).map((g) => [g.group, g.items.map((e) => e.label)]),
+      [
+        ['Payments & Refunds', ['Payment Lookup']],
+        ['Loyalty Programme', ['Member Lookup']],
+      ],
+    )
+  })
+})
+
+describe('isUnder', () => {
+  it('matches the path itself and pages beneath it, not lookalike prefixes', () => {
+    assert.equal(isUnder('/aircraft', '/aircraft'), true)
+    assert.equal(isUnder('/aircraft/42', '/aircraft'), true)
+    assert.equal(isUnder('/aircraft-types', '/aircraft'), false)
+  })
+})
