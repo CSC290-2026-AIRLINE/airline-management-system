@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { DataSource } from './dataSource'
 
 /** One page of a list, as the reports endpoints return it. */
 export interface PagedPage<TItem> {
@@ -12,9 +11,8 @@ export interface PagedPage<TItem> {
 
 export interface PagedListState<TItem, TPage extends PagedPage<TItem> = PagedPage<TItem>> {
   loading: boolean
-  /** Set when the API call failed. The list still renders — from the fixture — and shows this in the status pill. */
+  /** Set when the API call failed; the list is then empty. */
   error: string | null
-  source: DataSource
   items: TItem[]
   /** How many rows match the query, not just the ones on screen. */
   total: number
@@ -41,28 +39,23 @@ interface UsePagedListOptions<TItem, TPage extends PagedPage<TItem>> {
   limit: number
   /** Fetches one page from the API. */
   load: (cursor: string | null) => Promise<TPage>
-  /** Serves one page when the API is unreachable. */
-  fallback: (cursor: string | null) => TPage
 }
 
 /**
  * A list of rows that is read one page at a time, the way the reports endpoints serve them.
  *
  * The cursor of every page the user walked through is kept per query, so changing a filter starts a fresh list and
- * going back to a filter returns to the page it was on. Until the backend endpoints exist, a failed request falls
- * back to the design's own rows — with `source: 'fixture'` so the UI can say so out loud.
+ * going back to a filter returns to the page it was on. A failed request leaves the list empty and sets `error`.
  */
 export function usePagedList<TItem, TPage extends PagedPage<TItem> = PagedPage<TItem>>({
   queryKey,
   limit,
   load,
-  fallback,
 }: UsePagedListOptions<TItem, TPage>): PagedListState<TItem, TPage> {
   const [stacks, setStacks] = useState<Record<string, (string | null)[]>>({})
-  const [state, setState] = useState<{ loading: boolean; error: string | null; source: DataSource; page: TPage | null }>({
+  const [state, setState] = useState<{ loading: boolean; error: string | null; page: TPage | null }>({
     loading: true,
     error: null,
-    source: 'api',
     page: null,
   })
 
@@ -80,15 +73,10 @@ export function usePagedList<TItem, TPage extends PagedPage<TItem> = PagedPage<T
       try {
         const loaded = await load(cursor)
         if (cancelled) return
-        setState({ loading: false, error: null, source: 'api', page: loaded })
+        setState({ loading: false, error: null, page: loaded })
       } catch (e: unknown) {
         if (cancelled) return
-        setState({
-          loading: false,
-          error: e instanceof Error ? e.message : String(e),
-          source: 'fixture',
-          page: fallback(cursor),
-        })
+        setState({ loading: false, error: e instanceof Error ? e.message : String(e), page: null })
       }
     })()
     return () => {
@@ -122,7 +110,6 @@ export function usePagedList<TItem, TPage extends PagedPage<TItem> = PagedPage<T
   return {
     loading: state.loading,
     error: state.error,
-    source: state.source,
     items: state.page?.items ?? [],
     total: state.page?.total ?? 0,
     raw: state.page,

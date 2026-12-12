@@ -1,16 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useGetReportOverview, useListReportSessions } from '../api/reports'
-import { fixtureOverview, fixtureSessions } from '../fixtures'
 import type { ReportOverview, ReportPeriod, ReportSession } from '../types'
-import type { DataSource } from './dataSource'
-
-export type { DataSource }
-
 export interface ReportsOverviewState {
   loading: boolean
-  /** Set when the API call failed. The screen still renders — from the fixture — and shows this in the status pill. */
+  /** Set when the API call failed; there is then nothing to show. */
   error: string | null
-  source: DataSource
   overview: ReportOverview | null
   sessions: ReportSession[]
   /** How many sessions exist in total, not just the rows on screen. */
@@ -24,8 +18,7 @@ const EMPTY_SESSIONS: ReportSession[] = []
 /**
  * Loads the overview (stat cards + sessions-per-day series) and the session list for one reporting period.
  *
- * Until the backend endpoints exist, a failed request falls back to the design's own figures so the screen
- * still looks like the Figma frame — with `source: 'fixture'` so the UI can say so out loud.
+ * A failed request sets `error` and leaves nothing to show, so the screen can say so and offer a retry.
  */
 export function useReportsOverview(period: ReportPeriod): ReportsOverviewState {
   const getReportOverview = useGetReportOverview()
@@ -34,11 +27,10 @@ export function useReportsOverview(period: ReportPeriod): ReportsOverviewState {
   const [state, setState] = useState<{
     loading: boolean
     error: string | null
-    source: DataSource
     overview: ReportOverview | null
     sessions: ReportSession[]
     totalSessions: number
-  }>({ loading: true, error: null, source: 'api', overview: null, sessions: EMPTY_SESSIONS, totalSessions: 0 })
+  }>({ loading: true, error: null, overview: null, sessions: EMPTY_SESSIONS, totalSessions: 0 })
 
   /** Bumped by `reload()` so Retry refetches in place instead of reloading the whole page. */
   const [reloadKey, setReloadKey] = useState(0)
@@ -53,21 +45,18 @@ export function useReportsOverview(period: ReportPeriod): ReportsOverviewState {
         setState({
           loading: false,
           error: null,
-          source: 'api',
           overview,
           sessions: page.items,
           totalSessions: page.total,
         })
       } catch (e: unknown) {
         if (cancelled) return
-        const fallback = fixtureSessions()
         setState({
           loading: false,
           error: e instanceof Error ? e.message : String(e),
-          source: 'fixture',
-          overview: fixtureOverview(period),
-          sessions: fallback.items,
-          totalSessions: fallback.total,
+          overview: null,
+          sessions: EMPTY_SESSIONS,
+          totalSessions: 0,
         })
       }
     })()

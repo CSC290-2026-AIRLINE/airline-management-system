@@ -1,5 +1,4 @@
 import { useListReportSessions } from '../api/reports'
-import { fixtureSessionHistory } from '../fixtures'
 import type { ReportSession, ReportSessionPage, ReportSessionQuery } from '../types'
 import { usePagedList, type PagedListState } from './usePagedList'
 
@@ -13,6 +12,5 @@ export function useSessionHistory(query: ReportSessionQuery): PagedListState<Rep
     queryKey: JSON.stringify(query),
     limit: PAGE_SIZE,
     load: (cursor) => listReportSessions({ ...query, cursor, limit: PAGE_SIZE }),
-    fallback: (cursor) => fixtureSessionHistory(query, cursor, PAGE_SIZE),
   })
 }

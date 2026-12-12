@@ -18,8 +18,7 @@ const ANSWER_OPTIONS = [
 /**
  * All Q&A Logs (Figma node 7:702) — every question passengers asked and what the robot answered.
  *
- * The rows come from `/api/reports/qa-logs` (see `contracts/README.md`); until that endpoint is up the screen falls
- * back to the design's own questions and says so in the status pill.
+ * The rows come from `/api/reports/qa-logs` (see `contracts/README.md`).
  */
 export function QaLogsPanel() {
   const [search, setSearch] = useState('')
@@ -33,7 +32,7 @@ export function QaLogsPanel() {
     return () => window.clearTimeout(timer)
   }, [search])
 
-  const { loading, error, source, items, total, raw, page, limit, canGoBack, canGoForward, next, back, reload } = useQaLogs({
+  const { loading, error, items, total, raw, page, limit, canGoBack, canGoForward, next, back, reload } = useQaLogs({
     search: debouncedSearch.trim() || undefined,
     session_no: session === 'all' ? undefined : Number(session),
     answer,
@@ -61,7 +60,7 @@ export function QaLogsPanel() {
           setSession('all')
           setAnswer('all')
         }}
-        after={<ReportsStatusPill error={error} isFallback={source === 'fixture'} isEmpty={false} onRetry={reload} />}
+        after={<ReportsStatusPill error={error} isEmpty={false} onRetry={reload} />}
       >
         <FilterSelect label="Session" value={session} options={sessionOptions} onChange={setSession} />
         <FilterSelect
@@ -82,6 +81,10 @@ export function QaLogsPanel() {
 
         {loading && items.length === 0 ? (
           <span className="raSkeletonBlock raSkeletonBlock--table" aria-hidden="true" />
+        ) : error ? (
+          <p className="raEmptyStateText" role="alert">
+            Could not load the questions ({error}).
+          </p>
         ) : items.length === 0 ? (
           <p className="raEmptyStateText">No questions match these filters.</p>
         ) : (

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useGetReportSessionTranscript } from '../api/reports'
-import { fixtureTranscript } from '../fixtures'
 import type { ReportSession, ReportSessionTranscript } from '../types'
 
 export interface SessionTranscriptState {
@@ -19,8 +18,7 @@ interface TranscriptState {
 }
 
 /**
- * Loads the chat transcript for the session the user opened. As with the overview, a failed request falls back to
- * the transcript the design ships with so the modal is never empty.
+ * Loads the chat transcript for the session the user opened. A failed request sets `error` and the modal says so.
  *
  * The loaded transcript is only handed back when it belongs to the session that is currently open, so switching
  * rows never shows the previous session's chat while the next one loads.
@@ -50,7 +48,7 @@ export function useSessionTranscript(session: ReportSession | null): SessionTran
           sessionId,
           loading: false,
           error: e instanceof Error ? e.message : String(e),
-          transcript: fixtureTranscript(session),
+          transcript: null,
         })
       }
     })()

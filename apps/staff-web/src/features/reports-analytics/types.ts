@@ -1,11 +1,11 @@
 /**
  * Wire shapes for the Reports & Analytics endpoints (F16).
  *
- * These mirror the DTOs the backend team will expose under `/api/reports/*` — see
+ * These mirror what the backend serves under `/api/reports/*` (`apps/backend/src/modules/robot-reports`) — see
  * `contracts/README.md` in this folder for the full contract (field notes, timestamp format, error codes).
  *
  * Timestamps are ISO-8601 in UTC (`2026-11-12T23:41:00Z`) and dates are ISO calendar dates
- * (`2026-10-14`). The frontend formats them for display, so the backend should never send pre-formatted strings.
+ * (`2026-10-14`). The frontend formats them for display, so the backend never sends pre-formatted strings.
  */
 
 /** Reporting window. Mirrors the period selector in the design. */

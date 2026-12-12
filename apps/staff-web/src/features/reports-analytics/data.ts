@@ -2,7 +2,7 @@ import type { ReportPeriod } from './types'
 
 /**
  * Chrome for the Reports & Analytics screen — the tabs and the period selector (the sidebar is the staff `AppShell`'s).
- * The numbers themselves come from the API (see `types.ts`, `fixtures.ts` and the `hooks/` folder).
+ * The numbers themselves come from the API (see `types.ts` and the `hooks/` folder).
  */
 
 /** The period selector above the chart. */

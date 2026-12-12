@@ -7,7 +7,7 @@ interface SessionChatModalProps {
   /** The transcript, `null` while it is still loading. */
   transcript: ReportSessionTranscript | null
   loading: boolean
-  /** Set when the transcript request failed and the fallback was used instead. */
+  /** Set when the transcript request failed. */
   error: string | null
   onClose: () => void
 }
@@ -65,8 +65,12 @@ export function SessionChatModal({ session, transcript, loading, error, onClose 
         <div className="ra-transcript">
           {loading && !transcript ? (
             <p className="ra-modalMeta">Loading chat history…</p>
+          ) : !transcript ? (
+            <p className="ra-modalNotice" role="alert">
+              Could not load this chat history{error ? ` (${error})` : ''}. Close this window and open the session again to retry.
+            </p>
           ) : (
-            transcript?.turns.map((turn) => {
+            transcript.turns.map((turn) => {
               const label =
                 turn.role === 'passenger' ? `Passenger · Q${(questionNumber += 1)}` : turn.text === null ? 'Robot · Unanswered' : 'Robot'
               return (
@@ -80,8 +84,6 @@ export function SessionChatModal({ session, transcript, loading, error, onClose 
             })
           )}
         </div>
-
-        {error && <p className="ra-modalNotice">Showing the design transcript — the chat history endpoint is not reachable.</p>}
 
         <footer className="ra-modalFooter">
           <button type="button" className="ra-modalClose" onClick={onClose}>

@@ -1,46 +1,40 @@
 import { formatDayMonth } from './format'
 import type { DailySessionPoint } from './types'
 
-/** The chart plots 0 – 60 sessions over 192px, so one session is 3.2px tall. */
-const UNIT_HEIGHT = 3.2
 const BASELINE = 200
+const PLOT_HEIGHT = 192
 const PLOT_LEFT = 52
 const PLOT_WIDTH = 922
-const PLOT_RIGHT = PLOT_LEFT + PLOT_WIDTH
-const FIRST_BAR_LEFT = 58
-const BAR_WIDTH = 18
-const GRIDLINES = [0, 15, 30, 45, 60]
+const MAX_BAR_WIDTH = 40
+const MIN_BAR_WIDTH = 2
+const GRID_INTERVALS = 4
 
-/**
- * Bar x-offsets inside the 978px chart, exactly as the design lays them out (Figma node 6:220 – 6:249).
- * Reproduced verbatim rather than recomputed so the default 30-day view matches pixel for pixel.
- */
-const BAR_OFFSETS = [
-  58, 89, 120, 151, 181, 212, 243, 274, 304, 335, 366, 396, 427, 458, 489, 519, 550, 581, 612, 642, 673, 704, 735, 765, 796, 827, 857, 888,
-  919, 950,
-]
-
-/** Bar x-offsets: the design's own offsets for the 30-day view, an even spread otherwise. */
-function barOffset(index: number, count: number): number {
-  if (count === BAR_OFFSETS.length) {
-    return BAR_OFFSETS[index]
-  }
-  if (count <= 1) {
-    return FIRST_BAR_LEFT
-  }
-  return FIRST_BAR_LEFT + (index * (PLOT_RIGHT - BAR_WIDTH - FIRST_BAR_LEFT)) / (count - 1)
+/** The top gridline: the smallest 1, 2 or 5 times a power of ten step that fits the busiest day in four intervals. */
+function axisTop(maxSessions: number): number {
+  const raw = Math.max(maxSessions, GRID_INTERVALS) / GRID_INTERVALS
+  const magnitude = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 5, 10].map((factor) => factor * magnitude).find((candidate) => candidate >= raw) ?? raw
+  return step * GRID_INTERVALS
 }
 
-/** The days labelled under the axis. The design labels every fifth day plus the last one. */
+/** Every day gets an equal slot across the plot, with the bar centred in it. A 30-day window gives the design's 18px bars. */
+function barLayout(index: number, count: number): { left: number; width: number } {
+  const slot = PLOT_WIDTH / count
+  const width = Math.min(MAX_BAR_WIDTH, Math.max(MIN_BAR_WIDTH, Math.round(slot * 0.58)))
+  return { left: PLOT_LEFT + index * slot + (slot - width) / 2, width }
+}
+
+/** The days labelled under the axis: about seven, evenly spaced, and always the last one (unless it would crowd the one before). */
 function labelledIndexes(count: number): number[] {
   if (count <= 8) {
     return Array.from({ length: count }, (_, index) => index)
   }
+  const step = Math.ceil(count / 7)
   const indexes: number[] = []
-  for (let index = 0; index < count; index += 5) {
+  for (let index = 0; index < count; index += step) {
     indexes.push(index)
   }
-  if (indexes[indexes.length - 1] !== count - 1) {
+  if (count - 1 - indexes[indexes.length - 1] >= step / 2) {
     indexes.push(count - 1)
   }
   return indexes
@@ -54,11 +48,14 @@ interface SessionsChartProps {
 }
 
 /**
- * "Sessions per day" bar chart (Figma node 4:209). The chart is drawn with absolute positioning because every
- * bar, gridline and label has a fixed place in the design.
+ * "Sessions per day" bar chart (Figma node 4:209), drawn with absolute positioning. The scale follows the busiest day
+ * and the bars follow the number of days, so a quiet week and a busy year both fill the plot.
  */
 export function SessionsChart({ points, summary }: SessionsChartProps) {
   const labelled = labelledIndexes(points.length)
+  const top = axisTop(Math.max(0, ...points.map((point) => point.sessions)))
+  const unit = PLOT_HEIGHT / top
+  const gridlines = Array.from({ length: GRID_INTERVALS + 1 }, (_, index) => (top / GRID_INTERVALS) * index)
   const lastLabel = points.length > 0 ? formatDayMonth(points[points.length - 1].date) : ''
 
   return (
@@ -69,31 +66,32 @@ export function SessionsChart({ points, summary }: SessionsChartProps) {
       </header>
 
       <div className="ra-chart" role="img" aria-label={`Sessions per day, ${points.length} days`}>
-        {GRIDLINES.map((value) => (
-          <div
-            key={value}
-            className={`ra-gridline${value === 0 ? ' ra-gridline--baseline' : ''}`}
-            style={{ top: BASELINE - value * UNIT_HEIGHT }}
-          >
+        {gridlines.map((value) => (
+          <div key={value} className={`ra-gridline${value === 0 ? ' ra-gridline--baseline' : ''}`} style={{ top: BASELINE - value * unit }}>
             <span className="ra-yLabel">{value}</span>
           </div>
         ))}
 
         {points.map((point, index) => {
-          const height = Math.round(point.sessions * UNIT_HEIGHT)
+          const height = point.sessions > 0 ? Math.max(1, Math.round(point.sessions * unit)) : 0
+          const { left, width } = barLayout(index, points.length)
           const isToday = index === points.length - 1
           return (
             <div
               key={point.date}
               className={`ra-bar${isToday ? ' ra-bar--today' : ''}`}
-              style={{ left: barOffset(index, points.length), top: BASELINE - height, height }}
+              style={{ left, width, top: BASELINE - height, height }}
               title={`${formatDayMonth(point.date)}: ${point.sessions} sessions`}
             />
           )
         })}
 
         {labelled.map((index) => (
-          <p key={points[index].date} className="ra-xLabel" style={{ left: barOffset(index, points.length) + BAR_WIDTH / 2 }}>
+          <p
+            key={points[index].date}
+            className="ra-xLabel"
+            style={{ left: barLayout(index, points.length).left + barLayout(index, points.length).width / 2 }}
+          >
             {formatDayMonth(points[index].date)}
           </p>
         ))}

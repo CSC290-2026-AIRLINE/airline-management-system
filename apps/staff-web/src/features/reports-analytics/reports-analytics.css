@@ -896,10 +896,10 @@
   white-space: nowrap;
 }
 
-.raStatusPill--fallback {
-  border-color: #e6c98a;
-  background: #fef8ec;
-  color: #7a5510;
+.raStatusPill--error {
+  border-color: #e3b4b4;
+  background: #fdf1f1;
+  color: #8f2d2d;
 }
 
 .raStatusPill--empty {
@@ -912,7 +912,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ra-gold);
+  background: currentColor;
 }
 
 .raStatusPillButton {
@@ -943,7 +943,7 @@
 .ra-modalNotice {
   padding: 12px 30px;
   border-top: 1px solid var(--ra-line);
-  color: #7a5510;
+  color: #8f2d2d;
   font-size: 12px;
   line-height: 16px;
 }

@@ -46,7 +46,7 @@ export function SessionHistoryPanel({ onSelect }: SessionHistoryPanelProps) {
     return () => window.clearTimeout(timer)
   }, [search])
 
-  const { loading, error, source, items, total, page, limit, canGoBack, canGoForward, next, back, reload } = useSessionHistory({
+  const { loading, error, items, total, page, limit, canGoBack, canGoForward, next, back, reload } = useSessionHistory({
     search: debouncedSearch.trim() || undefined,
     period,
     status: status === 'all' ? undefined : status,
@@ -66,7 +66,7 @@ export function SessionHistoryPanel({ onSelect }: SessionHistoryPanelProps) {
           setPeriod('30days')
           setStatus('all')
         }}
-        after={<ReportsStatusPill error={error} isFallback={source === 'fixture'} isEmpty={false} onRetry={reload} />}
+        after={<ReportsStatusPill error={error} isEmpty={false} onRetry={reload} />}
       >
         <FilterSelect
           label="Reporting period"
@@ -90,6 +90,10 @@ export function SessionHistoryPanel({ onSelect }: SessionHistoryPanelProps) {
 
         {loading && items.length === 0 ? (
           <span className="raSkeletonBlock raSkeletonBlock--table" aria-hidden="true" />
+        ) : error ? (
+          <p className="raEmptyStateText" role="alert">
+            Could not load the sessions ({error}).
+          </p>
         ) : items.length === 0 ? (
           <p className="raEmptyStateText">No sessions match these filters.</p>
         ) : (

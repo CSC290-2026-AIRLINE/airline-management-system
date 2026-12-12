@@ -10,8 +10,8 @@ import type {
 import { useFetchJson } from './fetch'
 
 /**
- * The Reports & Analytics endpoints (F16). See `../contracts/README.md` for the full contract — the backend team
- * builds against the same document.
+ * The Reports & Analytics endpoints (F16). See `../contracts/README.md` for the full contract; the backend
+ * serves it from `apps/backend/src/modules/robot-reports`.
  */
 
 /** The query values the endpoints accept. */

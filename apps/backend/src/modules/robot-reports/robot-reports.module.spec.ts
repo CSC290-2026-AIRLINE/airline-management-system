@@ -1,17 +1,18 @@
-import { IntegrationsModule } from './integrations.module'
-import { F16_SCREENS } from './integrations.screens'
+import { RobotReportsModule } from './robot-reports.module'
+import { F16_SCREENS } from './robot-reports.screens'
 
 // The generated Prisma client and the admin console's own dependencies are ESM only; the module only calls one method.
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 jest.mock('@backend/modules/admin-console/admin-console.module', () => ({ AdminConsoleModule: class {} }))
 jest.mock('@backend/modules/admin-console/admin-console.service', () => ({ AdminConsoleService: class {} }))
+jest.mock('./robot-reports.service', () => ({ RobotReportsService: class {} }))
 jest.mock('@nestjs/config', () => ({ ConfigService: class ConfigService {} }))
 
-describe('IntegrationsModule', () => {
+describe('RobotReportsModule', () => {
   it('registers the F16 reports screen with the admin console on boot', async () => {
     const registerSelfScreens = jest.fn().mockResolvedValue(undefined)
 
-    await new IntegrationsModule({ registerSelfScreens } as never).onModuleInit()
+    await new RobotReportsModule({ registerSelfScreens } as never).onModuleInit()
 
     expect(registerSelfScreens).toHaveBeenCalledWith(F16_SCREENS)
   })

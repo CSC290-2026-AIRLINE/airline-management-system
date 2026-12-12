@@ -1,5 +1,4 @@
 import { useListReportQaLogs } from '../api/reports'
-import { fixtureQaLogs } from '../fixtures'
 import type { QaLogEntry, QaLogPage, QaLogQuery } from '../types'
 import { usePagedList, type PagedListState } from './usePagedList'
 
@@ -13,6 +12,5 @@ export function useQaLogs(query: QaLogQuery): PagedListState<QaLogEntry, QaLogPa
     queryKey: JSON.stringify(query),
     limit: PAGE_SIZE,
     load: (cursor) => listReportQaLogs({ ...query, cursor, limit: PAGE_SIZE }),
-    fallback: (cursor) => fixtureQaLogs(query, cursor, PAGE_SIZE),
   })
 }

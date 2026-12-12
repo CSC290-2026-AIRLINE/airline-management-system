@@ -1,7 +1,7 @@
 # Reports & Analytics — API contract (F16)
 
 The frontend for this feature lives in `apps/staff-web/src/features/reports-analytics/` and talks to four
-endpoints under `/api/reports/*`. This document is the contract between the frontend and the backend team.
+endpoints under `/api/reports/*`. This document is the contract between the frontend and the backend (`apps/backend/src/modules/robot-reports`).
 
 Everything here assumes the caller already sends `Authorization: Bearer <accessToken>` — the frontend wraps that
 for you via `useAppAuth().fetchWithAuth` (`apps/staff-web/src/auth/AuthProvider.tsx`).
@@ -10,17 +10,16 @@ for you via `useAppAuth().fetchWithAuth` (`apps/staff-web/src/auth/AuthProvider.
 
 ## 1. Where the frontend calls from
 
-| Frontend file                   | Calls                                                  |
-| ------------------------------- | ------------------------------------------------------ |
-| `api/reports.ts`                | The four endpoint wrappers below                       |
-| `api/fetch.ts`                  | `useFetchJson` — authed `fetch` + JSON + error shape   |
-| `hooks/useReportsOverview.ts`   | The overview + session list, with the fixture fallback |
-| `hooks/usePagedList.ts`         | The page-at-a-time list both filtered screens use      |
-| `hooks/useSessionHistory.ts`    | The Session History screen                             |
-| `hooks/useQaLogs.ts`            | The All Q&A Logs screen                                |
-| `hooks/useSessionTranscript.ts` | One session's chat transcript                          |
-| `types.ts`                      | The TypeScript shapes of every response below          |
-| `fixtures.ts`                   | The design's own numbers, used until the API is up     |
+| Frontend file                   | Calls                                                |
+| ------------------------------- | ---------------------------------------------------- |
+| `api/reports.ts`                | The four endpoint wrappers below                     |
+| `api/fetch.ts`                  | `useFetchJson` — authed `fetch` + JSON + error shape |
+| `hooks/useReportsOverview.ts`   | The overview + session list                          |
+| `hooks/usePagedList.ts`         | The page-at-a-time list both filtered screens use    |
+| `hooks/useSessionHistory.ts`    | The Session History screen                           |
+| `hooks/useQaLogs.ts`            | The All Q&A Logs screen                              |
+| `hooks/useSessionTranscript.ts` | One session's chat transcript                        |
+| `types.ts`                      | The TypeScript shapes of every response below        |
 
 TypeScript types are the fastest way to agree on the shapes: `types.ts` is written against these examples
 field for field.
@@ -315,20 +314,15 @@ out "Next →" when the backend answers `null`.
 
 ---
 
-## 6. What the frontend does while the API is not up
+## 6. What the frontend does when a request fails
 
-`hooks/useReportsOverview.ts`, `hooks/useSessionTranscript.ts`, `hooks/useSessionHistory.ts` and
-`hooks/useQaLogs.ts` fall back to `fixtures.ts` — the design's own numbers — when a request fails, and show a
-"Demo data" pill with a **Retry** button. The overview shows it in the period toolbar, the two filtered screens
-at the end of their filter row. Nothing else about the screen changes: the fixture goes through the same
-formatting code as a real response, so the screen looks identical either way.
-
-**When the endpoints are live, delete `fixtures.ts` and the `source: 'fixture'` branch in the four hooks.**
-The pill disappears as soon as a request succeeds.
+There is no sample data. The overview shows a "Could not load the reports" card with a **Retry** button; the Session History
+and All Q&A Logs screens show the error in place of the table and a "Could not load" pill with **Retry** at the end of the
+filter row; the transcript modal says the chat history could not be loaded. A successful request replaces any of these.
 
 ---
 
-## 7. Order to build in
+## 7. Build status
 
 1. `GET /api/reports/overview` — the page is mostly this one call.
 2. `GET /api/reports/sessions` — the table under the chart, and the Session History screen with it.

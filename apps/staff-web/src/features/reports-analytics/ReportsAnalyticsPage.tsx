@@ -26,8 +26,8 @@ const PREVIOUS_PERIOD: Record<ReportPeriod, string> = {
  * Reports & Analytics — the screen of the Figma design "Integrated-F16-G14": an Overview Dashboard (frame 4:2),
  * a Session History (frame 7:244) and an All Q&A Logs (frame 7:702).
  *
- * The numbers come from `/api/reports/*` (see `contracts/README.md`). Until those endpoints are up, the screen
- * falls back to the design's own figures and says so in the status pill.
+ * The numbers come from `/api/reports/*` (see `contracts/README.md`). When a request fails the screen says so and offers
+ * a retry; it never shows made-up figures.
  */
 export function ReportsAnalyticsPage() {
   const [periodId, setPeriodId] = useState<ReportPeriod>('30days')
@@ -35,10 +35,9 @@ export function ReportsAnalyticsPage() {
   const [openSession, setOpenSession] = useState<ReportSession | null>(null)
   const tablistRef = useRef<HTMLDivElement>(null)
 
-  const { loading, error, source, overview, sessions, totalSessions, reload } = useReportsOverview(periodId)
+  const { loading, error, overview, sessions, totalSessions, reload } = useReportsOverview(periodId)
   const transcript = useSessionTranscript(openSession)
   const activeTab = TABS.find((tab) => tab.id === tabId) ?? TABS[0]
-  const isFallback = source === 'fixture'
 
   /** Moves the focus with the arrow keys, the way a tab strip is meant to work. */
   const moveTab = (key: string) => {
@@ -81,6 +80,14 @@ export function ReportsAnalyticsPage() {
           {tabId === 'overview' ? (
             loading && !overview ? (
               <ReportsSkeleton />
+            ) : error && !overview ? (
+              <div className="raErrorCard" role="alert">
+                <h2 className="ra-cardTitle">Could not load the reports</h2>
+                <p className="raEmptyStateText">{error}</p>
+                <button type="button" className="raStatusPillButton" onClick={reload}>
+                  Retry
+                </button>
+              </div>
             ) : (
               <FeatureErrorBoundary>
                 {overview && (
@@ -129,12 +136,7 @@ export function ReportsAnalyticsPage() {
                       <p className="raPeriodRange">
                         {formatRange(overview.range.from, overview.range.to)} · Updated {formatUpdatedAt(overview.updated_at)}
                       </p>
-                      <ReportsStatusPill
-                        error={error}
-                        isFallback={isFallback}
-                        isEmpty={overview.daily_sessions.length === 0}
-                        onRetry={reload}
-                      />
+                      <ReportsStatusPill error={error} isEmpty={overview.stats.total_sessions === 0} onRetry={reload} />
                       <div className="raPeriodSelector" role="group" aria-label="Reporting period">
                         {PERIODS.map((candidate) => (
                           <button

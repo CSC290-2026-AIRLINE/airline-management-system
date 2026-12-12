@@ -37,6 +37,7 @@ import { PaymentsCrewPayModule } from './modules/payments-crew-pay/payments-crew
 import { DevSeedModule } from './modules/dev-seed/dev-seed.module'
 import { PaymentsDevToolsModule } from './modules/payments-dev-tools/payments-dev-tools.module'
 import { IntegrationsModule } from './modules/integrations/integrations.module'
+import { RobotReportsModule } from './modules/robot-reports/robot-reports.module'
 
 @Module({
   imports: [
@@ -77,6 +78,7 @@ import { IntegrationsModule } from './modules/integrations/integrations.module'
     BookingPnrModule,
     OnboardProductsModule,
     IntegrationsModule,
+    RobotReportsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
