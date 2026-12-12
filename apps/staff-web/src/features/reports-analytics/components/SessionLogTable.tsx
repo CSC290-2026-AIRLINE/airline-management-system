@@ -1,86 +1,68 @@
+import { MessageSquare } from 'lucide-react'
+import { Button } from '@staff-web/components/ui/button'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import { formatDateTime, formatDuration, formatTime } from '../format'
+import { TD, TH } from '../lib-styles'
 import type { ReportSession } from '../types'
-import chatIcon from '../assets/icon-chat.svg'
-import statusDotCompleted from '../assets/status-dot-completed.svg'
-import statusDotInProgress from '../assets/status-dot-in-progress.svg'
+import { StatusBadge } from './SessionStatus'
 
 interface SessionLogTableProps {
   sessions: ReportSession[]
   /** Called with the session whose chat transcript the user wants to read. */
   onSelect: (session: ReportSession) => void
-  /** Extra class on the table. */
-  className?: string
 }
 
 /**
- * The session table of the design (Figma node 6:257). Rows are clickable — the design's row component opens the
- * session chat transcript — so every row carries a real button in its action cell for keyboard users.
- *
- * Both the Overview's Session Logs card and the Session History screen use it.
+ * The session table of the design (Figma node 6:257). Rows are clickable; each also carries a real button in its last
+ * cell for keyboard users. The Overview's Session Logs card and the Session History screen both use it.
  */
-export function SessionLogTable({ sessions, onSelect, className }: SessionLogTableProps) {
+export function SessionLogTable({ sessions, onSelect }: SessionLogTableProps) {
   return (
-    <table className={`ra-table${className ? ` ${className}` : ''}`}>
-      <thead>
-        <tr>
-          <th className="ra-th ra-th--session" scope="col">
-            SESSION
-          </th>
-          <th className="ra-th ra-th--start" scope="col">
-            START TIME
-          </th>
-          <th className="ra-th ra-th--end" scope="col">
-            END TIME
-          </th>
-          <th className="ra-th ra-th--duration" scope="col">
-            DURATION
-          </th>
-          <th className="ra-th ra-th--questions" scope="col">
-            QUESTIONS
-          </th>
-          <th className="ra-th ra-th--status" scope="col">
-            STATUS
-          </th>
-          <th className="ra-th ra-th--action" scope="col">
-            <span className="ra-visuallyHidden">Open chat</span>
-          </th>
-        </tr>
-      </thead>
-      <tbody>
+    <Table className="min-w-[640px]">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead className={TH}>Session</TableHead>
+          <TableHead className={TH}>Start time</TableHead>
+          <TableHead className={TH}>End time</TableHead>
+          <TableHead className={TH}>Duration</TableHead>
+          <TableHead className={TH}>Questions</TableHead>
+          <TableHead className={TH}>Status</TableHead>
+          <TableHead className={TH}>
+            <span className="sr-only">Open chat</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {sessions.map((session) => {
           const isCompleted = session.status === 'completed'
           return (
-            <tr key={session.id} className="ra-row" onClick={() => onSelect(session)}>
-              <td className="ra-td ra-td--session">#{session.session_no}</td>
-              <td className="ra-td ra-td--start">{formatDateTime(session.started_at)}</td>
-              <td className="ra-td ra-td--end">{session.ended_at ? formatTime(session.ended_at) : '—'}</td>
-              <td className="ra-td ra-td--duration">{formatDuration(session.duration_seconds)}</td>
-              <td className="ra-td ra-td--questions">{session.questions}</td>
-              <td className="ra-td ra-td--status">
-                <span className="ra-status">
-                  <img src={isCompleted ? statusDotCompleted : statusDotInProgress} alt="" aria-hidden="true" width={7} height={7} />
-                  <span className={isCompleted ? 'ra-status--completed' : 'ra-status--inProgress'}>
-                    {isCompleted ? 'Completed' : 'In progress'}
-                  </span>
-                </span>
-              </td>
-              <td className="ra-td ra-td--action">
-                <button
+            <TableRow key={session.id} className="cursor-pointer" onClick={() => onSelect(session)}>
+              <TableCell className={`${TD} font-semibold`}>#{session.session_no}</TableCell>
+              <TableCell className={TD}>{formatDateTime(session.started_at)}</TableCell>
+              <TableCell className={TD}>{session.ended_at ? formatTime(session.ended_at) : '—'}</TableCell>
+              <TableCell className={TD}>{formatDuration(session.duration_seconds)}</TableCell>
+              <TableCell className={TD}>{session.questions}</TableCell>
+              <TableCell className={TD}>
+                <StatusBadge done={isCompleted} label={isCompleted ? 'Completed' : 'In progress'} />
+              </TableCell>
+              <TableCell className={`${TD} text-right`}>
+                <Button
                   type="button"
-                  className="ra-chatButton"
+                  variant="ghost"
+                  size="icon-sm"
                   aria-label={`Open chat transcript for session ${session.session_no}`}
                   onClick={(event) => {
                     event.stopPropagation()
                     onSelect(session)
                   }}
                 >
-                  <img src={chatIcon} alt="" aria-hidden="true" width={16} height={16} />
-                </button>
-              </td>
-            </tr>
+                  <MessageSquare aria-hidden="true" />
+                </Button>
+              </TableCell>
+            </TableRow>
           )
         })}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   )
 }

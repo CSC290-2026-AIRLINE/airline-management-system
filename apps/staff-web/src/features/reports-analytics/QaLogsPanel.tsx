@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
+import { Card } from '@staff-web/components/ui/card'
+import { Skeleton } from '@staff-web/components/ui/skeleton'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import { FilterBar } from './components/FilterBar'
 import { FilterSelect } from './components/FilterSelect'
 import { Pagination } from './components/Pagination'
 import { ReportsStatusPill } from './components/OverviewStates'
+import { StatusBadge } from './components/SessionStatus'
 import { formatCount } from './format'
+import { CARD, CARD_NOTE, CARD_TITLE, EMPTY_TEXT, TD, TH } from './lib-styles'
 import { useQaLogs } from './hooks/useQaLogs'
 import type { QaLogEntry } from './types'
-import statusDotAnswered from './assets/status-dot-completed.svg'
-import statusDotUnanswered from './assets/status-dot-in-progress.svg'
 
 const ANSWER_OPTIONS = [
   { value: 'all', label: 'All answers' },
@@ -71,22 +74,22 @@ export function QaLogsPanel() {
         />
       </FilterBar>
 
-      <section className="ra-card ra-logsCard">
-        <header className="ra-cardHeader">
-          <h2 className="ra-cardTitle">All Q&amp;A logs</h2>
-          <p className="ra-cardSummary">
+      <Card className={CARD}>
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <h2 className={CARD_TITLE}>All Q&amp;A logs</h2>
+          <span className={CARD_NOTE}>
             {formatCount(total)} questions · {formatCount(raw?.unanswered ?? 0)} unanswered · Newest session first, then by order
-          </p>
-        </header>
+          </span>
+        </div>
 
         {loading && items.length === 0 ? (
-          <span className="raSkeletonBlock raSkeletonBlock--table" aria-hidden="true" />
+          <Skeleton className="h-64 w-full" aria-hidden="true" />
         ) : error ? (
-          <p className="raEmptyStateText" role="alert">
+          <p className={EMPTY_TEXT} role="alert">
             Could not load the questions ({error}).
           </p>
         ) : items.length === 0 ? (
-          <p className="raEmptyStateText">No questions match these filters.</p>
+          <p className={EMPTY_TEXT}>No questions match these filters.</p>
         ) : (
           <QaLogTable rows={items} />
         )}
@@ -101,7 +104,7 @@ export function QaLogsPanel() {
           onBack={back}
           onNext={next}
         />
-      </section>
+      </Card>
     </>
   )
 }
@@ -109,44 +112,31 @@ export function QaLogsPanel() {
 /** The table of the design (Figma node 7:694) — one row per question. */
 function QaLogTable({ rows }: { rows: QaLogEntry[] }) {
   return (
-    <table className="ra-table ra-qaTable">
-      <thead>
-        <tr>
-          <th className="ra-th ra-th--qaSession" scope="col">
-            SESSION
-          </th>
-          <th className="ra-th ra-th--qaOrder" scope="col">
-            ORDER
-          </th>
-          <th className="ra-th ra-th--qaQuestion" scope="col">
-            QUESTION
-          </th>
-          <th className="ra-th ra-th--qaAnswer" scope="col">
-            ANSWER
-          </th>
-          <th className="ra-th ra-th--qaStatus" scope="col">
-            STATUS
-          </th>
-        </tr>
-      </thead>
-      <tbody>
+    <Table className="min-w-[720px]">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead className={TH}>Session</TableHead>
+          <TableHead className={TH}>Order</TableHead>
+          <TableHead className={TH}>Question</TableHead>
+          <TableHead className={TH}>Answer</TableHead>
+          <TableHead className={TH}>Status</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {rows.map((row) => (
-          <tr key={`${row.session_no}-${row.order}`} className="ra-row">
-            <td className="ra-td ra-td--qaSession">#{row.session_no}</td>
-            <td className="ra-td ra-td--qaOrder">{row.order}</td>
-            <td className="ra-td ra-td--qaQuestion">{row.question}</td>
-            <td className={`ra-td ra-td--qaAnswer${row.answered ? '' : ' ra-td--unanswered'}`}>{row.answer ?? 'No answer recorded'}</td>
-            <td className="ra-td ra-td--qaStatus">
-              <span className="ra-status">
-                <img src={row.answered ? statusDotAnswered : statusDotUnanswered} alt="" aria-hidden="true" width={7} height={7} />
-                <span className={row.answered ? 'ra-status--completed' : 'ra-status--inProgress'}>
-                  {row.answered ? 'Answered' : 'Unanswered'}
-                </span>
-              </span>
-            </td>
-          </tr>
+          <TableRow key={`${row.session_no}-${row.order}`}>
+            <TableCell className={`${TD} font-semibold`}>#{row.session_no}</TableCell>
+            <TableCell className={TD}>{row.order}</TableCell>
+            <TableCell className={`${TD} max-w-64 whitespace-normal`}>{row.question}</TableCell>
+            <TableCell className={`${TD} max-w-80 whitespace-normal ${row.answered ? '' : 'text-muted-foreground italic'}`}>
+              {row.answer ?? 'No answer recorded'}
+            </TableCell>
+            <TableCell className={TD}>
+              <StatusBadge done={row.answered} label={row.answered ? 'Answered' : 'Unanswered'} />
+            </TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   )
 }

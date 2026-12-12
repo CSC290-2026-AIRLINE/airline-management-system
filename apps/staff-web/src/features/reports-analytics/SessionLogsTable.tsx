@@ -1,5 +1,7 @@
-import { formatCount } from './format'
+import { Card } from '@staff-web/components/ui/card'
 import { SessionLogTable } from './components/SessionLogTable'
+import { formatCount } from './format'
+import { CARD, CARD_NOTE, CARD_TITLE, EMPTY_TEXT } from './lib-styles'
 import type { ReportSession } from './types'
 
 interface SessionLogsTableProps {
@@ -10,27 +12,24 @@ interface SessionLogsTableProps {
   onSelect: (session: ReportSession) => void
 }
 
-/**
- * "Session Logs" card (Figma node 4:277). Rows are clickable — the design's row component opens the
- * session chat transcript — so every row carries a real button in its action cell for keyboard users.
- */
+/** "Session Logs" card (Figma node 4:277): the latest sessions of the period; a row opens the chat transcript. */
 export function SessionLogsTable({ sessions, total, onSelect }: SessionLogsTableProps) {
   return (
-    <section className="ra-card ra-logsCard">
-      <header className="ra-cardHeader">
-        <h2 className="ra-cardTitle">Session Logs</h2>
-        <p className="ra-cardSummary">
+    <Card className={CARD}>
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <h2 className={CARD_TITLE}>Session Logs</h2>
+        <span className={CARD_NOTE}>
           {sessions.length > 0
             ? `Latest ${sessions.length} of ${formatCount(total)} · Select a row to read the chat`
-            : `No sessions recorded yet`}
-        </p>
-      </header>
+            : 'No sessions recorded yet'}
+        </span>
+      </div>
 
       {sessions.length === 0 ? (
-        <p className="raEmptyStateText">No sessions in this reporting period yet.</p>
+        <p className={EMPTY_TEXT}>No sessions in this reporting period yet.</p>
       ) : (
-        <SessionLogTable sessions={sessions} onSelect={onSelect} className="ra-logsTable" />
+        <SessionLogTable sessions={sessions} onSelect={onSelect} />
       )}
-    </section>
+    </Card>
   )
 }

@@ -5,7 +5,7 @@ import { StaffNotProvisionedScreen } from '@staff-web/features/admin-console/com
 import { useScreenAccess } from '@staff-web/features/admin-console/hooks/useScreenAccess'
 import { ReportsAnalyticsPage } from './ReportsAnalyticsPage'
 
-/** The F15 screen code of the page; the backend registers it with the admin console on boot (`modules/integrations`). */
+/** The F15 screen code of the page; the backend registers it with the admin console on boot (`modules/robot-reports`). */
 export const REPORTS_SCREEN = 'f16.reports'
 
 /**

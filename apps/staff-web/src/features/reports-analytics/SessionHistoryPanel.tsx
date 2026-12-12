@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
+import { Card } from '@staff-web/components/ui/card'
+import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { FilterBar } from './components/FilterBar'
 import { FilterSelect } from './components/FilterSelect'
 import { Pagination } from './components/Pagination'
 import { ReportsStatusPill } from './components/OverviewStates'
 import { SessionLogTable } from './components/SessionLogTable'
 import { formatCount } from './format'
+import { CARD, CARD_NOTE, CARD_TITLE, EMPTY_TEXT } from './lib-styles'
 import { useSessionHistory } from './hooks/useSessionHistory'
 import type { ReportPeriod, ReportSession, ReportSessionStatus } from './types'
 
@@ -82,20 +85,20 @@ export function SessionHistoryPanel({ onSelect }: SessionHistoryPanelProps) {
         />
       </FilterBar>
 
-      <section className="ra-card ra-logsCard">
-        <header className="ra-cardHeader">
-          <h2 className="ra-cardTitle">All sessions</h2>
-          <p className="ra-cardSummary">{formatCount(total)} sessions · Sorted by start time, newest first</p>
-        </header>
+      <Card className={CARD}>
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <h2 className={CARD_TITLE}>All sessions</h2>
+          <span className={CARD_NOTE}>{formatCount(total)} sessions · Sorted by start time, newest first</span>
+        </div>
 
         {loading && items.length === 0 ? (
-          <span className="raSkeletonBlock raSkeletonBlock--table" aria-hidden="true" />
+          <Skeleton className="h-64 w-full" aria-hidden="true" />
         ) : error ? (
-          <p className="raEmptyStateText" role="alert">
+          <p className={EMPTY_TEXT} role="alert">
             Could not load the sessions ({error}).
           </p>
         ) : items.length === 0 ? (
-          <p className="raEmptyStateText">No sessions match these filters.</p>
+          <p className={EMPTY_TEXT}>No sessions match these filters.</p>
         ) : (
           <SessionLogTable sessions={items} onSelect={onSelect} />
         )}
@@ -110,7 +113,7 @@ export function SessionHistoryPanel({ onSelect }: SessionHistoryPanelProps) {
           onBack={back}
           onNext={next}
         />
-      </section>
+      </Card>
     </>
   )
 }

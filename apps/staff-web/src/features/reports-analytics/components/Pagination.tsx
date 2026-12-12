@@ -1,3 +1,5 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Button } from '@staff-web/components/ui/button'
 import { formatCount } from '../format'
 
 interface PaginationProps {
@@ -18,17 +20,19 @@ interface PaginationProps {
 /** The row under a table: how many rows are on screen, and the buttons that walk the pages. */
 export function Pagination({ from, to, total, noun, canGoBack, canGoForward, onBack, onNext }: PaginationProps) {
   return (
-    <div className="ra-pagination">
-      <p className="ra-paginationLabel">
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-sm text-muted-foreground">
         {from > 0 ? `Showing ${from}–${to} of ${formatCount(total)} ${noun}` : `No ${noun} match these filters`}
       </p>
-      <div className="ra-paginationButtons">
-        <button type="button" className="ra-paginationButton" disabled={!canGoBack} onClick={onBack}>
-          ← Previous
-        </button>
-        <button type="button" className="ra-paginationButton" disabled={!canGoForward} onClick={onNext}>
-          Next →
-        </button>
+      <div className="flex gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={!canGoBack} onClick={onBack}>
+          <ChevronLeft aria-hidden="true" />
+          Previous
+        </Button>
+        <Button type="button" variant="outline" size="sm" disabled={!canGoForward} onClick={onNext}>
+          Next
+          <ChevronRight aria-hidden="true" />
+        </Button>
       </div>
     </div>
   )

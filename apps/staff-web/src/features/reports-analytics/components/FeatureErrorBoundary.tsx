@@ -1,4 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { Alert, AlertDescription, AlertTitle } from '@staff-web/components/ui/alert'
+import { Button } from '@staff-web/components/ui/button'
 
 interface FeatureErrorBoundaryProps {
   children: ReactNode
@@ -38,13 +40,15 @@ export class FeatureErrorBoundary extends Component<FeatureErrorBoundaryProps, F
       return this.props.fallback(error, this.reset)
     }
     return (
-      <div className="raErrorCard" role="alert">
-        <h2 className="ra-cardTitle">Something went wrong</h2>
-        <p className="raEmptyStateText">{error}</p>
-        <button type="button" className="raStatusPillButton" onClick={this.reset}>
-          Try again
-        </button>
-      </div>
+      <Alert variant="destructive" className="items-start">
+        <AlertTitle>Something went wrong</AlertTitle>
+        <AlertDescription className="gap-3">
+          <p>{error}</p>
+          <Button type="button" variant="outline" size="sm" onClick={this.reset}>
+            Try again
+          </Button>
+        </AlertDescription>
+      </Alert>
     )
   }
 }

@@ -1,4 +1,7 @@
 import type { ReactNode } from 'react'
+import { Button } from '@staff-web/components/ui/button'
+import { Card } from '@staff-web/components/ui/card'
+import { Input } from '@staff-web/components/ui/input'
 
 interface FilterBarProps {
   /** What the user typed in the search field. */
@@ -17,20 +20,20 @@ interface FilterBarProps {
 /** The filter row above the Session History and All Q&A tables. */
 export function FilterBar({ search, onSearchChange, searchPlaceholder, onClear, children, after }: FilterBarProps) {
   return (
-    <div className="ra-filters">
-      <input
-        type="text"
-        className="ra-filterInput"
+    <Card className="flex-row flex-wrap items-center gap-3 px-5 py-4 shadow-none">
+      <Input
+        type="search"
+        className="w-full sm:w-80"
         value={search}
         placeholder={searchPlaceholder}
         aria-label={searchPlaceholder}
         onChange={(event) => onSearchChange(event.target.value)}
       />
       {children}
-      <button type="button" className="ra-filterClear" onClick={onClear}>
+      <Button type="button" variant="outline" onClick={onClear}>
         Clear
-      </button>
-      {after}
-    </div>
+      </Button>
+      {after && <div className="sm:ml-auto">{after}</div>}
+    </Card>
   )
 }
