@@ -144,3 +144,41 @@ export interface FleetSettings {
   updated_at: string | null
   updated_by: string | null
 }
+
+/**
+ * Aircraft requests. G02 proposes the table and API (requirement "Request aircraft", section 5 and 6) and nothing is published yet, so
+ * these field names follow that proposal and may change. Every use of them stays in `api/aircraftRequests.ts` and the requests page.
+ */
+export const AIRCRAFT_REQUEST_STATUSES = ['pending', 'offered', 'accepted', 'rejected', 'cancelled', 'expired'] as const
+export type AircraftRequestStatus = (typeof AIRCRAFT_REQUEST_STATUSES)[number]
+
+/** A failed gate. The backend stores `reason` as jsonb, so a plain string is accepted too. */
+export type AircraftRequestReason = string | { rule?: string; message?: string }
+
+export interface AircraftRequest {
+  id: string
+  purpose: 'new_flight' | 'replacement'
+  flight_id: string | null
+  flight_number: string
+  origin_code: string
+  destination_code: string
+  /** The local date at the origin, as `YYYY-MM-DD`. */
+  service_date: string
+  dep_at: string
+  arr_at: string
+  reason: AircraftRequestReason[]
+  note: string | null
+  status: AircraftRequestStatus
+  offered_aircraft_id: string | null
+  offered_tail_number: string | null
+  response_note: string | null
+  requested_by_name: string | null
+  requested_at: string
+  responded_by_name: string | null
+  responded_at: string | null
+}
+
+export interface AircraftRequestPage {
+  items: AircraftRequest[]
+  next_cursor: string | null
+}

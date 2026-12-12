@@ -47,6 +47,7 @@ export type NavRoute =
   | '/aircraft'
   | '/aircraft-types'
   | '/readiness'
+  | '/aircraft-requests'
   | '/booking-lookup'
   | '/book-for-customer'
   | '/assistance'
@@ -90,6 +91,7 @@ export const GROUPS: { label: string; items: NavItem[] }[] = [
       { label: 'Fleet & Aircraft', icon: PlaneLanding, to: '/aircraft', activePrefix: '/aircraft' },
       { label: 'Aircraft Types', icon: PlaneTakeoff, to: '/aircraft-types', activePrefix: '/aircraft-types' },
       { label: 'Aircraft Readiness', icon: ClipboardCheck, to: '/readiness' },
+      { label: 'Aircraft Requests', icon: Inbox, to: '/aircraft-requests' },
     ],
   },
 ]
