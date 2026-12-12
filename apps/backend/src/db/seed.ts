@@ -62,6 +62,8 @@ const STAFF_ROLES = [
   { code: 'ops', name: 'Operations', is_admin: false },
   { code: 'finance', name: 'Finance', is_admin: false },
   { code: 'cargo', name: 'Cargo', is_admin: false },
+  // Flight crew and cabin crew sign in to read their own pay (feature 5c); the account is linked to a crew member by `crew.staff_id`.
+  { code: 'crew', name: 'Crew', is_admin: false },
 ]
 
 const CORE_STAFF_SEEDS = [
@@ -709,6 +711,7 @@ async function seedAdminConsole(
     },
     { role: 'security', screens: ['f07.security_screening'] },
     { role: 'cargo', screens: ['f17.cargo_desk', 'f17.flight_cargo', 'f17.claims', 'f17.rates_settings'] },
+    { role: 'crew', screens: ['f5.my_pay'] },
     {
       role: 'ops',
       screens: [
