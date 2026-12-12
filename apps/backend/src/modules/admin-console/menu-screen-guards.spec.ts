@@ -1,0 +1,68 @@
+import 'reflect-metadata'
+import type { Type } from '@nestjs/common'
+import { MENU_SCREENS } from './self-register'
+import { REQUIRE_SCREEN_KEY } from './guards/screen-access.guard'
+import { AircraftController } from '../aircraft-management/aircraft.controller'
+import { AircraftTypeController } from '../aircraft-management/aircraft-type.controller'
+import { FleetController } from '../aircraft-management/fleet.controller'
+import { TurnaroundController } from '../aircraft-management/turnaround.controller'
+import { CargoController } from '../cargo/cargo.controller'
+import { CargoClaimsController } from '../cargo/cargo-claims.controller'
+import { CargoDeskController } from '../cargo/cargo-desk.controller'
+import { CargoSettingsController } from '../cargo/cargo-settings.controller'
+import { CrewPayController } from '../payments-crew-pay/crew-pay.controller'
+
+// ESM-only dependencies that Jest cannot load here; these tests only read decorator metadata.
+jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
+
+/**
+ * QA-024: the F9 (fleet), F17 (cargo) and crew-pay staff routes used to check only that the caller was staff, so any role
+ * could read and write them. Each route must now name a screen, and it must be one the admin console registers.
+ */
+const CONTROLLERS: Type<unknown>[] = [
+  AircraftController,
+  AircraftTypeController,
+  FleetController,
+  TurnaroundController,
+  CargoController,
+  CargoClaimsController,
+  CargoDeskController,
+  CargoSettingsController,
+  CrewPayController,
+]
+
+/** Routes left open to any staff on purpose: the flight scheduling page reads the aircraft list and availability. */
+const SHARED_READS = new Set(['AircraftController.findAll', 'AircraftController.getAvailable'])
+/** Open to a customer token too (booking, check-in, baggage and cargo read them), so there is no staff screen to ask for. */
+const PUBLIC_READS = new Set(['AircraftController.getSeatMap', 'AircraftController.getCapacity'])
+
+const registered = new Set([...MENU_SCREENS.map((s) => s.code)])
+
+function routes(controller: Type<unknown>): { name: string; handler: object }[] {
+  const proto = controller.prototype as Record<string, unknown>
+  return Object.getOwnPropertyNames(proto)
+    .filter((name) => name !== 'constructor' && typeof proto[name] === 'function' && Reflect.hasMetadata('path', proto[name] as object))
+    .map((name) => ({ name, handler: proto[name] as object }))
+}
+
+describe('staff routes of F9, F17 and crew pay name a screen', () => {
+  it.each(CONTROLLERS.map((c) => [c.name, c] as const))('%s', (_name, controller) => {
+    const found = routes(controller)
+    expect(found.length).toBeGreaterThan(0)
+    for (const { name, handler } of found) {
+      const label = `${controller.name}.${name}`
+      if (SHARED_READS.has(label) || PUBLIC_READS.has(label)) continue
+      const screen = (Reflect.getMetadata(REQUIRE_SCREEN_KEY, handler) ?? Reflect.getMetadata(REQUIRE_SCREEN_KEY, controller)) as
+        string | undefined
+      expect({ route: label, screen: screen === undefined ? undefined : 'named' }).toEqual({ route: label, screen: 'named' })
+      expect({ route: label, registered: registered.has(screen as string) }).toEqual({ route: label, registered: true })
+    }
+  })
+
+  it('keeps the two shared aircraft reads open to staff', () => {
+    const proto = AircraftController.prototype as unknown as Record<string, object>
+    for (const name of ['findAll', 'getAvailable']) {
+      expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, proto[name])).toBeUndefined()
+    }
+  })
+})

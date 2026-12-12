@@ -2,6 +2,7 @@ import { Module, type OnModuleInit } from '@nestjs/common'
 import { PaymentsRefundsModule } from '@backend/modules/payments-refunds/payments-refunds.module'
 import { CargoRefundAdapter } from '@backend/modules/payments-refunds/cargo-refund.adapter'
 import { setCargoPaymentReleasePort, setCargoRefundPort } from './cargo-deps'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { CargoController } from './cargo.controller'
 import { CargoService } from './cargo.service'
 import { CargoSettingsController } from './cargo-settings.controller'
@@ -21,7 +22,7 @@ import { CargoTestToolsController } from './cargo-test-tools.controller'
 const devControllers = process.env.NODE_ENV !== 'production' ? [CargoTestToolsController] : []
 
 @Module({
-  imports: [PaymentsRefundsModule],
+  imports: [PaymentsRefundsModule, AuditModule],
   controllers: [
     CargoController,
     CargoSettingsController,

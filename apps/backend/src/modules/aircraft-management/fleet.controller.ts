@@ -7,8 +7,10 @@ import { CurrentStaffService } from './current-staff.service'
 import { FleetReserveQueryDto, UpdateReserveRatioDto } from './dto/fleet.dto'
 import { FleetService } from './fleet.service'
 import { StaffGuard } from './staff.guard'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('fleet')
+@RequireScreen('f09.fleet_aircraft')
 @UseGuards(StaffGuard)
 @UseFilters(ApiExceptionFilter)
 @UsePipes(ApiValidationPipe)

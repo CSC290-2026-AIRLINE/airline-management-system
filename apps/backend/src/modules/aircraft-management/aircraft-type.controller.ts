@@ -7,8 +7,10 @@ import { ApiExceptionFilter } from './api-exception.filter'
 import { ApiValidationPipe } from './api-validation.pipe'
 import { CloneAircraftTypeDto, CreateAircraftTypeDto, UpdateAircraftTypeDto } from './dto/aircraft-type.dto'
 import { StaffGuard } from './staff.guard'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('aircraft-types')
+@RequireScreen('f09.aircraft_types')
 @UseGuards(StaffGuard)
 @UseFilters(ApiExceptionFilter)
 @UsePipes(ApiValidationPipe)
