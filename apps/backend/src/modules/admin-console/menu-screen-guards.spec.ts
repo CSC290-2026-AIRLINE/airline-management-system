@@ -10,6 +10,7 @@ import { CargoController } from '../cargo/cargo.controller'
 import { CargoClaimsController } from '../cargo/cargo-claims.controller'
 import { CargoDeskController } from '../cargo/cargo-desk.controller'
 import { CargoSettingsController } from '../cargo/cargo-settings.controller'
+import { CargoTestToolsController } from '../cargo/cargo-test-tools.controller'
 import { CrewPayController } from '../payments-crew-pay/crew-pay.controller'
 
 // ESM-only dependencies that Jest cannot load here; these tests only read decorator metadata.
@@ -28,11 +29,15 @@ const CONTROLLERS: Type<unknown>[] = [
   CargoClaimsController,
   CargoDeskController,
   CargoSettingsController,
+  CargoTestToolsController,
   CrewPayController,
 ]
 
-/** Routes left open to any staff on purpose: the flight scheduling page reads the aircraft list and availability. */
-const SHARED_READS = new Set(['AircraftController.findAll', 'AircraftController.getAvailable'])
+/**
+ * Routes left open to any staff on purpose: the flight scheduling page reads the aircraft list and availability, and the
+ * Fleet page loads the aircraft-types list beside the aircraft list.
+ */
+const SHARED_READS = new Set(['AircraftController.findAll', 'AircraftController.getAvailable', 'AircraftTypeController.findAll'])
 /** Open to a customer token too (booking, check-in, baggage and cargo read them), so there is no staff screen to ask for. */
 const PUBLIC_READS = new Set(['AircraftController.getSeatMap', 'AircraftController.getCapacity'])
 
@@ -59,10 +64,24 @@ describe('staff routes of F9, F17 and crew pay name a screen', () => {
     }
   })
 
-  it('keeps the two shared aircraft reads open to staff', () => {
-    const proto = AircraftController.prototype as unknown as Record<string, object>
+  it('keeps the shared reads open to staff', () => {
+    const aircraft = AircraftController.prototype as unknown as Record<string, object>
     for (const name of ['findAll', 'getAvailable']) {
-      expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, proto[name])).toBeUndefined()
+      expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, aircraft[name])).toBeUndefined()
     }
+    const types = AircraftTypeController.prototype as unknown as Record<string, object>
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, types.findAll)).toBeUndefined()
+  })
+
+  /**
+   * A page must hold the screen of every endpoint it calls, or a role with just that screen loses the page. The Readiness page
+   * calls /fleet/* and /turnarounds/*; the cargo desk drives the test tools. Pin both.
+   */
+  it.each([
+    [FleetController, 'f09.aircraft_readiness'],
+    [TurnaroundController, 'f09.aircraft_readiness'],
+    [CargoTestToolsController, 'f17.cargo_desk'],
+  ] as const)('%p is the screen of the page that calls it', (controller, screen) => {
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, controller)).toBe(screen)
   })
 })

@@ -10,10 +10,13 @@ import { StaffGuard } from './staff.guard'
 import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('aircraft-types')
-@RequireScreen('f09.aircraft_types')
 @UseGuards(StaffGuard)
 @UseFilters(ApiExceptionFilter)
 @UsePipes(ApiValidationPipe)
+/**
+ * The list stays open to any staff: the Fleet page loads it beside the aircraft list for its type column and the add form.
+ * Everything else is the Aircraft types page's, so it needs that screen.
+ */
 export class AircraftTypeController {
   constructor(
     private readonly aircraftTypeService: AircraftTypeService,
@@ -25,23 +28,27 @@ export class AircraftTypeController {
     return this.aircraftTypeService.findAll()
   }
 
+  @RequireScreen('f09.aircraft_types')
   @Post()
   async create(@Body() dto: CreateAircraftTypeDto, @CurrentUser() user: AuthenticatedUser) {
     const staffId = await this.currentStaff.resolveStaffId(user.id)
     return this.aircraftTypeService.create(dto, staffId)
   }
 
+  @RequireScreen('f09.aircraft_types')
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftTypeService.findOne(id)
   }
 
+  @RequireScreen('f09.aircraft_types')
   @Put(':id')
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateAircraftTypeDto, @CurrentUser() user: AuthenticatedUser) {
     const staffId = await this.currentStaff.resolveStaffId(user.id)
     return this.aircraftTypeService.update(id, dto, staffId)
   }
 
+  @RequireScreen('f09.aircraft_types')
   @Post(':id/clone')
   async clone(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CloneAircraftTypeDto, @CurrentUser() user: AuthenticatedUser) {
     const staffId = await this.currentStaff.resolveStaffId(user.id)

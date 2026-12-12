@@ -51,7 +51,7 @@ class CreateTestBookingsDto {
 }
 
 @Controller('staff/cargo/test')
-@RequireScreen('f17.rates_settings')
+@RequireScreen('f17.cargo_desk')
 @UseGuards(CargoStaffGuard)
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 export class CargoTestToolsController {

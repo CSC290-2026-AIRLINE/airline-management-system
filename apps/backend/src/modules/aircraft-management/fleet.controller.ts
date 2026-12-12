@@ -10,7 +10,7 @@ import { StaffGuard } from './staff.guard'
 import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('fleet')
-@RequireScreen('f09.fleet_aircraft')
+@RequireScreen('f09.aircraft_readiness')
 @UseGuards(StaffGuard)
 @UseFilters(ApiExceptionFilter)
 @UsePipes(ApiValidationPipe)
