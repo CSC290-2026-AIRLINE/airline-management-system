@@ -37,7 +37,8 @@ export function useSessionTranscript(session: ReportSession | null): SessionTran
     }
     let cancelled = false
     ;(async () => {
-      setState((prev) => ({ ...prev, sessionId, loading: true, error: null }))
+      // Drop the previous chat here: keeping it would show it for a moment as this session's.
+      setState({ sessionId, loading: true, error: null, transcript: null })
       try {
         const transcript = await getReportSessionTranscript(sessionId)
         if (cancelled) return
@@ -66,5 +67,6 @@ export function useSessionTranscript(session: ReportSession | null): SessionTran
   if (state.sessionId !== sessionId) {
     return { loading: sessionId !== null, error: null, transcript: null, reload }
   }
-  return { loading: state.loading, error: state.error, transcript: state.transcript, reload }
+  const transcript = state.transcript?.id === sessionId ? state.transcript : null
+  return { loading: state.loading, error: state.error, transcript, reload }
 }
