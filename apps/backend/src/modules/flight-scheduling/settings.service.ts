@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 
 const SETTING_KEYS = ['holding_limit_minutes', 'airline_code', 'approval_mode', 'approval_response_delay_minutes']
@@ -26,7 +26,8 @@ export class SettingsService {
   // One key from PUT flight-settings/:key, with the value in `{ value }`. A numeric key also takes its number as text.
   updateOne(key: string, body: unknown) {
     if (!SETTING_KEYS.includes(key)) throw new NotFoundException(`unknown setting ${key}`)
-    const raw = isObject(body) ? body.value : undefined
+    if (!isObject(body)) throw new BadRequestException('body must be a JSON object')
+    const raw = body.value
     const numeric = key === 'holding_limit_minutes' || key === 'approval_response_delay_minutes'
     const value = numeric && typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw
     return this.update({ [key]: value })
@@ -62,7 +63,7 @@ export class SettingsService {
     if (saves.length === 0 && errors.length === 0) {
       errors.push('send holding_limit_minutes, airline_code, approval_mode or approval_response_delay_minutes')
     }
-    if (errors.length) throw new BadRequestException(errors)
+    if (errors.length) throw new UnprocessableEntityException(errors)
 
     // One transaction, so a request that sends both keys saves both or neither. updated_at is audit metadata, so the real clock is
     // fine. ponytail: updated_by stays empty until staff ids are looked up from the token.

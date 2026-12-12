@@ -9,6 +9,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import { batchSummary } from '../dto/operations.dto'
 import type {
   AircraftChangeInput,
   BatchAircraftInput,
@@ -147,7 +148,7 @@ export class FlightOperationsService {
     }
     // Unknown ids have no departure time, so they come last, after the flights in departure order.
     for (const flight_id of flightIds.filter((id) => !known.has(id))) results.push({ flight_id, status: 404, error: 'Flight not found' })
-    return { results }
+    return { results, summary: batchSummary(results) }
   }
 
   /** Active partner airlines, for rebooking a cancelled flight, each with the routes it flies (partner_airline_route). */
