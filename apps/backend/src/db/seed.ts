@@ -7421,6 +7421,113 @@ async function seedFeature16Sessions() {
       })
     }
   }
+
+  /** Question and answer pairs the robot is asked, as `[question, answer]`. A null answer is a question it could not answer. */
+  const F16_QA: [string, string | null][] = [
+    ['Where is Gate A1?', 'Take the escalators ahead and follow signs for Concourse A; Gate A1 is 150 metres on your left.'],
+    ['Where is Gate B4?', 'Gate B4 is in Concourse B on Level 2. Take the shuttle train and it is the fourth gate on your right.'],
+    ['Which gate does XX101 leave from?', 'Flight XX101 boards at Gate A1. Please check the display boards for any change.'],
+    ['When does boarding start for XX101?', 'Boarding for flight XX101 begins 40 minutes before scheduled departure.'],
+    ['Is flight XX204 on time?', 'Flight XX204 is on time and expected to depart as scheduled.'],
+    ['Is my flight delayed?', 'Please tell me your flight number and I will check its status for you.'],
+    ['Where can I check in?', 'Check-in counters are on Level 3, rows C to F. Online check-in closes 60 minutes before departure.'],
+    ['What time does check-in close?', 'Check-in counters close 60 minutes before departure for international flights.'],
+    ['What is the carry-on baggage weight limit?', 'All cabins allow one carry-on bag up to 7 kg within 56 x 36 x 23 cm.'],
+    ['How much checked baggage can I bring?', 'Economy allows 20 kg, premium economy 30 kg and business 40 kg of checked baggage.'],
+    ['Where do I collect my bags?', 'Baggage claim is on Level 1. The belt number for your flight is on the arrivals display.'],
+    ['I lost my luggage. What should I do?', 'Please go to the baggage service desk on Level 1, near belt 4, and show your baggage tag.'],
+    ['Where is the Flython Lounge?', 'The Flython Lounge is located on Level 3 near Gate B1.'],
+    ['Can I use the lounge with an economy ticket?', 'Economy passengers can enter for a day fee at the lounge desk, subject to space.'],
+    ['Where is the nearest restroom?', 'Restrooms are at the end of each concourse and next to the food court on Level 2.'],
+    ['Where can I eat?', 'The food court on Level 2 is open from 6 am to midnight, with cafes near Gates A3 and B2.'],
+    ['Is there free Wi-Fi?', 'Yes, connect to "Flython-Free" and accept the terms. It is free for the whole terminal.'],
+    ['Where can I charge my phone?', 'Charging points are at every gate seat row, and charging lockers are near Gate B1.'],
+    ['Where is the pharmacy?', 'The pharmacy is on Level 2 next to the food court, open from 8 am to 10 pm.'],
+    ['Where is the currency exchange?', 'There are two exchange counters, one in the arrivals hall and one on Level 2 after security.'],
+    ['Where is the prayer room?', 'The prayer room is on Level 2, beside the restrooms at the end of Concourse A.'],
+    ['Where is the smoking area?', 'The smoking room is on Level 3 near Gate B6. Smoking is not allowed anywhere else.'],
+    ['How do I get to the city centre?', 'Take the airport rail link from Level B1 to the city in about 30 minutes, every 10 minutes.'],
+    ['Where do I get a taxi?', 'Taxis wait at Level 1, door 4. Please use the metered queue and ask for a receipt.'],
+    ['Is there a shuttle to the hotel?', 'Hotel shuttles leave from Level 1, door 7, every 20 minutes. Show your booking to the driver.'],
+    ['Where is the security check?', 'Security is after check-in on Level 3. Follow the blue signs to Departures.'],
+    ['Can I bring liquids through security?', 'Liquids must be in containers of 100 ml or less, all in one clear bag of one litre.'],
+    ['Do I need to take my laptop out?', 'Yes, please place laptops and tablets in a separate tray at security.'],
+    ['Where is the immigration counter?', 'Immigration is on Level 3 after security. Have your passport and boarding pass ready.'],
+    ['Where is the duty free shop?', 'Duty free is past immigration on Level 3, in the central hall before the concourses.'],
+    ['Can I change my seat?', 'Seat changes are made at the check-in counter or on the Flython app until check-in closes.'],
+    ['How do I get a boarding pass?', 'Show your booking reference or passport at a check-in kiosk and it will print your pass.'],
+    ['I missed my flight. What now?', 'Please go to the Flython service desk on Level 3 and an agent will help you rebook.'],
+    ['Can I get a refund for my ticket?', 'Refund rules depend on your fare. The service desk on Level 3 can look at your booking.'],
+    ['Can I rebook onto an earlier flight?', null],
+    ['Can I upgrade to business class?', null],
+    ['Why was my card declined at the shop?', null],
+    ['Do you have a nursing room?', 'Yes, a nursing room is on Level 2 next to the restrooms at the end of Concourse B.'],
+    ['Is there a wheelchair service?', 'Wheelchair help is free. Ask at any check-in counter or press the call button at the gate.'],
+    ['Can I travel with a pet?', 'Small pets can travel in the cabin in an approved carrier up to 7 kg. Larger pets travel as cargo.'],
+    ['What is the weather like in Phuket?', null],
+    ['Can you tell me a joke?', null],
+    ['What is the time now?', 'It is shown on the screen above me. Thank you for asking.'],
+    ['Where is the children play area?', 'The play area is on Level 2 near Gate A5, for children aged 3 to 10 with an adult.'],
+    ['Where can I buy a SIM card?', 'SIM card counters are in the arrivals hall, next to the currency exchange.'],
+  ]
+
+  /** A small fixed-seed random generator, so every run of the seed writes the same history. */
+  function seededRandom(seed: number): () => number {
+    let state = seed >>> 0
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0
+      let t = state
+      t = Math.imul(t ^ (t >>> 15), t | 1)
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+  }
+
+  /**
+   * Two years of robot conversations for the F16 reports (so the 12-month view has a previous year to compare with): busier at weekends and lately, one to six questions each, about one in
+   * ten left unanswered, and a few still open today. Rows go in with `skipDuplicates` on fixed ids, so a second run adds none.
+   */
+  async function seedFeature16History() {
+    const random = seededRandom(1616)
+    const sessions: { id: string; started_at: Date; ended_at: Date | null }[] = []
+    const details: { session_id: string; seq: number; question: string; answer: string | null }[] = []
+    const nowMs = NOW.getTime()
+    let number = 4 // 1 to 3 are the hand-written sessions above
+
+    for (let offset = -730; offset <= 0; offset++) {
+      const day = new Date(TODAY_UTC.getTime() + offset * DAY_MS)
+      const weekend = day.getUTCDay() === 0 || day.getUTCDay() === 6
+      const recency = 1 + Math.max(0, 1 - Math.abs(offset) / 120) * 2.5
+      const count = Math.round((0.5 + random() * 2.5) * recency * (weekend ? 1.4 : 1))
+
+      for (let i = 0; i < count; i++) {
+        // The robot is busiest from about 6 am to 10 pm Bangkok time, which is 23:00 to 15:00 UTC.
+        const startedAt = new Date(day.getTime() + Math.floor((random() * 16 - 1) * HOUR_MS))
+        const id = sid('i16', number++) // numbered before any skip, so the ids do not move when the seed runs later in the day
+        if (startedAt.getTime() >= nowMs - 10 * 60_000) continue
+        const questions = 1 + Math.floor(random() * random() * 6)
+        const minutes = Math.max(1, Math.round(questions * (1 + random() * 1.8)))
+        const endedAt = new Date(startedAt.getTime() + minutes * 60_000)
+        // A session whose end would be in the future is one that is still going.
+        const stillOpen = endedAt.getTime() > nowMs
+        sessions.push({ id, started_at: startedAt, ended_at: stillOpen ? null : endedAt })
+        const used = new Set<number>()
+        for (let seq = 1; seq <= questions; seq++) {
+          let index = Math.floor(random() * F16_QA.length)
+          while (used.has(index) && used.size < F16_QA.length) index = (index + 1) % F16_QA.length
+          used.add(index)
+          const [question, answer] = F16_QA[index]
+          details.push({ session_id: id, seq, question, answer })
+        }
+      }
+    }
+
+    await prisma.interaction_session.createMany({ data: sessions, skipDuplicates: true })
+    await prisma.session_detail.createMany({ data: details, skipDuplicates: true })
+    console.log(`F16: ${sessions.length} robot sessions, ${details.length} questions`)
+  }
+
+  await seedFeature16History()
 }
 
 // ── Main Orchestrator ────────────────────────────────────────────────────────────────────────────────────────
