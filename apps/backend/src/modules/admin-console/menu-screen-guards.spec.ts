@@ -1,6 +1,12 @@
 import 'reflect-metadata'
 import type { Type } from '@nestjs/common'
 import { MENU_SCREENS } from './self-register'
+import { F04_SCREENS } from '../pricing/pricing.screens'
+import { F5_SCREENS } from '../payments-checkout/guards/f5-screens'
+import { F06_SCREENS } from '../checkin-boarding/checkin-boarding.screens'
+import { F08_SCREENS } from '../crew-rostering/crew-rostering.screens'
+import { F10_SCREENS } from '../baggage/baggage.screens'
+import { F11_SCREENS } from '../loyalty/screens'
 import { REQUIRE_SCREEN_KEY } from './guards/screen-access.guard'
 import { AircraftController } from '../aircraft-management/aircraft.controller'
 import { AircraftTypeController } from '../aircraft-management/aircraft-type.controller'
@@ -41,7 +47,7 @@ const SHARED_READS = new Set(['AircraftController.findAll', 'AircraftController.
 /** Open to a customer token too (booking, check-in, baggage and cargo read them), so there is no staff screen to ask for. */
 const PUBLIC_READS = new Set(['AircraftController.getSeatMap', 'AircraftController.getCapacity'])
 
-const registered = new Set([...MENU_SCREENS.map((s) => s.code)])
+const registered = new Set([...MENU_SCREENS, ...F5_SCREENS].map((s) => s.code))
 
 function routes(controller: Type<unknown>): { name: string; handler: object }[] {
   const proto = controller.prototype as Record<string, unknown>
@@ -83,5 +89,19 @@ describe('staff routes of F9, F17 and crew pay name a screen', () => {
     [CargoTestToolsController, 'f17.cargo_desk'],
   ] as const)('%p is the screen of the page that calls it', (controller, screen) => {
     expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, controller)).toBe(screen)
+  })
+})
+
+/**
+ * `registerSelfScreens` treats the list a feature passes as the feature's whole set and turns off every other screen with
+ * the same code prefix. A menu screen sharing a prefix with a feature that registers its own list would be switched off at
+ * boot (this is how Pay runs and My pay vanished from the menu), so the two must never overlap.
+ */
+describe('menu screens do not share a code prefix with a feature that registers its own list', () => {
+  const prefix = (code: string) => code.split('.')[0]
+  const owned = new Set([F04_SCREENS, F5_SCREENS, F06_SCREENS, F08_SCREENS, F10_SCREENS, F11_SCREENS].flat().map((s) => prefix(s.code)))
+
+  it.each(MENU_SCREENS.map((s) => [s.code] as const))('%s', (code) => {
+    expect(owned.has(prefix(code))).toBe(false)
   })
 })

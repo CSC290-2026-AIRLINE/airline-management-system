@@ -45,8 +45,6 @@ export const MENU_SCREENS: SelfRegisterScreen[] = [
   { code: 'f17.flight_cargo', name: 'Flight cargo', kind: 'assignable', feature_no: '17' },
   { code: 'f17.claims', name: 'Cargo claims', kind: 'assignable', feature_no: '17' },
   { code: 'f17.rates_settings', name: 'Rates and settings', kind: 'assignable', feature_no: '17' },
-  { code: 'f5.pay_runs', name: 'Pay runs', kind: 'assignable', feature_no: '5' },
-  { code: 'f5.my_pay', name: 'My pay', kind: 'assignable', feature_no: '5' },
 ]
 
 /** Concatenated list F15 owns and self-registers on `OnModuleInit`. */
