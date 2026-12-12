@@ -156,6 +156,14 @@ export function AppSidebar({ roleName, onSignOut, expandedGroup }: { roleName: s
     setQuery('')
     setReveal((previous) => ({ group: entry.group, key: navKey(entry), n: (previous?.n ?? 0) + 1 }))
   }
+  // Most workspaces mount their own shell, so opening a page from another workspace builds a fresh sidebar and the scroll
+  // above is lost with the old one. A new sidebar scrolls to the page it is on instead.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      document.querySelector('[data-nav-key][data-active="true"]')?.scrollIntoView({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
   useEffect(() => {
     if (!reveal) return
     const frame = requestAnimationFrame(() => {
