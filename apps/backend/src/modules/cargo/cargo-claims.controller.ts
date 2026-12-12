@@ -3,6 +3,7 @@ import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-val
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import { CargoStaffGuard } from './guards/cargo-staff.guard'
 import { CargoClaimsService } from './cargo-claims.service'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 class DecisionDto {
   @IsString()
@@ -20,6 +21,7 @@ class DecisionDto {
 }
 
 @Controller('staff/cargo/claims')
+@RequireScreen('f17.claims')
 @UseGuards(CargoStaffGuard)
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 export class CargoClaimsController {

@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { Banknote, ChevronRight, Gift, LogOut, Search, TriangleAlert, Undo2, Wallet } from 'lucide-react'
+import { ChevronRight, LogOut } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@staff-web/components/ui/collapsible'
 import { ScrollArea } from '@staff-web/components/ui/scroll-area'
 import {
@@ -21,59 +21,31 @@ import flythonLogo from '../assets/flython-logo.svg'
 import flythonLogoMark from '../assets/flython-logo-mark.svg'
 import sidebarPattern from '../assets/sidebar-pattern.png'
 import { groupKey, readOpen, writeOpen } from '../hooks/persisted-open'
-import {
-  ADMIN_ITEMS,
-  CARGO_ITEMS,
-  CATERING_ITEMS,
-  CHECKIN_ITEMS,
-  CREW_ITEMS,
-  CUSTOMER_SERVICE_ITEMS,
-  FLIGHT_SCHEDULING_ITEMS,
-  GROUPS,
-  LOYALTY_ITEMS,
-  BAGGAGE_ITEMS,
-  PRICING_ITEMS,
-  BI_ITEM,
-  type NavItem,
-} from '../nav-items'
-
-/** A screen whose team has registered a route. A plain link, so the page swaps in without remounting the sidebar frame. */
-function LinkedItem({
-  item,
-  pathname,
-  indent = false,
-}: {
-  item: NavItem & { to: NonNullable<NavItem['to']> }
-  pathname: string
-  indent?: boolean
-}) {
-  const prefix = item.activePrefix ?? item.to
-  return (
-    <SidebarMenuItem>
-      <SidebarMenuButton
-        asChild
-        isActive={pathname === prefix || pathname.startsWith(prefix + '/')}
-        tooltip={item.label}
-        className={indent ? 'pl-4' : undefined}
-      >
-        <Link to={item.to} search={item.to === '/security-screening/screening-queue' ? { status: 'needs-review' } : undefined}>
-          <item.icon />
-          <span>{item.label}</span>
-        </Link>
-      </SidebarMenuButton>
-    </SidebarMenuItem>
-  )
-}
+import { NAV_ENTRIES } from '../nav-entries'
+import { groupEntries, searchEntries, visibleEntries, type NavEntry } from '../nav-search'
+import { useMyAccess } from './MyAccessProvider'
+import { SidebarSearchInput, type LinkTo } from './SidebarSearch'
 
 /**
  * A sidebar group whose header opens and closes it. Closed = quiet and chevron right; open = bright and chevron down.
  * In the collapsed icon rail the header is hidden, a bar closes the group, and every item's icon shows, even in a closed group.
  */
-function NavGroup({ label, defaultOpen = true, children }: { label: string; defaultOpen?: boolean; children: ReactNode }) {
+function NavGroup({
+  label,
+  defaultOpen = true,
+  persist = true,
+  children,
+}: {
+  label: string
+  defaultOpen?: boolean
+  /** False for the search results: always open, and leaves the saved open/closed state of the real group alone. */
+  persist?: boolean
+  children: ReactNode
+}) {
   return (
     <Collapsible
-      defaultOpen={readOpen(groupKey(label), defaultOpen)}
-      onOpenChange={(open) => writeOpen(groupKey(label), open)}
+      defaultOpen={persist ? readOpen(groupKey(label), defaultOpen) : defaultOpen}
+      onOpenChange={persist ? (open) => writeOpen(groupKey(label), open) : undefined}
       className="group/collapsible"
     >
       <SidebarGroup className="py-1">
@@ -95,15 +67,68 @@ function NavGroup({ label, defaultOpen = true, children }: { label: string; defa
   )
 }
 
-/** The Payments & Refunds screens (Feature 5), in the F5 frames' order. Pay Runs and My Pay are Feature 5c's (crew pay). */
-const PAYMENTS_ITEMS: (NavItem & { to: NonNullable<NavItem['to']> })[] = [
-  { label: 'Payment Lookup', icon: Search, to: '/payments/lookup' },
-  { label: 'Refund Queue', icon: Undo2, to: '/payments/refunds' },
-  { label: 'Compensation & Vouchers', icon: Gift, to: '/payments/compensation' },
-  { label: 'Payment Exceptions', icon: TriangleAlert, to: '/payments/exceptions' },
-  { label: 'Pay Runs', icon: Banknote, to: '/payments/pay-runs' },
-  { label: 'My Pay', icon: Wallet, to: '/payments/my-pay' },
-]
+/** Identifies a sidebar link, so the sidebar can scroll to it. */
+const navKey = (entry: NavEntry) => `${entry.to}:${entry.label}`
+
+/** One sidebar link, used for the groups and for the search matches alike. */
+function NavLinkItem({
+  entry,
+  pathname,
+  indent,
+  onPick,
+}: {
+  entry: NavEntry
+  pathname: string
+  indent: boolean
+  /** Called when the link is clicked; the search uses it to put the sidebar back on the page it opened. */
+  onPick?: (entry: NavEntry) => void
+}) {
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton asChild isActive={entry.isActive(pathname)} tooltip={entry.label} className={indent ? 'pl-4' : undefined}>
+        <Link to={entry.to as LinkTo} search={entry.search as never} data-nav-key={navKey(entry)} onClick={() => onPick?.(entry)}>
+          <entry.icon />
+          <span>{entry.label}</span>
+        </Link>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  )
+}
+
+/** The matches in the sidebar's own style: a lone match is just its item, several sit under their (open) group header. */
+function SearchResults({ entries, pathname, onPick }: { entries: NavEntry[]; pathname: string; onPick: (entry: NavEntry) => void }) {
+  if (entries.length === 0) {
+    return (
+      <p role="status" className="px-4 py-3 text-sm text-sidebar-foreground/70">
+        No menu items match.
+      </p>
+    )
+  }
+  return (
+    <>
+      <p role="status" className="sr-only">
+        {entries.length} {entries.length === 1 ? 'match' : 'matches'}
+      </p>
+      {entries.length === 1 ? (
+        <SidebarGroup className="py-1">
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <NavLinkItem entry={entries[0]} pathname={pathname} indent={false} onPick={onPick} />
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      ) : (
+        groupEntries(entries).map(({ group, items }) => (
+          <NavGroup key={group} label={group} persist={false}>
+            {items.map((entry) => (
+              <NavLinkItem key={navKey(entry)} entry={entry} pathname={pathname} indent onPick={onPick} />
+            ))}
+          </NavGroup>
+        ))
+      )}
+    </>
+  )
+}
 
 /**
  * The admin workspace sidebar: the shadcn `Sidebar` (icon-collapsible on desktop, a sheet on a phone). Administration
@@ -113,9 +138,39 @@ const PAYMENTS_ITEMS: (NavItem & { to: NonNullable<NavItem['to']> })[] = [
  * admin console passes nothing and keeps every group open.
  */
 export function AppSidebar({ roleName, onSignOut, expandedGroup }: { roleName: string; onSignOut: () => void; expandedGroup?: string }) {
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar, state, isMobile } = useSidebar()
+  const [query, setQuery] = useState('')
+  // Only the screens this role holds: the groups and the search read the same list.
+  const { codes } = useMyAccess()
+  const visible = visibleEntries(NAV_ENTRIES, codes)
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const groupIsOpen = (label: string) => (expandedGroup === undefined ? true : label === expandedGroup)
+  // The icon rail has no room for the box, so a half-typed search must not keep hiding the groups there.
+  const searching = query.trim() !== '' && (isMobile || state === 'expanded')
+  const matches = searching ? searchEntries(visible, query) : []
+  // The link a search just opened. Its group is remounted open (`n` changes its key, and the saved state says open), then
+  // the sidebar scrolls to it, so the menu lands on the page you picked.
+  const [reveal, setReveal] = useState<{ group: string; key: string; n: number } | null>(null)
+  const pick = (entry: NavEntry) => {
+    writeOpen(groupKey(entry.group), true)
+    setQuery('')
+    setReveal((previous) => ({ group: entry.group, key: navKey(entry), n: (previous?.n ?? 0) + 1 }))
+  }
+  // Most workspaces mount their own shell, so opening a page from another workspace builds a fresh sidebar and the scroll
+  // above is lost with the old one. A new sidebar scrolls to the page it is on instead.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      document.querySelector('[data-nav-key][data-active="true"]')?.scrollIntoView({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  useEffect(() => {
+    if (!reveal) return
+    const frame = requestAnimationFrame(() => {
+      document.querySelector(`[data-nav-key="${CSS.escape(reveal.key)}"]`)?.scrollIntoView({ block: 'center' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [reveal])
 
   return (
     <Sidebar collapsible="icon">
@@ -141,6 +196,7 @@ export function AppSidebar({ roleName, onSignOut, expandedGroup }: { roleName: s
           <SidebarTrigger aria-label="Collapse sidebar" className="ml-auto hidden md:inline-flex group-data-[collapsible=icon]:hidden" />
         </div>
         <p className="px-2 text-xs text-[#b7c1d1] uppercase group-data-[collapsible=icon]:hidden">Admin workspace</p>
+        <SidebarSearchInput value={query} onChange={setQuery} first={matches[0]} onPick={pick} />
       </SidebarHeader>
 
       <SidebarContent className="relative gap-0 overflow-hidden">
@@ -150,189 +206,17 @@ export function AppSidebar({ roleName, onSignOut, expandedGroup }: { roleName: s
           type="scroll"
           className="min-h-0 flex-1 [&_[data-slot=scroll-area-scrollbar]]:w-1.5 [&_[data-slot=scroll-area-thumb]]:bg-sidebar-foreground/30 [&_[data-slot=scroll-area-viewport]>div]:block!"
         >
-          <NavGroup label="Administration" defaultOpen={groupIsOpen('Administration')}>
-            {ADMIN_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname === item.to || pathname.startsWith(item.to + '/')}
-                  tooltip={item.label}
-                  className="pl-4"
-                >
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
+          {searching && <SearchResults entries={matches} pathname={pathname} onPick={pick} />}
+          {/* Hidden, not unmounted, while searching, so each group keeps its open or closed state. */}
+          <div hidden={searching}>
+            {groupEntries(visible).map(({ group, items }) => (
+              <NavGroup key={`${group}:${reveal?.group === group ? reveal.n : 0}`} label={group} defaultOpen={groupIsOpen(group)}>
+                {items.map((entry) => (
+                  <NavLinkItem key={navKey(entry)} entry={entry} pathname={pathname} indent />
+                ))}
+              </NavGroup>
             ))}
-          </NavGroup>
-
-          <NavGroup label="Pricing & Fare Rules" defaultOpen={groupIsOpen('Pricing & Fare Rules')}>
-            {PRICING_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton asChild isActive={pathname === item.to} tooltip={item.label} className="pl-4">
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </NavGroup>
-
-          <NavGroup label="Crew & Rostering" defaultOpen={groupIsOpen('Crew & Rostering')}>
-            {CREW_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={item.match.some((path) => pathname === path || pathname.startsWith(path + '/'))}
-                  tooltip={item.label}
-                  className="pl-4"
-                >
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </NavGroup>
-
-          <NavGroup label="Check-in & Boarding" defaultOpen={groupIsOpen('Check-in & Boarding')}>
-            {CHECKIN_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton asChild isActive={pathname.startsWith(item.to)} tooltip={item.label} className="pl-4">
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </NavGroup>
-
-          <NavGroup label="Flight Scheduling" defaultOpen={groupIsOpen('Flight Scheduling')}>
-            {FLIGHT_SCHEDULING_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={
-                    pathname === item.to || item.ownsPrefixes?.some((prefix) => pathname === prefix || pathname.startsWith(prefix + '/'))
-                  }
-                  tooltip={item.label}
-                  className="pl-4"
-                >
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </NavGroup>
-
-          <NavGroup label="Service & Compensation" defaultOpen={groupIsOpen('Service & Compensation')}>
-            {CUSTOMER_SERVICE_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton asChild isActive={pathname === item.to} tooltip={item.label} className="pl-4">
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </NavGroup>
-
-          <NavGroup label="Loyalty Programme" defaultOpen={groupIsOpen('Loyalty Programme')}>
-            {LOYALTY_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname === item.to || pathname.startsWith(item.to + '/')}
-                  tooltip={item.label}
-                  className="pl-4"
-                >
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </NavGroup>
-
-          <NavGroup label="Cargo & Air Freight" defaultOpen={groupIsOpen('Cargo & Air Freight')}>
-            {CARGO_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname === item.to || pathname.startsWith(item.to + '/')}
-                  tooltip={item.label}
-                  className="pl-4"
-                >
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </NavGroup>
-
-          <NavGroup label="Lost & Found Baggage" defaultOpen={groupIsOpen('Lost & Found Baggage')}>
-            {BAGGAGE_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname === item.to || pathname.startsWith(item.to + '/')}
-                  tooltip={item.label}
-                  className="pl-4"
-                >
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </NavGroup>
-
-          <NavGroup label="Onboard Products" defaultOpen={groupIsOpen('Onboard Products')}>
-            {CATERING_ITEMS.map((item) => (
-              <SidebarMenuItem key={item.to}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname === item.to || pathname.startsWith(item.to + '/')}
-                  tooltip={item.label}
-                  className="pl-4"
-                >
-                  <Link to={item.to}>
-                    <item.icon />
-                    <span>{item.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </NavGroup>
-
-          <NavGroup label="Payments & Refunds" defaultOpen={groupIsOpen('Payments & Refunds')}>
-            {PAYMENTS_ITEMS.map((item) => (
-              <LinkedItem key={item.label} item={item} pathname={pathname} indent />
-            ))}
-          </NavGroup>
-
-          {GROUPS.map((group) => (
-            <NavGroup key={group.label} label={group.label} defaultOpen={groupIsOpen(group.label)}>
-              {group.items.map((item) => (
-                <LinkedItem key={item.label} item={item} pathname={pathname} indent />
-              ))}
-            </NavGroup>
-          ))}
-          <NavGroup label="Reports" defaultOpen={groupIsOpen('Reports')}>
-            <LinkedItem item={BI_ITEM} pathname={pathname} indent />
-          </NavGroup>
+          </div>
         </ScrollArea>
       </SidebarContent>
 

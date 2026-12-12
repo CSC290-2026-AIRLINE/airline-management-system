@@ -1,8 +1,8 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { SignIn } from '@clerk/clerk-react'
 
-// Everyone lands here after signing in, whatever page they were trying to reach.
-const AFTER_LOGIN = '/admin/staff'
+// Everyone lands here after signing in, whatever page they were trying to reach. `/home` picks the first page their role can open.
+const AFTER_LOGIN = '/home'
 
 export const Route = createFileRoute('/login')({
   beforeLoad: ({ context }) => {

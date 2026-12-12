@@ -20,6 +20,7 @@ import { CargoStaffGuard } from './guards/cargo-staff.guard'
 import { CargoDeskService } from './cargo-desk.service'
 import { CargoOperationsService } from './cargo-operations.service'
 import { isIsoDate, ParseIsoDatePipe } from './cargo-input'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 class AcceptanceDto {
   @IsNumber()
@@ -68,6 +69,7 @@ class PostEventDto {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 @Controller('staff/cargo')
+@RequireScreen('f17.cargo_desk')
 @UseGuards(CargoStaffGuard)
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 export class CargoDeskController {
@@ -148,6 +150,7 @@ export class CargoDeskController {
     return this.desk.getWaybill(awb)
   }
 
+  @RequireScreen('f17.flight_cargo')
   @Get('flights')
   listFlightsWithCargo(
     @Query('from', new ParseIsoDatePipe({ optional: true })) from?: string,
@@ -158,11 +161,13 @@ export class CargoDeskController {
     return this.desk.listFlightsWithCargo(from || today, to || today, routeId && UUID_RE.test(routeId) ? routeId : undefined)
   }
 
+  @RequireScreen('f17.flight_cargo')
   @Get('flights/:flightId')
   getFlightSummary(@Param('flightId', new ParseUUIDPipe()) flightId: string) {
     return this.desk.getFlightSummary(flightId)
   }
 
+  @RequireScreen('f17.flight_cargo')
   @Get('flights/:flightId/capacity')
   async getFlightCapacity(@Param('flightId', new ParseUUIDPipe()) flightId: string) {
     const s = await this.desk.getFlightSummary(flightId)
@@ -178,6 +183,7 @@ export class CargoDeskController {
     }
   }
 
+  @RequireScreen('f17.flight_cargo')
   @Get('flights/:flightId/manifest')
   async getFlightManifest(
     @Param('flightId', new ParseUUIDPipe()) flightId: string,

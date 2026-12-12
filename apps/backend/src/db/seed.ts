@@ -699,9 +699,36 @@ async function seedAdminConsole(
   const grants: Array<{ role: string; screens: string[] }> = [
     { role: 'check-in', screens: ['f06.counter', 'f06.issues'] },
     { role: 'gate', screens: ['f06.gate'] },
-    { role: 'cs-agent', screens: ['f13.service_compensation'] },
-    { role: 'cs-supervisor', screens: ['f13.service_compensation'] },
-    { role: 'ops', screens: ['f08.roster_runs', 'f08.crew', 'f08.rules'] },
+    {
+      role: 'cs-agent',
+      screens: ['f13.service_compensation', 'f07.customer_search', 'f03.bookings', 'f03.book_for_customer', 'f07.assistance_queue'],
+    },
+    {
+      role: 'cs-supervisor',
+      screens: ['f13.service_compensation', 'f07.customer_search', 'f03.bookings', 'f03.book_for_customer', 'f07.assistance_queue'],
+    },
+    { role: 'security', screens: ['f07.security_screening'] },
+    { role: 'cargo', screens: ['f17.cargo_desk', 'f17.flight_cargo', 'f17.claims', 'f17.rates_settings'] },
+    {
+      role: 'ops',
+      screens: [
+        'f08.roster_runs',
+        'f08.crew',
+        'f08.rules',
+        'f02.schedule_flight',
+        'f02.airports',
+        'f02.routes',
+        'f02.congestion',
+        'f09.fleet_aircraft',
+        'f09.aircraft_types',
+        'f09.aircraft_readiness',
+        'f12.product_catalog',
+        'f12.offered_menu',
+        'f12.catering_orders',
+        'f12.stock',
+        'f12.flight_report',
+      ],
+    },
     { role: 'baggage', screens: ['f10.baggage'] },
     { role: 'loyalty-admin', screens: ['f11.member_lookup', 'f11.loyalty_rules', 'f11.award_release', 'f11.lounge_desk'] },
     {
@@ -716,6 +743,8 @@ async function seedAdminConsole(
         'f5.payment_exceptions',
         'f5.refund_queue',
         'f5.compensation_vouchers',
+        'f5.pay_runs',
+        'f5.my_pay',
       ],
     },
   ]

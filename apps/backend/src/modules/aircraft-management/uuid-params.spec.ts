@@ -6,6 +6,7 @@ import { AircraftTypeService } from './aircraft-type.service'
 import { AircraftController } from './aircraft.controller'
 import { AircraftService } from './aircraft.service'
 import { CurrentStaffService } from './current-staff.service'
+import { ScreenAccessGuard } from '@backend/modules/admin-console/guards/screen-access.guard'
 import { StaffGuard } from './staff.guard'
 import { TurnaroundController } from './turnaround.controller'
 import { TurnaroundService } from './turnaround.service'
@@ -43,6 +44,9 @@ describe('path parameters of the aircraft management routes', () => {
       ],
     })
       .overrideGuard(StaffGuard)
+      .useValue({ canActivate: () => true })
+      // Role access is covered in menu-screen-guards.spec.ts; this spec is about path parameters.
+      .overrideGuard(ScreenAccessGuard)
       .useValue({ canActivate: () => true })
       .compile()
 
