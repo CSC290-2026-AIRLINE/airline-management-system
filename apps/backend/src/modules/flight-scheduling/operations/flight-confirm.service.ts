@@ -1,6 +1,6 @@
 import { ConflictException, HttpException, Inject, Injectable, UnprocessableEntityException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
-import type { BatchConfirmInput, ConfirmInput } from '../dto/operations.dto'
+import { batchSummary, type BatchConfirmInput, type ConfirmInput } from '../dto/operations.dto'
 import { assertFlightNumber } from '../flight-number'
 import { formatLocal } from '../local-time'
 import { prismaCode } from '../pagination'
@@ -52,7 +52,7 @@ export class FlightConfirmService {
         results.push({ ...base, status: e.getStatus(), error: e.getResponse() })
       }
     }
-    return { results }
+    return { results, summary: batchSummary(results) }
   }
 
   async confirm(input: ConfirmInput, actorId: string) {

@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common'
+import { BadRequestException, UnprocessableEntityException } from '@nestjs/common'
 import { parseDate } from '../pagination'
 import { asBody, Fields } from './operations.dto'
 
@@ -39,7 +39,7 @@ export function parsePolicyBody(raw: unknown): ApprovalPolicyInput {
   const offer_style = body.offer_style ?? 'slots'
   if (offer_style !== 'window' && offer_style !== 'slots') errors.push('offer_style must be window or slots')
 
-  if (errors.length) throw new BadRequestException(errors)
+  if (errors.length) throw new UnprocessableEntityException(errors)
   return { curfew_start_local, curfew_end_local, max_departure_per_hour: cap as number | null, offer_style: offer_style as OfferStyle }
 }
 

@@ -56,6 +56,9 @@ function gatesCell(a: AirportRow, counts: Record<string, number> | null) {
   )
 }
 
+// The active routes that stop an airport from being disabled.
+const blockedBy = (a: AirportRow) => (a.is_active ? (a.active_routes ?? []) : [])
+
 export function AirportsPage() {
   const { fetchWithAuth } = useAppAuth()
   // ponytail: first 100 airports; page with loadMore when the network grows past that.
@@ -125,7 +128,8 @@ export function AirportsPage() {
   async function update(a: AirportRow, change: Partial<AirportRow>, done: string) {
     setRowError(null)
     try {
-      const { iata_code, ...rest } = { ...a, ...change }
+      // active_routes is read-only; undefined is left out of the JSON body.
+      const { iata_code, ...rest } = { ...a, ...change, active_routes: undefined }
       await send(`/airports/${iata_code}`, 'PUT', rest)
       say(done)
       airports.reload()
@@ -253,6 +257,7 @@ export function AirportsPage() {
                     <Button
                       variant="outline"
                       type="button"
+                      disabled={blockedBy(a).length > 0}
                       onClick={() =>
                         void update(
                           a,
@@ -265,6 +270,12 @@ export function AirportsPage() {
                     >
                       {a.is_active ? 'Disable' : 'Enable'}
                     </Button>
+                    {blockedBy(a).length > 0 && (
+                      <div className="fs-sub">
+                        Used by {blockedBy(a).slice(0, 3).join(', ')}
+                        {blockedBy(a).length > 3 && ` and ${blockedBy(a).length - 3} more`}. Disable the routes first.
+                      </div>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
