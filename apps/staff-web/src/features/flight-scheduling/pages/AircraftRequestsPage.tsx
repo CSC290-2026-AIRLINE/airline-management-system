@@ -1,0 +1,201 @@
+import { useState } from 'react'
+import { useAppAuth } from '@staff-web/auth/AuthProvider'
+import { Button } from '@staff-web/components/ui/button'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
+import type { AircraftRequestRow, AircraftRequestStatus } from '../aircraft-requests'
+import { FormField } from '../components/FormField'
+import { ListState } from '../components/ListState'
+import { NotConnected } from '../components/NotConnected'
+import { SelectField } from '../components/SelectField'
+import { StatusPill } from '../components/StatusPill'
+import { TableWrap } from '../components/TableWrap'
+import { Toast } from '../components/Toast'
+import { CONNECTED } from '../connected'
+import { formatDateTime, formatServiceDate } from '../format'
+import { useAircraft } from '../hooks/useAircraft'
+import { useNotice } from '../hooks/useNotice'
+import { BASE, errorMessage, usePagedList } from '../hooks/usePagedList'
+import '../flight-scheduling.css'
+
+const PILL: Record<AircraftRequestStatus, { status: string; label: string }> = {
+  pending: { status: 'delayed', label: 'Pending' },
+  offered: { status: 'holding', label: 'Offered' },
+  accepted: { status: 'ok', label: 'Accepted' },
+  rejected: { status: 'failed', label: 'Rejected' },
+  cancelled: { status: 'cancelled', label: 'Cancelled' },
+  expired: { status: 'cancelled', label: 'Expired' },
+}
+
+// Both sides of "Request aircraft": the scheduler accepts or cancels, the fleet controller offers or rejects. One screen, because roles
+// are not enforced yet.
+export function AircraftRequestsPage() {
+  const { fetchWithAuth } = useAppAuth()
+  const { aircraft: fleet } = useAircraft(fetchWithAuth)
+  const [status, setStatus] = useState('')
+  const list = usePagedList<AircraftRequestRow>(`/aircraft-requests?limit=100${status && `&status=${status}`}`, fetchWithAuth)
+  const [answering, setAnswering] = useState<AircraftRequestRow | null>(null)
+  const [aircraft, setAircraft] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, say] = useNotice()
+
+  if (!CONNECTED.aircraftRequests) return <NotConnected>Aircraft requests are hidden until the aircraft_request table exists.</NotConnected>
+
+  const tailOf = (id: string | null) => (id ? (fleet.find((a) => a.id === id)?.label.split(' · ')[0] ?? id.slice(0, 8)) : '—')
+
+  async function act(id: string, action: 'respond' | 'accept' | 'cancel', body: object, done: string) {
+    setBusy(true)
+    try {
+      const res = await fetchWithAuth(`${BASE}/aircraft-requests/${id}/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      say(res.ok ? done : await errorMessage(res))
+      if (res.ok) setAnswering(null)
+      // Also after a refusal: the status on screen may be what is out of date.
+      list.reload()
+    } catch (e) {
+      say(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div className="fs-filters">
+        <SelectField label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">All statuses</option>
+          {Object.entries(PILL).map(([value, p]) => (
+            <option key={value} value={value}>
+              {p.label}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+
+      <ListState
+        loading={list.loading}
+        error={list.error}
+        empty={list.rows.length === 0}
+        noun="aircraft requests"
+        emptyText="No requests match this filter."
+      />
+      {list.rows.length > 0 && (
+        <TableWrap>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Flight</TableHead>
+                <TableHead>Date</TableHead>
+                <TableHead>Departs</TableHead>
+                <TableHead>Why</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Offered</TableHead>
+                <TableHead>Action</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {list.rows.map((r) => (
+                <TableRow key={r.id}>
+                  <TableCell className="fs-flight">{r.flight_number}</TableCell>
+                  <TableCell>{formatServiceDate(r.service_date.slice(0, 10))}</TableCell>
+                  <TableCell>{formatDateTime(r.dep_at, 'UTC')} UTC</TableCell>
+                  <TableCell className="min-w-56 whitespace-normal">
+                    {r.reason.join('; ') || '—'}
+                    {r.note && <div className="fs-sub">{r.note}</div>}
+                    {r.response_note && <div className="fs-sub">Answer: {r.response_note}</div>}
+                  </TableCell>
+                  <TableCell>
+                    <StatusPill status={PILL[r.status].status} label={PILL[r.status].label} />
+                  </TableCell>
+                  <TableCell>{tailOf(r.offered_aircraft_id)}</TableCell>
+                  <TableCell>
+                    <span className="fs-actions fs-start">
+                      {r.status === 'pending' && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            setAnswering(r)
+                            setAircraft('')
+                            setNote('')
+                          }}
+                        >
+                          Answer
+                        </Button>
+                      )}
+                      {r.status === 'offered' && (
+                        <Button type="button" size="sm" disabled={busy} onClick={() => void act(r.id, 'accept', {}, 'Offer accepted.')}>
+                          Accept
+                        </Button>
+                      )}
+                      {(r.status === 'pending' || r.status === 'offered') && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void act(r.id, 'cancel', {}, 'Request cancelled.')}
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                    </span>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableWrap>
+      )}
+
+      {answering && (
+        <div className="fs-oneoff">
+          <h3>Answer the request for {answering.flight_number}</h3>
+          <p className="fs-sub">An offer does not reserve the aircraft, so accepting it can still fail.</p>
+          <div className="fs-form-grid fs-form-grid-top">
+            <SelectField label="Aircraft to offer" value={aircraft} onChange={(e) => setAircraft(e.target.value)}>
+              <option value="">Choose an aircraft</option>
+              {fleet.map((a) => (
+                <option key={a.id} value={a.id} disabled={!a.usable}>
+                  {a.label}
+                </option>
+              ))}
+            </SelectField>
+            <FormField label="Note (required to reject)" value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
+          <div className="fs-form-actions">
+            <Button
+              type="button"
+              disabled={busy || !aircraft}
+              onClick={() =>
+                void act(
+                  answering.id,
+                  'respond',
+                  { answer: 'offer', aircraft_id: aircraft, ...(note.trim() && { note }) },
+                  'Aircraft offered.',
+                )
+              }
+            >
+              Offer
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy || !note.trim()}
+              onClick={() => void act(answering.id, 'respond', { answer: 'reject', note }, 'Request rejected.')}
+            >
+              Reject
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setAnswering(null)}>
+              Close
+            </Button>
+          </div>
+        </div>
+      )}
+      <Toast message={notice} />
+    </>
+  )
+}

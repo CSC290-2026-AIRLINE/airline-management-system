@@ -1,0 +1,171 @@
+import { ConflictException, UnprocessableEntityException } from '@nestjs/common'
+import { parseAircraftRequestBody, parseAircraftResponseBody } from '../dto/aircraft-request.dto'
+import { AircraftRequestService } from './aircraft-request.service'
+import { type AircraftRequestRow, type AircraftRequestStore } from './aircraft-requests'
+
+jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
+jest.mock('../settings.service', () => ({ SettingsService: class {} }))
+
+const STAFF = '00000000-0000-0000-0000-0000000000a1'
+const FLIGHT = '00000000-0000-0000-0000-0000000000f1'
+const OLD = '00000000-0000-0000-0000-0000000000c1'
+const NEW = '00000000-0000-0000-0000-0000000000c2'
+const NOW = new Date('2026-12-05T00:00:00Z')
+const DEP = new Date('2026-12-10T03:00:00Z')
+
+const flight = (over: object = {}) => ({
+  id: FLIGHT,
+  route_id: 'r',
+  flight_number: 'XX101',
+  service_date: new Date('2026-12-10T00:00:00Z'),
+  status: 'scheduled',
+  aircraft_id: OLD,
+  scheduled_dep_at: DEP,
+  dep_at: DEP,
+  arr_at: new Date('2026-12-10T04:15:00Z'),
+  actual_destination: null,
+  route: { origin: 'BKK', destination: 'CNX', distance_km: 600 },
+  ...over,
+})
+
+// The rules are proven against an in-memory store; no database is needed.
+class MemoryStore implements AircraftRequestStore {
+  rows: AircraftRequestRow[] = []
+  find = (id: string) => Promise.resolve(this.rows.find((r) => r.id === id) ?? null)
+  list = () => Promise.resolve([...this.rows].reverse())
+  findOpen = (n: string) =>
+    Promise.resolve(this.rows.find((r) => r.flight_number === n && ['pending', 'offered'].includes(r.status)) ?? null)
+  create: AircraftRequestStore['create'] = (data) => {
+    const row: AircraftRequestRow = {
+      ...data,
+      id: `00000000-0000-0000-0000-00000000000${this.rows.length + 1}`,
+      status: 'pending',
+      offered_aircraft_id: null,
+      response_note: null,
+      responded_by: null,
+      responded_at: null,
+    }
+    this.rows.push(row)
+    return Promise.resolve(row)
+  }
+  update: AircraftRequestStore['update'] = (id, from, data) => {
+    const row = this.rows.find((r) => r.id === id && r.status === from)
+    if (row) Object.assign(row, data)
+    return Promise.resolve(!!row)
+  }
+}
+
+describe('AircraftRequestService', () => {
+  let current = flight()
+  const db = {
+    $transaction: jest.fn((fn: (tx: object) => unknown) => fn({})),
+    flight: { findUnique: jest.fn(() => Promise.resolve(current)), findMany: jest.fn(() => Promise.resolve([current])), count: jest.fn() },
+    flight_setting: { findUnique: jest.fn(() => Promise.resolve(null)) },
+    route: {
+      findUnique: jest.fn(() =>
+        Promise.resolve({ is_active: true, ...flight().route, airport_route_originToairport: { timezone: 'Asia/Bangkok' } }),
+      ),
+    },
+  }
+  const feasibility = { checkAircraftFeasibility: jest.fn() }
+  const operations = {
+    run: jest.fn((_id: string, fn: (tx: object, f: unknown) => unknown) => fn({}, current)),
+    applyAircraftChange: jest.fn(),
+  }
+  const clock = { now: jest.fn(() => NOW) }
+  let store: MemoryStore
+  let service: AircraftRequestService
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    current = flight()
+    db.flight.count.mockResolvedValue(0)
+    clock.now.mockReturnValue(NOW)
+    feasibility.checkAircraftFeasibility.mockResolvedValue({ status: 'feasible', violations: [], pending: [] })
+    store = new MemoryStore()
+    service = new AircraftRequestService(db as never, store, feasibility as never, operations as never, clock)
+  })
+
+  const request = () => service.create({ flight_id: FLIGHT, reason: ['not available'] }, STAFF)
+  const offer = (id: string) => service.respond(id, { answer: 'offer', aircraft_id: NEW }, STAFF)
+
+  it('allows one open request per flight number and date', async () => {
+    await request()
+    await expect(request()).rejects.toThrow(ConflictException)
+    expect(store.rows).toHaveLength(1)
+  })
+
+  it('stores a stale request as expired before creating the next one', async () => {
+    await request()
+    clock.now.mockReturnValue(new Date('2026-12-11T00:00:00Z'))
+    current = flight({ dep_at: new Date('2026-12-12T03:00:00Z') })
+    store.rows[0].purpose = 'new_flight' // its own snapshot time has passed
+    await request()
+    expect(store.rows.map((r) => r.status)).toEqual(['expired', 'pending'])
+  })
+
+  it('offers without congestion for a replacement, then changes the aircraft on accept', async () => {
+    const { id } = await request()
+    await expect(offer(id)).resolves.toMatchObject({ status: 'offered', responded_by: STAFF })
+    expect(feasibility.checkAircraftFeasibility).toHaveBeenCalledWith(NEW, expect.anything(), db, { congestion: false })
+    await expect(service.accept(id, 'scheduler')).resolves.toMatchObject({ status: 'accepted' })
+    expect(operations.applyAircraftChange).toHaveBeenCalledWith({}, current, { aircraft_id: NEW }, 'scheduler')
+  })
+
+  it('does not offer an aircraft that fails a gate', async () => {
+    const { id } = await request()
+    feasibility.checkAircraftFeasibility.mockResolvedValue({ status: 'not_feasible', violations: [], pending: [] })
+    await expect(offer(id)).rejects.toThrow(ConflictException)
+    expect(store.rows[0].status).toBe('pending')
+  })
+
+  it.each([
+    ['the flight is cancelled', { status: 'cancelled' }, 'cancelled'],
+    ['the aircraft was changed another way', { aircraft_id: NEW }, 'cancelled'],
+    ['the departure has passed', { dep_at: new Date('2026-12-01T00:00:00Z') }, 'expired'],
+    ['the flight is retimed', { dep_at: new Date('2026-12-11T00:00:00Z') }, 'pending'],
+  ])('reads as the right status when %s', async (_name, change, status) => {
+    const { id } = await request()
+    current = flight(change)
+    await expect(service.get(id)).resolves.toMatchObject({ status })
+  })
+
+  it('refuses a replacement for a departed flight', async () => {
+    current = flight({ dep_at: new Date('2026-12-01T00:00:00Z') })
+    await expect(request()).rejects.toThrow(ConflictException)
+  })
+
+  it('refuses to offer the aircraft the flight already has', async () => {
+    const { id } = await request()
+    await expect(service.respond(id, { answer: 'offer', aircraft_id: OLD }, STAFF)).rejects.toThrow(UnprocessableEntityException)
+  })
+
+  const newFlight = () =>
+    service.create(
+      {
+        new_flight: { route_id: 'r', flight_number: 'XX901', service_date: flight().service_date, dep_at: DEP, arr_at: flight().arr_at },
+        reason: [],
+      },
+      STAFF,
+    )
+
+  it('refuses a new-flight request for a number and date that already have a flight', async () => {
+    db.flight.count.mockResolvedValue(1)
+    await expect(newFlight()).rejects.toThrow('flight XX901 already exists on 2026-12-10')
+    expect(store.rows).toHaveLength(0)
+  })
+
+  it('runs the gates again when a new-flight offer is accepted', async () => {
+    const { id } = await newFlight()
+    await offer(id)
+    feasibility.checkAircraftFeasibility.mockResolvedValue({ status: 'not_feasible', violations: [], pending: [] })
+    await expect(service.accept(id, STAFF)).rejects.toThrow(ConflictException)
+    expect(store.rows[0].status).toBe('offered')
+  })
+
+  it('requires an aircraft to offer and a note to reject', () => {
+    expect(() => parseAircraftResponseBody({ answer: 'offer' })).toThrow()
+    expect(() => parseAircraftResponseBody({ answer: 'reject' })).toThrow()
+    expect(parseAircraftRequestBody({ flight_id: FLIGHT })).toMatchObject({ flight_id: FLIGHT, reason: [] })
+  })
+})

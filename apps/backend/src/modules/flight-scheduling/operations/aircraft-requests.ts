@@ -1,0 +1,92 @@
+import { Injectable } from '@nestjs/common'
+import { DbService } from '@backend/db/db.service'
+import type { Tx } from './flight-event-writer'
+
+// Storage for aircraft requests ("Request aircraft"), in the aircraft_request table.
+
+export const AIRCRAFT_REQUESTS = Symbol('AIRCRAFT_REQUESTS')
+
+export const OPEN_STATUSES = ['pending', 'offered'] as const
+export const REQUEST_STATUSES = [...OPEN_STATUSES, 'accepted', 'rejected', 'cancelled', 'expired'] as const
+export type RequestStatus = (typeof REQUEST_STATUSES)[number]
+
+export interface AircraftRequestRow {
+  id: string
+  purpose: 'new_flight' | 'replacement'
+  flight_id: string | null
+  /** The flight's aircraft when a replacement was requested; a different one later cancels the request. */
+  flight_aircraft_id: string | null
+  route_id: string
+  flight_number: string
+  service_date: Date
+  dep_at: Date
+  arr_at: Date
+  reason: string[]
+  note: string | null
+  status: RequestStatus
+  offered_aircraft_id: string | null
+  response_note: string | null
+  requested_by: string
+  requested_at: Date
+  responded_by: string | null
+  responded_at: Date | null
+}
+
+export type NewAircraftRequest = Omit<
+  AircraftRequestRow,
+  'id' | 'status' | 'offered_aircraft_id' | 'response_note' | 'responded_by' | 'responded_at'
+>
+
+export interface RequestFilter {
+  status?: RequestStatus
+  flight_number?: string
+  service_date?: Date
+  cursor?: string
+  take: number
+}
+
+export interface AircraftRequestStore {
+  find(id: string): Promise<AircraftRequestRow | null>
+  /** Newest first. */
+  list(filter: RequestFilter): Promise<AircraftRequestRow[]>
+  /** The stored pending or offered request of a flight number and date; the table allows one. */
+  findOpen(flightNumber: string, serviceDate: Date, tx: Tx): Promise<AircraftRequestRow | null>
+  /** Throws a Prisma P2002 error when an open request already exists. */
+  create(data: NewAircraftRequest, tx: Tx): Promise<AircraftRequestRow>
+  /** Changes the row only while it still has status `from`; false when someone else changed it first. */
+  update(id: string, from: RequestStatus, data: Partial<AircraftRequestRow>, tx?: Tx): Promise<boolean>
+}
+
+@Injectable()
+export class DbAircraftRequestStore implements AircraftRequestStore {
+  constructor(private readonly db: DbService) {}
+
+  async find(id: string) {
+    return (await this.db.aircraft_request.findUnique({ where: { id } })) as AircraftRequestRow | null
+  }
+
+  async list({ status, flight_number, service_date, cursor, take }: RequestFilter) {
+    // A stored pending or offered row may be shown as expired or cancelled, so those two filters also read open rows.
+    const stored = status === 'expired' || status === 'cancelled' ? { in: [status, ...OPEN_STATUSES] } : status
+    return (await this.db.aircraft_request.findMany({
+      where: { status: stored, flight_number, service_date },
+      orderBy: [{ requested_at: 'desc' }, { id: 'desc' }],
+      take,
+      ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+    })) as AircraftRequestRow[]
+  }
+
+  async findOpen(flightNumber: string, serviceDate: Date, tx: Tx) {
+    return (await tx.aircraft_request.findFirst({
+      where: { flight_number: flightNumber, service_date: serviceDate, status: { in: [...OPEN_STATUSES] } },
+    })) as AircraftRequestRow | null
+  }
+
+  async create(data: NewAircraftRequest, tx: Tx) {
+    return (await tx.aircraft_request.create({ data })) as AircraftRequestRow
+  }
+
+  async update(id: string, from: RequestStatus, data: Partial<AircraftRequestRow>, tx: Tx = this.db) {
+    return (await tx.aircraft_request.updateMany({ where: { id, status: from }, data })).count === 1
+  }
+}
