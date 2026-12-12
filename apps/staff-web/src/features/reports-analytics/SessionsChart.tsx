@@ -1,4 +1,5 @@
-import { formatDayMonth } from './format'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@staff-web/components/ui/tooltip'
+import { formatCount, formatDayMonth, formatDayMonthYear } from './format'
 import type { DailySessionPoint } from './types'
 
 const BASELINE = 200
@@ -65,37 +66,68 @@ export function SessionsChart({ points, summary }: SessionsChartProps) {
         <p className="ra-cardSummary">{summary}</p>
       </header>
 
-      <div className="ra-chart" role="img" aria-label={`Sessions per day, ${points.length} days`}>
-        {gridlines.map((value) => (
-          <div key={value} className={`ra-gridline${value === 0 ? ' ra-gridline--baseline' : ''}`} style={{ top: BASELINE - value * unit }}>
-            <span className="ra-yLabel">{value}</span>
-          </div>
-        ))}
-
-        {points.map((point, index) => {
-          const height = point.sessions > 0 ? Math.max(1, Math.round(point.sessions * unit)) : 0
-          const { left, width } = barLayout(index, points.length)
-          const isToday = index === points.length - 1
-          return (
+      <TooltipProvider delayDuration={80}>
+        <div className="ra-chart" role="group" aria-label={`Sessions per day, ${points.length} days`}>
+          {gridlines.map((value) => (
             <div
-              key={point.date}
-              className={`ra-bar${isToday ? ' ra-bar--today' : ''}`}
-              style={{ left, width, top: BASELINE - height, height }}
-              title={`${formatDayMonth(point.date)}: ${point.sessions} sessions`}
-            />
-          )
-        })}
+              key={value}
+              className={`ra-gridline${value === 0 ? ' ra-gridline--baseline' : ''}`}
+              style={{ top: BASELINE - value * unit }}
+            >
+              <span className="ra-yLabel">{value}</span>
+            </div>
+          ))}
 
-        {labelled.map((index) => (
-          <p
-            key={points[index].date}
-            className="ra-xLabel"
-            style={{ left: barLayout(index, points.length).left + barLayout(index, points.length).width / 2 }}
-          >
-            {formatDayMonth(points[index].date)}
-          </p>
-        ))}
-      </div>
+          {points.map((point, index) => {
+            const height = point.sessions > 0 ? Math.max(1, Math.round(point.sessions * unit)) : 0
+            const { left, width } = barLayout(index, points.length)
+            const isToday = index === points.length - 1
+            return (
+              <div
+                key={point.date}
+                className={`ra-bar${isToday ? ' ra-bar--today' : ''}`}
+                style={{ left, width, top: BASELINE - height, height }}
+                aria-hidden="true"
+              />
+            )
+          })}
+
+          {/* One hover and keyboard target per day, as tall as the plot, so a day with no sessions can still be read. */}
+          {points.map((point, index) => {
+            const slot = PLOT_WIDTH / points.length
+            const isToday = index === points.length - 1
+            const summaryLine = `${formatCount(point.sessions)} ${point.sessions === 1 ? 'session' : 'sessions'}`
+            return (
+              <Tooltip key={point.date}>
+                <TooltipTrigger asChild>
+                  <div
+                    className="ra-barHit"
+                    tabIndex={0}
+                    role="img"
+                    aria-label={`${formatDayMonthYear(point.date)}: ${summaryLine}`}
+                    style={{ left: PLOT_LEFT + index * slot, width: slot, height: BASELINE }}
+                  />
+                </TooltipTrigger>
+                <TooltipContent side="top" sideOffset={8} className="flex flex-col gap-1">
+                  <strong>{formatDayMonthYear(point.date)}</strong>
+                  <span>{summaryLine}</span>
+                  {isToday && <span className="opacity-85">Today</span>}
+                </TooltipContent>
+              </Tooltip>
+            )
+          })}
+
+          {labelled.map((index) => (
+            <p
+              key={points[index].date}
+              className="ra-xLabel"
+              style={{ left: barLayout(index, points.length).left + barLayout(index, points.length).width / 2 }}
+            >
+              {formatDayMonth(points[index].date)}
+            </p>
+          ))}
+        </div>
+      </TooltipProvider>
 
       <div className="ra-legend">
         <span className="ra-legendItem">

@@ -285,6 +285,22 @@
   background: var(--ra-ink-strong);
 }
 
+.ra-barHit {
+  position: absolute;
+  top: 0;
+  cursor: default;
+  outline: none;
+}
+
+.ra-barHit:hover,
+.ra-barHit:focus-visible {
+  background: rgb(19 26 43 / 6%);
+}
+
+.ra-barHit:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ra-gold);
+}
+
 .ra-bar--today {
   background: var(--ra-gold);
 }
