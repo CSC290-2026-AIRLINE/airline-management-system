@@ -108,6 +108,8 @@ describe('AirportService', () => {
         ['BBB', ['AAA to BBB', 'BBB to AAA']],
       ])
       expect(db.route.findMany.mock.calls[0][0].where).toMatchObject({ is_active: true })
+      // A fixed order keeps the names the page shows (the first three) the same from one refresh to the next.
+      expect(db.route.findMany.mock.calls[0][0].orderBy).toEqual([{ origin: 'asc' }, { destination: 'asc' }])
     })
 
     it.each([{ is_active: 'maybe' }, { cursor: 'nope' }, { limit: '0' }])('rejects %j', async (query) => {

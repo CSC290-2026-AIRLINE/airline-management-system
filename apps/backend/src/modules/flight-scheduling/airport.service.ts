@@ -40,6 +40,7 @@ export class AirportService {
       ? await this.db.route.findMany({
           where: { is_active: true, OR: [{ origin: { in: iatas } }, { destination: { in: iatas } }] },
           select: { origin: true, destination: true },
+          orderBy: [{ origin: 'asc' }, { destination: 'asc' }],
         })
       : []
     const data = page.map((a) => ({

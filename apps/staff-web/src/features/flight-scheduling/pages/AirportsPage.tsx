@@ -128,7 +128,8 @@ export function AirportsPage() {
   async function update(a: AirportRow, change: Partial<AirportRow>, done: string) {
     setRowError(null)
     try {
-      const { iata_code, ...rest } = { ...a, ...change }
+      // active_routes is read-only; undefined is left out of the JSON body.
+      const { iata_code, ...rest } = { ...a, ...change, active_routes: undefined }
       await send(`/airports/${iata_code}`, 'PUT', rest)
       say(done)
       airports.reload()

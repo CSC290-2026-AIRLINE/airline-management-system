@@ -181,7 +181,9 @@ export function RoutesPage() {
                 {CONNECTED.partnerRoutes && <TableHead>Partner airlines</TableHead>}
                 <TableHead>Used by</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead></TableHead>
+                <TableHead>
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
