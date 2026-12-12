@@ -139,3 +139,74 @@ describe('SetupCrewService.listCrew', () => {
     expect(crew[0]).toMatchObject({ hours28d: 0, upcomingDuties: [] })
   })
 })
+
+describe('SetupCrewService.createCrew', () => {
+  const input = {
+    firstName: 'Ann',
+    lastName: 'Pilot',
+    employeeNo: 'EMP-9',
+    role: 'first_officer' as const,
+    base: 'BKK',
+    fleet: 'A320',
+    languages: ['en'],
+    licenceNumber: 'L-9',
+    licenceExpiresOn: '2029-01-01',
+    dateOfBirth: null,
+    email: null,
+    phone: null,
+  }
+
+  function createSetup() {
+    const tx = {
+      crew: { create: jest.fn().mockResolvedValue({ ...member('9', 'first_officer'), crew_certification: [] }) },
+      crew_certification: {
+        create: jest.fn((args: { data: { name: string; aircraft_type: string; expires_on: Date } }) =>
+          Promise.resolve({ id: 'cert-1', name: args.data.name, aircraft_type: args.data.aircraft_type, expires_on: args.data.expires_on }),
+        ),
+      },
+    }
+    const db = { $transaction: jest.fn((write: (client: typeof tx) => Promise<unknown>) => write(tx)) }
+    const audit = fakeAudit()
+    const service = new SetupCrewService(
+      db as unknown as DbService,
+      audit as unknown as AuditService,
+      fakeClock() as unknown as SimulationClock,
+    )
+    const internals = service as unknown as Record<string, unknown>
+    for (const name of ['assertEmployeeNoFree', 'assertLicenceNumberFree', 'assertBaseActive']) {
+      jest.spyOn(internals as Record<string, () => Promise<void>>, name).mockResolvedValue(undefined)
+    }
+    jest.spyOn(internals as { resolveFleet: () => Promise<string> }, 'resolveFleet').mockResolvedValue('A320')
+    const memberRows = jest
+      .spyOn(internals as { memberRows: (rows: unknown[]) => Promise<unknown[]> }, 'memberRows')
+      .mockImplementation((rows) => Promise.resolve(rows))
+    return { service, tx, audit, memberRows }
+  }
+
+  it('adds a type rating for the fleet with a new pilot, in the same write, and logs both', async () => {
+    const { service, tx, audit, memberRows } = createSetup()
+
+    await service.createCrew({ ...input, typeRatingExpiresOn: '2028-12-31' }, 'user-1')
+
+    expect(tx.crew_certification.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { crew_id: '9', name: 'Type rating', aircraft_type: 'A320', expires_on: new Date('2028-12-31') },
+      }),
+    )
+    expect(audit.write).toHaveBeenCalledTimes(2)
+    // The profile the page gets back already carries the rating.
+    expect(memberRows.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ crew_certification: [expect.objectContaining({ id: 'cert-1' })] }),
+    ])
+  })
+
+  it('adds no rating without a date, or for crew who are not pilots', async () => {
+    const withoutDate = createSetup()
+    await withoutDate.service.createCrew(input, 'user-1')
+    expect(withoutDate.tx.crew_certification.create).not.toHaveBeenCalled()
+
+    const cabin = createSetup()
+    await cabin.service.createCrew({ ...input, role: 'cabin_crew', typeRatingExpiresOn: '2028-12-31' }, 'user-1')
+    expect(cabin.tx.crew_certification.create).not.toHaveBeenCalled()
+  })
+})

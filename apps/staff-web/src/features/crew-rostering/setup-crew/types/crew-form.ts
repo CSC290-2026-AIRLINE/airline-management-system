@@ -8,13 +8,15 @@ export const EMPTY_CREW_FORM: CrewProfileInput = {
   employeeNo: '',
   role: 'Captain',
   base: 'BKK',
-  fleet: 'A320-200',
+  // Not on the form: a new pilot picks the type with the type rating; anyone else new is held against this one.
+  fleet: 'A320',
   languages: [],
   licenceNumber: '',
   licenceExpiresOn: '',
   dateOfBirth: null,
   email: null,
   phone: null,
+  typeRatingExpiresOn: null,
 }
 
 export const EMPTY_CERTIFICATION_FORM: CertificationInput = {
@@ -50,7 +52,12 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  * is the set of employee numbers already in use, so the edit modal can reject a
  * number that has been moved to another profile without the caller diffing.
  */
-export function validateCrewForm(form: CrewProfileInput, takenNumbers: readonly string[] = []): CrewFormErrors {
+export function validateCrewForm(
+  form: CrewProfileInput,
+  takenNumbers: readonly string[] = [],
+  /** `requireTypeRating`: the create form, where a new pilot's type rating is asked for with the profile. */
+  options: { requireTypeRating?: boolean } = {},
+): CrewFormErrors {
   const errors: CrewFormErrors = {}
 
   if (!form.firstName.trim()) errors.firstName = 'Required.'
@@ -67,7 +74,18 @@ export function validateCrewForm(form: CrewProfileInput, takenNumbers: readonly 
   if (form.dateOfBirth && form.dateOfBirth >= SIMULATION_TODAY) errors.dateOfBirth = 'Must be in the past.'
   if (form.email && !EMAIL_PATTERN.test(form.email)) errors.email = 'Enter a valid email address.'
 
+  // A new pilot without a type rating could not be rostered, so creating one asks for it.
+  if (options.requireTypeRating && isPilotRole(form.role)) {
+    if (!form.typeRatingExpiresOn) errors.typeRatingExpiresOn = 'Required for a pilot.'
+    else if (form.typeRatingExpiresOn < SIMULATION_TODAY) errors.typeRatingExpiresOn = 'Already expired.'
+  }
+
   return errors
+}
+
+/** Captains and first officers fly the aircraft, so they hold a type rating for it. */
+export function isPilotRole(role: CrewProfileInput['role']): boolean {
+  return role === 'Captain' || role === 'First Officer'
 }
 
 /** True when nothing is wrong. Kept next to the validator so the two agree. */

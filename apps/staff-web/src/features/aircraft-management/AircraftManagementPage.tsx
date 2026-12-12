@@ -3,6 +3,7 @@ import {
   createAircraft,
   createAircraftStatus,
   createMaintenance,
+  decideMaintenance,
   getOperatingDays,
   listAircraft,
   listMaintenance,
@@ -14,6 +15,7 @@ import {
 } from './api/aircraft'
 import { listAircraftTypes } from './api/aircraftType'
 import { errorMessage } from './api/http'
+import { Badge } from '@staff-web/components/ui/badge'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardContent } from '@staff-web/components/ui/card'
 import { Input } from '@staff-web/components/ui/input'
@@ -379,6 +381,21 @@ export function AircraftManagementPage() {
     }
   }
 
+  const handleMaintenanceDecision = async (windowId: string, decision: 'confirm' | 'reject') => {
+    if (!selectedAircraft) return
+    setActionError(null)
+    setIsSubmitting(true)
+    try {
+      await decideMaintenance(fetcher.current, selectedAircraft.id, windowId, decision)
+      reloadFleet()
+      reloadDetail()
+    } catch (err) {
+      setActionError(errorMessage(err, 'Failed to decide the maintenance request'))
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
   const handleCancelWindow = async (windowId: string) => {
     if (!selectedAircraft) {
       return
@@ -564,7 +581,10 @@ export function AircraftManagementPage() {
                         <TableCell>{item.base_airport_code}</TableCell>
                         <TableCell>{formatDate(item.retired_on)}</TableCell>
                         <TableCell>
-                          <StatusBadge status={item.current_status} />
+                          <span className="flex flex-wrap items-center gap-1">
+                            <StatusBadge status={item.current_status} />
+                            {(item.pending_requests ?? 0) > 0 && <Badge variant="outline">Request pending</Badge>}
+                          </span>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -685,6 +705,27 @@ export function AircraftManagementPage() {
                               {formatDate(window.planned_start_date)} to {formatDate(window.planned_end_date)}
                               {window.actual_end_date ? ` · finished ${formatDate(window.actual_end_date)}` : ''}
                             </span>
+                            {window.status === 'pending_approval' && (
+                              <span className="flex flex-wrap gap-1">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  disabled={isSubmitting}
+                                  onClick={() => void handleMaintenanceDecision(window.id, 'confirm')}
+                                >
+                                  Confirm request
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  disabled={isSubmitting}
+                                  onClick={() => void handleMaintenanceDecision(window.id, 'reject')}
+                                >
+                                  Reject request
+                                </Button>
+                              </span>
+                            )}
                             {(window.status === 'planned' || window.status === 'in_progress') && (
                               <span className="flex flex-wrap gap-1">
                                 <Button type="button" variant="link" size="xs" onClick={() => openWindowAction('reschedule', window)}>

@@ -14,7 +14,7 @@ import type { ReactNode } from 'react'
 import { Button } from '../../shared/ui'
 import { useSimNow } from '../../shared/use-sim-now'
 import { formatTime } from '../../build-pairings/types/format'
-import { countryTag, dayMonth } from '../types/labels'
+import { countryTag, covers, dayMonth } from '../types/labels'
 import type { CrewMember, FixBreak, LegAssignment } from '../types/types'
 
 interface RosterTableProps {
@@ -33,7 +33,7 @@ interface RosterTableProps {
 type LegState = { kind: 'ok' } | { kind: 'uncovered' } | { kind: 'break'; label: string; subjectId?: string }
 
 function legState(legId: string, openBreaks: readonly FixBreak[]): LegState {
-  const open = openBreaks.filter((item) => item.legId === legId)
+  const open = openBreaks.filter((item) => covers(item, legId))
   if (open.length === 0) return { kind: 'ok' }
   if (open.some((item) => item.code === 'NO_LEGAL_CREW' || item.removed)) return { kind: 'uncovered' }
   const first = open[0]
@@ -61,8 +61,8 @@ export function RosterTable({ assignments, openBreaks, updated, onSickCall, onFi
             {updated ? ' · updated' : ''}
           </h2>
           <p className="mt-1.5 hidden text-sm leading-relaxed text-primary-text/60 lg:block">
-            This roster is live. A sick call or a swap is re-checked against every rule. Flight delays and cancellations from Flight
-            Scheduling do not reach it yet.
+            This roster is live. A sick call, a swap, or a delay or aircraft change from Flight Scheduling is re-checked against every rule.
+            A cancelled flight comes off its pairing, and a note on this page names it.
           </p>
           <p className="mt-1 text-xs text-primary-text/55 lg:hidden">Use Sick call on a leg to remove someone from it.</p>
         </>

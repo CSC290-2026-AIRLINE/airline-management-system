@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { AirportService } from './airport.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -17,13 +17,14 @@ const prismaError = (code: string) => Object.assign(new Error(code), { code })
 describe('AirportService', () => {
   const db = {
     airport: { findMany: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
-    route: { count: jest.fn() },
+    route: { count: jest.fn(), findMany: jest.fn() },
   }
   const service = new AirportService(db as never)
 
   beforeEach(() => {
     jest.resetAllMocks()
     db.route.count.mockResolvedValue(0)
+    db.route.findMany.mockResolvedValue([])
   })
 
   describe('create', () => {
@@ -35,8 +36,11 @@ describe('AirportService', () => {
       })
     })
 
+    it('rejects a body that is not an object with 400', async () => {
+      await expect(service.create('nope')).rejects.toBeInstanceOf(BadRequestException)
+    })
+
     it.each([
-      ['non-object body', 'nope'],
       ['bad iata', { ...valid, iata_code: 'BK' }],
       ['bad icao', { ...valid, icao_code: 'VTB' }],
       ['bad timezone', { ...valid, timezone: 'Mars/Base' }],
@@ -49,7 +53,7 @@ describe('AirportService', () => {
       ['blank country', { ...valid, country: '  ' }],
       ['non-boolean is_active', { ...valid, is_active: 'yes' }],
     ])('rejects %s', async (_label, body) => {
-      await expect(service.create(body)).rejects.toBeInstanceOf(BadRequestException)
+      await expect(service.create(body)).rejects.toBeInstanceOf(UnprocessableEntityException)
       expect(db.airport.create).not.toHaveBeenCalled()
     })
 
@@ -94,6 +98,23 @@ describe('AirportService', () => {
   })
 
   describe('list', () => {
+    it('names the active routes that use each airport', async () => {
+      db.airport.findMany.mockResolvedValue([{ iata_code: 'AAA' }, { iata_code: 'BBB' }])
+      db.route.findMany.mockResolvedValue([
+        { origin: 'AAA', destination: 'BBB' },
+        { origin: 'BBB', destination: 'AAA' },
+        { origin: 'AAA', destination: 'CCC' },
+      ])
+      const { data } = await service.list({})
+      expect(data.map((a) => [a.iata_code, a.active_routes])).toEqual([
+        ['AAA', ['AAA to BBB', 'BBB to AAA', 'AAA to CCC']],
+        ['BBB', ['AAA to BBB', 'BBB to AAA']],
+      ])
+      expect(db.route.findMany.mock.calls[0][0].where).toMatchObject({ is_active: true })
+      // A fixed order keeps the names the page shows (the first three) the same from one refresh to the next.
+      expect(db.route.findMany.mock.calls[0][0].orderBy).toEqual([{ origin: 'asc' }, { destination: 'asc' }])
+    })
+
     it.each([{ is_active: 'maybe' }, { cursor: 'nope' }, { limit: '0' }])('rejects %j', async (query) => {
       await expect(service.list(query)).rejects.toBeInstanceOf(BadRequestException)
     })
@@ -101,7 +122,13 @@ describe('AirportService', () => {
     it('paginates and applies filters', async () => {
       db.airport.findMany.mockResolvedValue([{ iata_code: 'AAA' }, { iata_code: 'BBB' }, { iata_code: 'CCC' }])
       const result = await service.list({ limit: '2', country: 'th', is_active: 'true', cursor: 'zzz', q: 'bang' })
-      expect(result).toEqual({ data: [{ iata_code: 'AAA' }, { iata_code: 'BBB' }], nextCursor: 'BBB' })
+      expect(result).toEqual({
+        data: [
+          { iata_code: 'AAA', active_routes: [] },
+          { iata_code: 'BBB', active_routes: [] },
+        ],
+        nextCursor: 'BBB',
+      })
       const args = db.airport.findMany.mock.calls[0][0]
       expect(args).toMatchObject({ take: 3, cursor: { iata_code: 'ZZZ' }, skip: 1 })
       expect(args.where).toMatchObject({ country: 'th', is_active: true })

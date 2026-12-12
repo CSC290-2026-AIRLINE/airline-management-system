@@ -29,6 +29,8 @@ describe('FlightConfirmService.confirm', () => {
   }
   const db = {
     route: { findUnique: jest.fn() },
+    flight_setting: { findUnique: jest.fn() },
+    flight_pattern: { findUnique: jest.fn() },
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => {
       const result = await fn(tx)
       order.push('commit')
@@ -44,6 +46,7 @@ describe('FlightConfirmService.confirm', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     order.length = 0
+    db.flight_setting.findUnique.mockResolvedValue(null)
     db.route.findUnique.mockResolvedValue({
       is_active: true,
       origin: 'ZZB',
@@ -92,6 +95,30 @@ describe('FlightConfirmService.confirm', () => {
     )
     expect(publisher.publishCommitted).toHaveBeenCalledWith(['e1'])
     expect(result).not.toHaveProperty('warnings')
+  })
+
+  it('refuses a flight whose number does not use the airline code, and saves nothing', async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    await expect(service.confirm(input({ flight_number: 'SD232' }), STAFF)).rejects.toBeInstanceOf(UnprocessableEntityException)
+    expect(tx.flight.create).not.toHaveBeenCalled()
+  })
+
+  it("accepts a pattern's own number even when it predates the airline code", async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    db.flight_pattern.findUnique.mockResolvedValueOnce({ flight_number: 'SD232' })
+
+    await service.confirm(input({ flight_number: 'SD232', pattern_id: 'p1' }), STAFF)
+
+    expect(tx.flight.create).toHaveBeenCalled()
+  })
+
+  it("refuses a number that is not the pattern's own and does not use the airline code", async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    db.flight_pattern.findUnique.mockResolvedValueOnce({ flight_number: 'SD232' })
+
+    await expect(service.confirm(input({ flight_number: 'SD999', pattern_id: 'p1' }), STAFF)).rejects.toBeInstanceOf(
+      UnprocessableEntityException,
+    )
   })
 
   it('is blocked with 409 while schedule_approval is missing; nothing is saved or published', async () => {
@@ -185,7 +212,7 @@ describe('FlightConfirmService.confirmBatch', () => {
       return Promise.resolve(done(f.flight_number) as never)
     })
 
-    const { results } = await service.confirmBatch(
+    const { results, summary } = await service.confirmBatch(
       {
         flights: [
           flight('ZZ101', '2026-11-02T01:00:00Z'),
@@ -195,6 +222,7 @@ describe('FlightConfirmService.confirmBatch', () => {
       },
       STAFF,
     )
+    expect(summary).toEqual({ ok: 2, failed: 1 })
 
     expect(results.map((r) => [r.flight_number, r.status])).toEqual([
       ['ZZ101', 201],

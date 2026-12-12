@@ -39,6 +39,9 @@ export interface SetupCrewState {
   updateCertification: (crewId: string, certificationId: string, input: CertificationInput) => Promise<boolean>
   removeCertification: (crewId: string, certificationId: string) => Promise<boolean>
   dismissNotice: () => void
+  /** Why the last write failed, in the backend's words, so an open form can say it beside its button; null once one succeeds. */
+  saveError: string | null
+  clearSaveError: () => void
 }
 
 /**
@@ -74,6 +77,7 @@ export function useSetupCrew(): SetupCrewState {
   // for no reason, and React's own lint rule rejects it.
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [notice, setNotice] = useState<PageNotice | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!signedIn) return
@@ -123,12 +127,15 @@ export function useSetupCrew(): SetupCrewState {
 
   /** Runs one backend write. A failure becomes a notice carrying the backend's reason, never an unhandled rejection. */
   async function save(action: () => Promise<void>): Promise<boolean> {
+    setSaveError(null)
     try {
       await action()
       return true
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Please try again.'
       setNotice({ message: `Could not save · ${reason}`, shortMessage: 'Could not save' })
+      // The page notice sits behind an open form, so the form shows this one itself.
+      setSaveError(reason)
       return false
     }
   }
@@ -215,5 +222,7 @@ export function useSetupCrew(): SetupCrewState {
     updateCertification,
     removeCertification,
     dismissNotice: () => setNotice(null),
+    saveError,
+    clearSaveError: () => setSaveError(null),
   }
 }

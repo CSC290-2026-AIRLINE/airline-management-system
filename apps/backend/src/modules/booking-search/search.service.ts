@@ -97,13 +97,13 @@ export class SearchService {
       : []
     // The base currency only fills the currency of an option whose quote failed; a priced option carries the
     // currency of its own quote. A settings failure must not take the whole search down with it.
-    let baseCurrency = 'USD'
+    let baseCurrency = 'THB'
     if (fares.length) {
       try {
         baseCurrency = await this.pricing.baseCurrency()
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error'
-        this.logger.warn(`Base currency unavailable, falling back to USD: ${reason}`)
+        this.logger.warn(`Base currency unavailable, falling back to THB: ${reason}`)
       }
     }
     const options = new Map<string, SearchOption>()
@@ -125,7 +125,8 @@ export class SearchService {
         const seatsLeft = available.get(`${flight.id}/${fare.cabin}`) ?? 0
         if (seatsLeft < request.adults + request.children) continue
         try {
-          const quote = await this.pricing.quote({ flightId: flight.id, cabin: fare.cabin, fareClassId: fare.id })
+          // Price only: search must not save a quote per flight and fare class; the hold asks for the real quote.
+          const quote = await this.pricing.price({ flightId: flight.id, cabin: fare.cabin, fareClassId: fare.id })
           cabins.push({
             cabin: fare.cabin,
             fareClassId: fare.id,

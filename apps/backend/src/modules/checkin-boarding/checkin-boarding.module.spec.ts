@@ -1,12 +1,21 @@
+import { Module } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { DbService } from '@backend/db/db.service'
 import { AdminConsoleModule } from '@backend/modules/admin-console/admin-console.module'
 import type { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
+import { PaymentsCheckoutModule } from '@backend/modules/payments-checkout/payments-checkout.module'
+import { PaymentsCheckoutService } from '@backend/modules/payments-checkout/payments-checkout.service'
 import { CheckinBoardingModule } from './checkin-boarding.module'
 import { F06_SCREENS } from './checkin-boarding.screens'
 
 // The admin console pulls in the Prisma client, which is ESM only. The spec never talks to a real database.
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
+// Feature 5's module reads @nestjs/config, which is ESM only as well; the spec stands in for the whole module.
+jest.mock('@nestjs/config', () => ({ ConfigService: class ConfigService {} }))
+
+/** Feature 5's checkout, reduced to the service feature 6 charges its fees through. */
+@Module({ providers: [{ provide: PaymentsCheckoutService, useValue: {} }], exports: [PaymentsCheckoutService] })
+class FakePaymentsCheckoutModule {}
 
 describe('CheckinBoardingModule screen registration', () => {
   it('registers the F6 screens with the admin console', async () => {
@@ -27,6 +36,16 @@ describe('CheckinBoardingModule screen registration', () => {
     expect(CheckinBoardingModule.register('memory').imports).not.toContain(AdminConsoleModule)
   })
 
+  it('answers the same module for the same mode, so a second import shares its services', () => {
+    expect(CheckinBoardingModule.register('db')).toBe(CheckinBoardingModule.register('db'))
+    expect(CheckinBoardingModule.register('db')).not.toBe(CheckinBoardingModule.register('memory'))
+  })
+
+  it('charges its fees through feature 5 in db mode only', () => {
+    expect(CheckinBoardingModule.register('db').imports).toContain(PaymentsCheckoutModule)
+    expect(CheckinBoardingModule.register('memory').imports).not.toContain(PaymentsCheckoutModule)
+  })
+
   it('registers the screens on boot in db mode', async () => {
     // An empty registry: no screens yet, none edited by an admin (audit_log), so every screen is created.
     const create = jest
@@ -35,6 +54,8 @@ describe('CheckinBoardingModule screen registration', () => {
         Promise.resolve({ id: `id-${data.code}`, ...data, is_active: true }),
       )
     const moduleRef = await Test.createTestingModule({ imports: [CheckinBoardingModule.register('db')] })
+      .overrideModule(PaymentsCheckoutModule)
+      .useModule(FakePaymentsCheckoutModule)
       .overrideProvider(DbService)
       .useValue({
         screen: { findUnique: jest.fn().mockResolvedValue(null), create, findMany: jest.fn().mockResolvedValue([]) },

@@ -194,6 +194,19 @@ describe('DbSeats', () => {
     })
   })
 
+  it('stretching a hold moves the end of a live hold only', async () => {
+    const { seats, db } = build()
+    const until = new Date(NOW.getTime() + 15 * 60_000)
+    db.seat_assignment.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 })
+    await expect(seats.extendHold('sa-1', until)).resolves.toBe(true)
+    expect(db.seat_assignment.updateMany).toHaveBeenCalledWith({
+      where: { id: 'sa-1', status: 'held', hold_expires_at: { gt: NOW } },
+      data: { hold_expires_at: until, updated_at: NOW },
+    })
+    // Released, confirmed or run out: nothing to stretch.
+    await expect(seats.extendHold('sa-1', until)).resolves.toBe(false)
+  })
+
   it('a hold that is not live any more cannot be confirmed', async () => {
     const { seats, db } = build()
     db.seat_assignment.findUnique.mockResolvedValue(seatRow())

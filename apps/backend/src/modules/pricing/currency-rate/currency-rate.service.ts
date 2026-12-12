@@ -3,10 +3,8 @@ import { DbService } from '@backend/db/db.service'
 import { PricingAudit } from '../pricing.audit'
 import { PricingErrorCode, pricingError } from '../pricing.errors'
 import { staffIdFor } from '../pricing.staff'
+import { SettingService } from '../setting/setting.service'
 import { UpdateCurrencyRateDto } from './dto/update-currency-rate.dto'
-
-// TODO: read pricing_setting 'base_currency' once Core's settings module exists. Every stored amount is in this currency.
-export const BASE_CURRENCY = 'USD'
 
 // A Prisma Decimal or a plain number: both have toFixed.
 type Numeric = number | { toFixed(decimalPlaces: number): string }
@@ -19,6 +17,7 @@ export class CurrencyRateService {
   constructor(
     private readonly db: DbService,
     private readonly audit: PricingAudit,
+    private readonly settings: SettingService,
   ) {}
 
   findAll() {
@@ -34,12 +33,11 @@ export class CurrencyRateService {
   }
 
   // PUT /staff/currency-rates/:code: sets the rate for one currency, creating the row if it is new. The base currency is
-  // always 1 and cannot be set.
+  // always 1 and cannot be set. The base is pricing_setting 'base_currency', the currency every stored amount is in.
   async upsert(code: string, dto: UpdateCurrencyRateDto, userId: string) {
-    if (code === BASE_CURRENCY) {
-      throw new BadRequestException(
-        pricingError(PricingErrorCode.CURRENCY_IS_BASE, `${BASE_CURRENCY} is the base currency; its rate is always 1`),
-      )
+    const base = await this.settings.getBaseCurrency()
+    if (code === base) {
+      throw new BadRequestException(pricingError(PricingErrorCode.CURRENCY_IS_BASE, `${base} is the base currency; its rate is always 1`))
     }
     const staffId = await staffIdFor(this.db, userId)
     const before = await this.db.currency_rate.findUnique({ where: { currency_code: code }, include })
@@ -68,7 +66,7 @@ export class CurrencyRateService {
 
   // Converts an amount in the base currency, rounded half up to 2 decimal places. Exported for Feature 2.
   async convert(amount: Numeric, toCurrency: string): Promise<number> {
-    if (toCurrency === BASE_CURRENCY) {
+    if (toCurrency === (await this.settings.getBaseCurrency())) {
       return roundHalfUp(toScaled(amount, 6), 6)
     }
     const { rate_per_base } = await this.findOne(toCurrency)

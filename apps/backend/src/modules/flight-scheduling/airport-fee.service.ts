@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { parseIata } from './dto/airport.dto'
 import { parseDate, prismaCode, UUID } from './pagination'
@@ -94,7 +94,7 @@ export class AirportFeeService {
     const effective_to = date('effective_to', false)
     if (effective_from && effective_to && effective_to < effective_from) errors.push('effective_to must not be before effective_from')
 
-    if (errors.length) throw new BadRequestException(errors)
+    if (errors.length) throw new UnprocessableEntityException(errors)
     return {
       airport,
       fee_type,

@@ -1,6 +1,7 @@
 import { ConflictException, HttpException, Inject, Injectable, UnprocessableEntityException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
-import type { BatchConfirmInput, ConfirmInput } from '../dto/operations.dto'
+import { batchSummary, type BatchConfirmInput, type ConfirmInput } from '../dto/operations.dto'
+import { assertFlightNumber } from '../flight-number'
 import { formatLocal } from '../local-time'
 import { prismaCode } from '../pagination'
 import { AircraftFeasibilityService, assertGatesPass } from './aircraft-feasibility.service'
@@ -51,10 +52,11 @@ export class FlightConfirmService {
         results.push({ ...base, status: e.getStatus(), error: e.getResponse() })
       }
     }
-    return { results }
+    return { results, summary: batchSummary(results) }
   }
 
   async confirm(input: ConfirmInput, actorId: string) {
+    await assertFlightNumber(this.db, input.flight_number, input.pattern_id)
     const route = await this.db.route.findUnique({
       where: { id: input.route_id },
       select: {

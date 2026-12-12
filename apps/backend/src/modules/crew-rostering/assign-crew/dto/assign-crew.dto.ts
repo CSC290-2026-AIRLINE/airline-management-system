@@ -4,7 +4,7 @@ import { IsArray, IsIn, IsOptional, IsUUID } from 'class-validator'
 export class AutoAssignDto {
   @IsOptional()
   @IsArray({ message: 'pairingIds must be an array' })
-  @IsUUID('all', { each: true, message: 'pairingIds must be UUIDs' })
+  @IsUUID('loose', { each: true, message: 'pairingIds must be UUIDs' })
   pairingIds: string[] = []
 }
 

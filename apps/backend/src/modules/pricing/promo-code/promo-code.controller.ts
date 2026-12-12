@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UsePipes } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UsePipes } from '@nestjs/common'
+import { PricingStaffGuard } from '../pricing.guard'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { CreatePromoCodeDto } from './dto/create-promo-code.dto'
@@ -9,6 +10,7 @@ import { PromoCodeService } from './promo-code.service'
 import { pricingValidationPipe } from '../pricing.pipes'
 
 @Controller('staff/promo-codes')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class PromoCodeController {
   constructor(private readonly promoCodeService: PromoCodeService) {}
@@ -46,9 +48,10 @@ export class PromoCodeController {
   }
 }
 
-// Any signed-in caller: feature 3b or 5a counts a use when a booking is paid, and releases it on a refund or a failed
-// payment. Retrying either is safe.
+// Staff only. Feature 3b and 5a count a use when a booking is paid, and release it on a refund or a failed payment, by calling
+// PromoCodeService directly (not over HTTP). Retrying either is safe.
 @Controller('promo-codes')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class PromoRedemptionController {
   constructor(private readonly promoCodeService: PromoCodeService) {}
