@@ -22,7 +22,8 @@ import flythonLogoMark from '../assets/flython-logo-mark.svg'
 import sidebarPattern from '../assets/sidebar-pattern.png'
 import { groupKey, readOpen, writeOpen } from '../hooks/persisted-open'
 import { buildNavEntries } from '../nav-entries'
-import { groupEntries, searchEntries, type NavEntry } from '../nav-search'
+import { groupEntries, searchEntries, visibleEntries, type NavEntry } from '../nav-search'
+import { useMyAccess } from './MyAccessProvider'
 import { SidebarSearchInput, type LinkTo } from './SidebarSearch'
 
 /**
@@ -128,7 +129,9 @@ const NAV_ENTRIES = buildNavEntries()
 export function AppSidebar({ roleName, onSignOut, expandedGroup }: { roleName: string; onSignOut: () => void; expandedGroup?: string }) {
   const { toggleSidebar, state, isMobile } = useSidebar()
   const [query, setQuery] = useState('')
-  const visible = NAV_ENTRIES
+  // Only the screens this role holds: the groups and the search read the same list.
+  const { codes } = useMyAccess()
+  const visible = visibleEntries(NAV_ENTRIES, codes)
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const groupIsOpen = (label: string) => (expandedGroup === undefined ? true : label === expandedGroup)
   // The icon rail has no room for the box, so a half-typed search must not keep hiding the groups there.

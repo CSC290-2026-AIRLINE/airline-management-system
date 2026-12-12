@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { groupEntries, isUnder, searchEntries } from './nav-search.ts'
+import { groupEntries, isUnder, searchEntries, visibleEntries } from './nav-search.ts'
 
 const entries = [
   { group: 'Crew & Rostering', label: 'Roster runs' },
@@ -69,6 +69,28 @@ describe('groupEntries', () => {
         ['Loyalty Programme', ['Member Lookup']],
       ],
     )
+  })
+})
+
+describe('visibleEntries', () => {
+  const items = [
+    { label: 'Fare Setup', screens: ['f04.fare_setup'] },
+    { label: 'Reports', screens: ['f14.operations', 'f14.finance'] },
+    { label: 'Fleet' },
+  ]
+  const names = (codes: string[] | null) => visibleEntries(items, codes).map((i) => i.label)
+
+  it('hides a coded item the role does not hold, and keeps one with no registered screen', () => {
+    assert.deepEqual(names([]), ['Fleet'])
+    assert.deepEqual(names(['f04.fare_setup']), ['Fare Setup', 'Fleet'])
+  })
+
+  it('shows an item when the role holds any one of its screens', () => {
+    assert.deepEqual(names(['f14.finance']), ['Reports', 'Fleet'])
+  })
+
+  it('hides nothing when the codes could not be loaded', () => {
+    assert.deepEqual(names(null), ['Fare Setup', 'Reports', 'Fleet'])
   })
 })
 

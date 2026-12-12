@@ -9,6 +9,8 @@ export interface NavEntry {
   to: string
   /** Query string the link needs, for the one screen that opens filtered. */
   search?: { status: string }
+  /** Screen codes that open this page. The role needs any one of them; none listed means no screen is registered for it yet, so it shows for everyone. */
+  screens?: readonly string[]
   /** The sidebar's own rule for lighting this item up on the current path. */
   isActive: (pathname: string) => boolean
 }
@@ -64,4 +66,13 @@ export function groupEntries<E extends Pick<NavEntry, 'group'>>(entries: readonl
     else groups.push({ group: entry.group, items: [entry] })
   }
   return groups
+}
+
+/**
+ * The entries a role may see, given the screen codes `/me/screens` returned. An entry with no registered screen stays
+ * visible, and `null` (the codes could not be loaded) hides nothing, so a failed request never empties the menu.
+ */
+export function visibleEntries<E extends Pick<NavEntry, 'screens'>>(entries: readonly E[], codes: readonly string[] | null): E[] {
+  if (codes === null) return [...entries]
+  return entries.filter((entry) => !entry.screens || entry.screens.some((code) => codes.includes(code)))
 }
