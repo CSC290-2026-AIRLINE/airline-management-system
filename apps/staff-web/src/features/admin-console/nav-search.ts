@@ -76,3 +76,18 @@ export function visibleEntries<E extends Pick<NavEntry, 'screens'>>(entries: rea
   if (codes === null) return [...entries]
   return entries.filter((entry) => !entry.screens || entry.screens.some((code) => codes.includes(code)))
 }
+
+/**
+ * The screens a page needs, found from its path with the sidebar's own entries: an entry owns the path when its active rule
+ * says so or the path sits under the entry's route (so a detail page belongs to its list page). A role needs any one of the
+ * owning entries' screens. `null` means no entry with a screen owns the path (the home page, settings, a route the menu does
+ * not list), so the page is not guarded here.
+ */
+export function screensForPath(
+  entries: readonly Pick<NavEntry, 'label' | 'to' | 'screens' | 'isActive'>[],
+  pathname: string,
+): { name: string; screens: string[] } | null {
+  const owners = entries.filter((entry) => entry.screens && (entry.isActive(pathname) || isUnder(pathname, entry.to)))
+  if (owners.length === 0) return null
+  return { name: owners[0].label, screens: [...new Set(owners.flatMap((entry) => entry.screens ?? []))] }
+}

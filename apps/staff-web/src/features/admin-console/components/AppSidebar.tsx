@@ -21,7 +21,7 @@ import flythonLogo from '../assets/flython-logo.svg'
 import flythonLogoMark from '../assets/flython-logo-mark.svg'
 import sidebarPattern from '../assets/sidebar-pattern.png'
 import { groupKey, readOpen, writeOpen } from '../hooks/persisted-open'
-import { buildNavEntries } from '../nav-entries'
+import { NAV_ENTRIES } from '../nav-entries'
 import { groupEntries, searchEntries, visibleEntries, type NavEntry } from '../nav-search'
 import { useMyAccess } from './MyAccessProvider'
 import { SidebarSearchInput, type LinkTo } from './SidebarSearch'
@@ -129,9 +129,6 @@ function SearchResults({ entries, pathname, onPick }: { entries: NavEntry[]; pat
     </>
   )
 }
-
-/** Every sidebar link, flattened for the menu search. Built once: the lists it reads are constants. */
-const NAV_ENTRIES = buildNavEntries()
 
 /**
  * The admin workspace sidebar: the shadcn `Sidebar` (icon-collapsible on desktop, a sheet on a phone). Administration

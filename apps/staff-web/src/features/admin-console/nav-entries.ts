@@ -174,3 +174,6 @@ export function buildNavEntries(): NavEntry[] {
     ...fromNavItems('Reports', [BI_ITEM], () => BI_SCREENS),
   ]
 }
+
+/** Every sidebar link, built once: the lists it reads are constants. The sidebar, its search and the route guard all read it. */
+export const NAV_ENTRIES = buildNavEntries()

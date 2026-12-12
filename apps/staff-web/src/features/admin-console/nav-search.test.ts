@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { groupEntries, isUnder, searchEntries, visibleEntries } from './nav-search.ts'
+import { groupEntries, isUnder, searchEntries, screensForPath, visibleEntries } from './nav-search.ts'
 
 const entries = [
   { group: 'Crew & Rostering', label: 'Roster runs' },
@@ -91,6 +91,30 @@ describe('visibleEntries', () => {
 
   it('hides nothing when the codes could not be loaded', () => {
     assert.deepEqual(names(null), ['Fare Setup', 'Reports', 'Fleet'])
+  })
+})
+
+describe('screensForPath', () => {
+  const owns = (prefix: string) => (path: string) => path === prefix || path.startsWith(prefix + '/')
+  const items = [
+    { label: 'Complaint queue', to: '/complaints', screens: ['f13.service_compensation'], isActive: (p: string) => p === '/complaints' },
+    { label: 'Fleet', to: '/aircraft', screens: ['f09.fleet_aircraft'], isActive: owns('/aircraft') },
+    { label: 'Aircraft types', to: '/aircraft-types', screens: ['f09.aircraft_types'], isActive: owns('/aircraft-types') },
+    { label: 'Open to all', to: '/open', isActive: owns('/open') },
+  ]
+
+  it('finds the screen of a page and of a detail page beneath it', () => {
+    assert.deepEqual(screensForPath(items, '/aircraft'), { name: 'Fleet', screens: ['f09.fleet_aircraft'] })
+    assert.deepEqual(screensForPath(items, '/complaints/123'), { name: 'Complaint queue', screens: ['f13.service_compensation'] })
+  })
+
+  it('does not mix up routes that share a prefix', () => {
+    assert.deepEqual(screensForPath(items, '/aircraft-types/7'), { name: 'Aircraft types', screens: ['f09.aircraft_types'] })
+  })
+
+  it('leaves a page with no screen, and a route the menu does not list, unguarded', () => {
+    assert.equal(screensForPath(items, '/open'), null)
+    assert.equal(screensForPath(items, '/settings'), null)
   })
 })
 
