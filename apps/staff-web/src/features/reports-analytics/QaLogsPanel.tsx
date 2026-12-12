@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Card } from '@staff-web/components/ui/card'
+import { Input } from '@staff-web/components/ui/input'
 import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import { FilterBar } from './components/FilterBar'
@@ -26,28 +27,24 @@ const ANSWER_OPTIONS = [
 export function QaLogsPanel() {
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [session, setSession] = useState('all')
+  const [session, setSession] = useState('')
+  const [debouncedSession, setDebouncedSession] = useState('')
   const [answer, setAnswer] = useState<'all' | 'answered' | 'unanswered'>('all')
 
   // The list is read one page at a time, so the search waits for a pause in typing.
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 250)
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search)
+      setDebouncedSession(session)
+    }, 250)
     return () => window.clearTimeout(timer)
-  }, [search])
+  }, [search, session])
 
   const { loading, error, items, total, raw, page, limit, canGoBack, canGoForward, next, back, reload } = useQaLogs({
     search: debouncedSearch.trim() || undefined,
-    session_no: session === 'all' ? undefined : Number(session),
+    session_no: /^\d+$/.test(debouncedSession) ? Number(debouncedSession) : undefined,
     answer,
   })
-
-  // The sessions of the rows on screen are the ones the filter offers.
-  const sessionOptions = [
-    { value: 'all', label: 'Any session' },
-    ...[...new Set(items.map((row) => row.session_no))]
-      .sort((a, b) => b - a)
-      .map((number) => ({ value: String(number), label: `#${number}` })),
-  ]
 
   const firstRow = items.length > 0 ? page * limit + 1 : 0
   const lastRow = page * limit + items.length
@@ -60,12 +57,20 @@ export function QaLogsPanel() {
         searchPlaceholder="Search questions or answers…"
         onClear={() => {
           setSearch('')
-          setSession('all')
+          setSession('')
           setAnswer('all')
         }}
         after={<ReportsStatusPill error={error} isEmpty={false} onRetry={reload} />}
       >
-        <FilterSelect label="Session" value={session} options={sessionOptions} onChange={setSession} />
+        <Input
+          type="text"
+          inputMode="numeric"
+          className="w-full sm:w-36"
+          value={session}
+          placeholder="Session #"
+          aria-label="Session number"
+          onChange={(event) => setSession(event.target.value.replace(/\D/g, '').slice(0, 9))}
+        />
         <FilterSelect
           label="Answer"
           value={answer}
