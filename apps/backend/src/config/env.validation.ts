@@ -35,6 +35,9 @@ export interface EnvConfig {
   // switch it off; the interval is in seconds.
   F12_SCHEDULER_ENABLED?: boolean
   F12_SCHEDULER_INTERVAL_SECONDS?: number
+  // Optional. The shared key of the read-only integration routes (`/api/integrations/*`, `modules/integrations`),
+  // sent as the X-API-Key header. Unset means those routes refuse every request.
+  INTEGRATION_API_KEY?: string
 }
 
 const PAYMENT_PROVIDERS = ['fake', 'stripe'] as const
@@ -121,6 +124,7 @@ export function validateEnv(rawConfig: Record<string, string | undefined>): EnvC
     SIMULATION_NOW_ISO: rawConfig.SIMULATION_NOW_ISO ? String(rawConfig.SIMULATION_NOW_ISO) : undefined,
     F12_SCHEDULER_ENABLED: parseBoolean(rawConfig.F12_SCHEDULER_ENABLED),
     F12_SCHEDULER_INTERVAL_SECONDS: parsePositiveNumber(rawConfig.F12_SCHEDULER_INTERVAL_SECONDS),
+    INTEGRATION_API_KEY: rawConfig.INTEGRATION_API_KEY?.trim() || undefined,
   }
 }
 

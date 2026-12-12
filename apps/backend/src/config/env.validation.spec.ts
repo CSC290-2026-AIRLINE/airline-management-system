@@ -95,6 +95,12 @@ describe('validateEnv', () => {
     expect(validateEnv({ ...production, DEV_SEED_TOKEN: 'secret' }).DEV_SEED_TOKEN).toBe('secret')
   })
 
+  it('keeps the integration key optional, and trims it', () => {
+    expect(validateEnv(validEnv).INTEGRATION_API_KEY).toBeUndefined()
+    expect(validateEnv({ ...validEnv, INTEGRATION_API_KEY: '' }).INTEGRATION_API_KEY).toBeUndefined()
+    expect(validateEnv({ ...validEnv, INTEGRATION_API_KEY: '  abc123  ' }).INTEGRATION_API_KEY).toBe('abc123')
+  })
+
   it('refuses a live Stripe key', () => {
     const env = { ...validEnv, PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_live_x', STRIPE_WEBHOOK_SECRET: 'whsec_x' }
 
