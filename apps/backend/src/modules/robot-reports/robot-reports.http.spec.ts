@@ -4,10 +4,11 @@ import { Test } from '@nestjs/testing'
 import request from 'supertest'
 import { RobotReportsController } from './robot-reports.controller'
 import { RobotReportsService } from './robot-reports.service'
+import { ScreenAccessGuard } from '@backend/modules/admin-console/guards/screen-access.guard'
 import { RobotStaffGuard } from './robot-staff.guard'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
-jest.mock('@backend/modules/admin-console/admin-console.service', () => ({ AdminConsoleService: class {} }))
+jest.mock('@backend/modules/admin-console/audit/audit.service', () => ({ AuditService: class {} }))
 jest.mock('./robot-reports.service', () => ({ RobotReportsService: class {} }))
 
 const service = { overview: jest.fn(), sessions: jest.fn(), transcript: jest.fn(), qaLogs: jest.fn() }
@@ -22,13 +23,16 @@ beforeEach(async () => {
     controllers: [RobotReportsController],
     providers: [{ provide: RobotReportsService, useValue: service }],
   })
-    .overrideGuard(RobotStaffGuard)
+    // Role access is covered in robot-staff.guard.spec.ts and menu-screen-guards.spec.ts; here the screen guard just says yes or no.
+    .overrideGuard(ScreenAccessGuard)
     .useValue({
       canActivate: () => {
         if (!allowed) throw new ForbiddenException('FORBIDDEN')
         return true
       },
     })
+    .overrideGuard(RobotStaffGuard)
+    .useValue({ canActivate: () => true })
     .compile()
   app = moduleRef.createNestApplication()
   await app.init()
