@@ -35,6 +35,8 @@ export class FlightCrewService {
       where: {
         role: 'police',
         unassigned_at: null,
+        // A deleted crew profile is gone from every list, even while an old row still points at it.
+        crew: { deleted_at: null },
         pairing_leg: { flight_id: flightId },
         roster_run_pairing: { roster_run: { status: 'published' } },
       },

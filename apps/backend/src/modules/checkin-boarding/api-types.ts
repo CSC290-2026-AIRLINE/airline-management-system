@@ -186,6 +186,11 @@ export interface GateListEntry {
   boarded: boolean
   status: CheckInStatus
 }
+/** An air marshal on Feature 8's published roster: crew, not a passenger, so no seat, boarding pass or check-in status. */
+export interface RosteredOfficerView {
+  crewId: string
+  name: string
+}
 export interface GateList {
   gate: { id: string; code: string }
   flight: FlightSummary
@@ -193,6 +198,8 @@ export interface GateList {
   boardedCount: number
   police: GateListEntry[]
   groups: Record<'1' | '2' | '3' | '4', GateListEntry[]>
+  /** Feature 8's rostered officers. Apart from the passenger rows, so they never count as boarded, not boarded or no-show. */
+  rosteredOfficers: RosteredOfficerView[]
 }
 export interface ScanResult {
   event: 'boarded' | 'rejected'

@@ -12,7 +12,7 @@ function serviceWith(rows: unknown[]) {
 }
 
 describe('FlightCrewService.policeOnFlight', () => {
-  it('asks only for police still on the flight, on a published roster', async () => {
+  it('asks only for police still on the flight, on a published roster, whose crew profile is not deleted', async () => {
     const { service, findMany } = serviceWith([])
 
     await service.policeOnFlight(FLIGHT_ID)
@@ -22,6 +22,7 @@ describe('FlightCrewService.policeOnFlight', () => {
         where: {
           role: 'police',
           unassigned_at: null,
+          crew: { deleted_at: null },
           pairing_leg: { flight_id: FLIGHT_ID },
           roster_run_pairing: { roster_run: { status: 'published' } },
         },

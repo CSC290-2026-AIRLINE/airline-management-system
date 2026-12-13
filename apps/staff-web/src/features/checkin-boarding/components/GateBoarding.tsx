@@ -7,7 +7,7 @@ import { Label } from '@staff-web/components/ui/label'
 import { NativeSelect } from '@staff-web/components/ui/native-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import { ApiRequestError, type StaffApi } from '../api/index.ts'
-import type { FlightSummary, GateInfo, GateList, GateListEntry, Headcount, ScanResult } from '../api/types.ts'
+import type { FlightSummary, GateInfo, GateList, GateListEntry, Headcount, RosteredOfficer, ScanResult } from '../api/types.ts'
 import { CameraScan } from './CameraScan.tsx'
 import { ErrorBanner } from './ErrorBanner.tsx'
 import { flightOfGate, flightsWithoutGate } from './gate-flights.ts'
@@ -351,6 +351,23 @@ export function GateBoarding({ api, airportCode, gateSlot }: GateBoardingProps) 
     ? [...list.police, ...list.groups['1'], ...list.groups['2'], ...list.groups['3'], ...list.groups['4']]
     : []
   const scannedEntry = lastReference ? entries.find((entry) => entry.reference === lastReference) : undefined
+  // Feature 8's rostered marshals are crew, not passengers: listed with the police, never in `entries`, so the boarded and
+  // not-yet-boarded counts and the no-show list only ever count passengers.
+  const rosteredOfficers: RosteredOfficer[] = list?.rosteredOfficers ?? []
+
+  const officerRow = (officer: RosteredOfficer) => (
+    <TableRow key={`crew:${officer.crewId}`} className="border-border hover:bg-muted">
+      <TableCell className="px-3 py-3">
+        <Pill tone="warn">Police</Pill>
+      </TableCell>
+      <TableCell className="px-3 py-3 text-sm text-foreground">{officer.name}</TableCell>
+      <TableCell className="px-3 py-3 text-sm text-muted-foreground">—</TableCell>
+      <TableCell className="px-3 py-3 text-sm text-muted-foreground">—</TableCell>
+      <TableCell className="px-3 py-3">
+        <Pill tone="neutral">Rostered crew</Pill>
+      </TableCell>
+    </TableRow>
+  )
 
   const passengerRow = (entry: GateListEntry, group: '1' | '2' | '3' | '4' | null) => (
     <TableRow key={entry.checkInId} className="border-border hover:bg-muted">
@@ -636,7 +653,7 @@ export function GateBoarding({ api, airportCode, gateSlot }: GateBoardingProps) 
                   Police board first. Then 1 special assistance, 2 First, Business and top tier, 3 Premium Economy and other tiers, 4
                   everyone else.
                 </p>
-                {entries.length === 0 ? (
+                {entries.length === 0 && rosteredOfficers.length === 0 ? (
                   <p className={MUTED}>{flight ? 'Nobody is checked in on this flight yet.' : 'No flight at this gate.'}</p>
                 ) : (
                   <Table className="table-fixed text-sm">
@@ -660,6 +677,7 @@ export function GateBoarding({ api, airportCode, gateSlot }: GateBoardingProps) 
                       </TableRow>
                     </TableHeader>
                     <TableBody>
+                      {rosteredOfficers.map(officerRow)}
                       {list?.police.map((entry) => passengerRow(entry, null))}
                       {(['1', '2', '3', '4'] as const).flatMap((group) =>
                         (list?.groups[group] ?? []).map((entry) => passengerRow(entry, group)),

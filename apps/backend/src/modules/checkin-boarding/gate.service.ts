@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger } from '@nestjs/common'
 import type { Actor } from './actor'
 import type {
   AddGatesResult,
@@ -36,6 +36,11 @@ import type { BoardingEventRecord } from './store/checkin-store'
 import { CHECKIN_REPOSITORY } from './store/checkin-repository'
 import type { CheckInRepository } from './store/checkin-repository'
 
+/** A full name compared without case or extra spaces, to tell whether a rostered officer is also a police passenger. */
+function personKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
 /** The passengers board in their boarding group, and inside a group in the order of their surname. */
 function surnameOf(passengerName: string): string {
   return passengerName.trim().split(/\s+/).pop() ?? passengerName
@@ -56,6 +61,8 @@ const GATE_CODE = /^[A-Z0-9]{1,4}$/
  */
 @Injectable()
 export class GateService {
+  private readonly logger = new Logger(GateService.name)
+
   constructor(
     @Inject(CLOCK) private readonly clock: ClockProvider,
     @Inject(FLIGHTS) private readonly flightProvider: FlightProvider,
@@ -235,22 +242,6 @@ export class GateService {
         status: record.status,
       })
     }
-    // Feature 8's rostered marshals are crew, not passengers: no check-in, seat or pass, so the row carries their name only
-    // and never counts as boarded. The ids are prefixed so they cannot clash with a check-in id.
-    for (const officer of (await this.police.rosteredOfficers?.(flightId)) ?? []) {
-      entries.push({
-        checkInId: `crew:${officer.crewId}`,
-        boardingPassId: '',
-        reference: '—',
-        passengerName: officer.name,
-        seat: '—',
-        boardingGroup: 0,
-        specialAssistance: [],
-        isPolice: true,
-        boarded: false,
-        status: 'checked_in',
-      })
-    }
     entries.sort((a, b) => a.boardingGroup - b.boardingGroup || surnameOf(a.passengerName).localeCompare(surnameOf(b.passengerName)))
 
     return toGateList({
@@ -259,7 +250,26 @@ export class GateService {
       closedAt: boarding.closed_at?.toISOString() ?? null,
       boardedCount: boarded.size,
       entries,
+      rosteredOfficers: await this.rosteredOfficersBesides(flightId, entries),
     })
+  }
+
+  /**
+   * Feature 8's rostered marshals for the flight, apart from the passenger rows: they are crew, with no check-in, seat or pass.
+   * An officer already listed as a police passenger (by full name, as crew have no passenger id) is left out so nobody shows
+   * twice. A failed roster lookup is logged and answers none, so the gate list still loads.
+   */
+  private async rosteredOfficersBesides(flightId: string, entries: GateListEntry[]): Promise<GateList['rosteredOfficers']> {
+    if (!this.police.rosteredOfficers) return []
+    let officers: GateList['rosteredOfficers']
+    try {
+      officers = await this.police.rosteredOfficers(flightId)
+    } catch (error) {
+      this.logger.warn(`Feature 8 roster lookup failed for flight ${flightId}: ${error instanceof Error ? error.message : String(error)}`)
+      return []
+    }
+    const passengerPolice = new Set(entries.filter((entry) => entry.isPolice).map((entry) => personKey(entry.passengerName)))
+    return officers.filter((officer) => !passengerPolice.has(personKey(officer.name)))
   }
 
   /** Scans a boarding pass at the gate: the passenger boards, or the agent is told why not. */

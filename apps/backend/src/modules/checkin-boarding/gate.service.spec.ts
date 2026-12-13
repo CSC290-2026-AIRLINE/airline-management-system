@@ -96,23 +96,55 @@ describe('GateService.passengerList', () => {
     expect(list.groups['4'].every((p) => !p.isPolice)).toBe(true)
   })
 
-  it("adds feature 8's rostered marshals to the police, by name, never as boarded", async () => {
+  describe("feature 8's rostered marshals", () => {
     const fixture = new FixturePolice()
-    const police: PoliceProvider = {
+    const withRoster = (rosteredOfficers: PoliceProvider['rosteredOfficers']): PoliceProvider => ({
       policePassengerIds: (flightId) => fixture.policePassengerIds(flightId),
-      rosteredOfficers: () => Promise.resolve([{ crewId: 'crew-1', name: 'Arthit Pongsa' }]),
-    }
-    const { gate } = build(police)
-    const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
-    expect(list.police.map((p) => p.passengerName).sort()).toEqual(['Arthit Pongsa', 'Narong Sukjai'])
-    const officer = list.police.find((p) => p.passengerName === 'Arthit Pongsa')
-    expect(officer).toMatchObject({ checkInId: 'crew:crew-1', seat: '—', reference: '—', isPolice: true, boarded: false })
-    expect(
-      Object.values(list.groups)
-        .flat()
-        .some((p) => p.passengerName === 'Arthit Pongsa'),
-    ).toBe(false)
-    expect(list.boardedCount).toBe(0)
+      rosteredOfficers,
+    })
+    const passengerRows = (list: Awaited<ReturnType<GateService['passengerList']>>) => [
+      ...list.police,
+      ...Object.values(list.groups).flat(),
+    ]
+
+    it('lists them apart from the passenger rows, so the counts and statuses only ever cover passengers', async () => {
+      const { gate } = build(withRoster(() => Promise.resolve([{ crewId: 'crew-1', name: 'Arthit Pongsa' }])))
+      const plain = await build().gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+      const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+
+      expect(list.rosteredOfficers).toEqual([{ crewId: 'crew-1', name: 'Arthit Pongsa' }])
+      expect(passengerRows(list).some((row) => row.passengerName === 'Arthit Pongsa')).toBe(false)
+      expect(passengerRows(list)).toHaveLength(passengerRows(plain).length)
+      expect(list.boardedCount).toBe(plain.boardedCount)
+    })
+
+    it('leaves out an officer who is already a police passenger, so nobody shows twice', async () => {
+      const { gate } = build(
+        withRoster(() =>
+          Promise.resolve([
+            { crewId: 'crew-1', name: '  narong   SUKJAI ' },
+            { crewId: 'crew-2', name: 'Arthit Pongsa' },
+          ]),
+        ),
+      )
+      const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+
+      expect(list.police.map((p) => p.passengerName)).toEqual(['Narong Sukjai'])
+      expect(list.rosteredOfficers.map((officer) => officer.crewId)).toEqual(['crew-2'])
+    })
+
+    it('still loads the gate list when the roster lookup fails, with no rostered officers', async () => {
+      const { gate } = build(withRoster(() => Promise.reject(new Error('database is down'))))
+      const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+
+      expect(list.rosteredOfficers).toEqual([])
+      expect(list.police.map((p) => p.passengerName)).toEqual(['Narong Sukjai'])
+    })
+
+    it('has none when the police provider has no roster (memory mode)', async () => {
+      const list = await build().gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+      expect(list.rosteredOfficers).toEqual([])
+    })
   })
 
   it('refuses a flight that is at another gate and names the right gate', async () => {

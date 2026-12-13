@@ -190,6 +190,12 @@ export interface GateList {
   boardedCount: number
   police: GateListEntry[]
   groups: Record<'1' | '2' | '3' | '4', GateListEntry[]>
+  /** Feature 8's rostered air marshals: crew with no seat, pass or check-in, so they are not passenger rows. */
+  rosteredOfficers: RosteredOfficer[]
+}
+export interface RosteredOfficer {
+  crewId: string
+  name: string
 }
 export interface ScanResult {
   event: 'boarded' | 'rejected'
