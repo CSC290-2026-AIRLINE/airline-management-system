@@ -40,7 +40,7 @@ interface RequireStaffProps {
  *     which screen code it is. Do the per-screen check *after* this one.
  */
 export function RequireStaff({ children, loadingFallback }: RequireStaffProps) {
-  const { loading, provisioned, role } = useScreenAccess()
+  const { loading, error, provisioned, role, codes } = useScreenAccess()
 
   if (loading) return <>{loadingFallback ?? <p className="p-6 text-sm text-muted-foreground">Checking your access…</p>}</>
   /* `RefusalScreen` supplies the chrome above the card, not the card itself — whatever replaces the shell owns the
@@ -54,5 +54,5 @@ export function RequireStaff({ children, loadingFallback }: RequireStaffProps) {
   }
   /* The role comes from the same `GET /api/me/screens` response, so it is handed down through a context rather than
      fetched again by whoever wants to show it. */
-  return <MyAccessProvider value={{ role }}>{children}</MyAccessProvider>
+  return <MyAccessProvider value={{ role, codes: error ? null : codes }}>{children}</MyAccessProvider>
 }

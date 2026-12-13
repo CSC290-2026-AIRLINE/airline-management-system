@@ -6,6 +6,7 @@ import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
 import { CargoBookingService } from './cargo-booking.service'
 import { CargoClaimsService } from './cargo-claims.service'
 import { CargoEventsService } from './cargo-events.service'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 // MOCK: replace with Feature 2 / Feature 9 data
 const TEST_AIRCRAFT_TYPE = {
@@ -50,6 +51,7 @@ class CreateTestBookingsDto {
 }
 
 @Controller('staff/cargo/test')
+@RequireScreen('f17.cargo_desk')
 @UseGuards(CargoStaffGuard)
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 export class CargoTestToolsController {

@@ -12,6 +12,9 @@ class FareController {
 
   @RequireScreen('f04.monthly_report')
   report(): void {}
+
+  @RequireScreen('f04.monthly_report', 'f04.fare_setup')
+  shared(): void {}
 }
 
 class OpenController {
@@ -21,6 +24,7 @@ class OpenController {
 // Handlers as Nest passes them to the guard (unbound), read without tripping unbound-method.
 const LIST = Reflect.get(FareController.prototype, 'list')
 const REPORT = Reflect.get(FareController.prototype, 'report')
+const SHARED = Reflect.get(FareController.prototype, 'shared')
 const PING = Reflect.get(OpenController.prototype, 'ping')
 
 type Staff = { id: string; role_id: string; role: { code: string; is_admin: boolean } } | null
@@ -66,10 +70,11 @@ async function forbidden(p: Promise<unknown>): Promise<ForbiddenException> {
 }
 
 describe('RequireScreen', () => {
-  it('stores the screen code on the controller and the method', () => {
+  it('stores the screen codes on the controller and the method', () => {
     const reflector = new Reflector()
-    expect(reflector.get(REQUIRE_SCREEN_KEY, FareController)).toBe('f04.fare_setup')
-    expect(reflector.get(REQUIRE_SCREEN_KEY, REPORT)).toBe('f04.monthly_report')
+    expect(reflector.get(REQUIRE_SCREEN_KEY, FareController)).toEqual(['f04.fare_setup'])
+    expect(reflector.get(REQUIRE_SCREEN_KEY, REPORT)).toEqual(['f04.monthly_report'])
+    expect(reflector.get(REQUIRE_SCREEN_KEY, SHARED)).toEqual(['f04.monthly_report', 'f04.fare_setup'])
   })
 
   it('attaches the guard', () => {
@@ -79,6 +84,7 @@ describe('RequireScreen', () => {
   it('rejects a malformed screen code when the class is defined, not on the first request', () => {
     expect(() => RequireScreen('Fare Setup')).toThrow(/screen code looks like/)
     expect(() => RequireScreen('')).toThrow()
+    expect(() => RequireScreen('f04.fare_setup', 'Monthly Report')).toThrow(/Monthly Report/)
   })
 })
 
@@ -199,5 +205,63 @@ describe('ScreenAccessGuard', () => {
     const { guard, audit } = setup({ grant: false })
     audit.resolveActor.mockRejectedValue(new Error('db down'))
     await forbidden(guard.canActivate(ctx().ctx))
+  })
+})
+
+describe('ScreenAccessGuard with several screens on one route', () => {
+  const REPORT_SCREEN: Screen = { id: 'scr-report', kind: 'assignable', is_active: true }
+
+  function byCode(screens: Record<string, Screen>, grants: string[]) {
+    const s = setup()
+    s.db.screen.findUnique.mockImplementation(({ where }: { where: { code: string } }) => Promise.resolve(screens[where.code] ?? null))
+    s.db.role_screen.findUnique.mockImplementation(({ where }: { where: { role_id_screen_id: { screen_id: string } } }) =>
+      Promise.resolve(grants.includes(where.role_id_screen_id.screen_id) ? { screen_id: where.role_id_screen_id.screen_id } : null),
+    )
+    return s
+  }
+  const BOTH = { 'f04.monthly_report': REPORT_SCREEN, 'f04.fare_setup': FARE_SETUP }
+
+  it('stops at the first screen the role can open', async () => {
+    const { guard, db } = byCode(BOTH, ['scr-report'])
+    const { ctx: c, req } = ctx(SHARED)
+    await expect(guard.canActivate(c)).resolves.toBe(true)
+    expect(db.screen.findUnique).toHaveBeenCalledTimes(1)
+    expect(req.screenAccess).toMatchObject({ screenCode: 'f04.monthly_report' })
+  })
+
+  it('lets a role in through a later screen', async () => {
+    const { guard, audit } = byCode(BOTH, ['scr-fare'])
+    const { ctx: c, req } = ctx(SHARED)
+    await expect(guard.canActivate(c)).resolves.toBe(true)
+    expect(req.screenAccess).toMatchObject({ screenCode: 'f04.fare_setup' })
+    expect(audit.recordAccessDenied).not.toHaveBeenCalled()
+  })
+
+  it('works the access out once across the controller and route runs, whichever screen opened', async () => {
+    const { guard, db } = byCode(BOTH, ['scr-fare'])
+    const { ctx: c } = ctx(SHARED)
+    await guard.canActivate(c)
+    await guard.canActivate(c)
+    expect(db.staff.findFirst).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a role that can open none of them, naming every screen in the audit row', async () => {
+    const { guard, audit } = byCode(BOTH, [])
+    const err = await forbidden(guard.canActivate(ctx(SHARED).ctx))
+    expect(err.getResponse()).toMatchObject({ error: { details: { screen: 'f04.monthly_report' } } })
+    expect(audit.recordAccessDenied).toHaveBeenCalledTimes(1)
+    expect(audit.recordAccessDenied).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        entityId: 'f04.monthly_report',
+        summary: 'Denied access to f04.monthly_report or f04.fare_setup (GET /api/staff/fare-classes)',
+        reason: expect.stringContaining('has not been given this screen'),
+      }),
+    )
+  })
+
+  it('still opens through a registered screen when another one is not registered', async () => {
+    const { guard } = byCode({ 'f04.fare_setup': FARE_SETUP }, ['scr-fare'])
+    await expect(guard.canActivate(ctx(SHARED).ctx)).resolves.toBe(true)
   })
 })

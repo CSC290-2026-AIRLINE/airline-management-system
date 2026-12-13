@@ -6,6 +6,7 @@ import { CargoSettingsService } from './cargo-settings.service'
 import { CreateProhibitedItemDto } from './dto/create-prohibited-item.dto'
 import { UpdateProhibitedItemDto } from './dto/update-prohibited-item.dto'
 import { UpdateSettingsDto } from './dto/update-settings.dto'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 class CreateHandlingConflictDto {
   @IsString()
@@ -22,6 +23,7 @@ class CreateHandlingConflictDto {
 }
 
 @Controller('staff/cargo')
+@RequireScreen('f17.rates_settings')
 @UseGuards(CargoStaffGuard)
 @UsePipes(
   new ValidationPipe({
