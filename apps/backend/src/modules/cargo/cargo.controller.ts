@@ -5,8 +5,10 @@ import { CreateCommodityTypeDto } from './dto/create-commodity-type.dto'
 import { UpdateCommodityTypeDto } from './dto/update-commodity-type.dto'
 import { CreateRateDto } from './dto/create-rate.dto'
 import { UpdateRateDto } from './dto/update-rate.dto'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/cargo')
+@RequireScreen('f17.rates_settings')
 @UseGuards(CargoStaffGuard)
 @UsePipes(
   new ValidationPipe({

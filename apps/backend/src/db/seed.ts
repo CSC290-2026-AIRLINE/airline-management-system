@@ -62,6 +62,8 @@ const STAFF_ROLES = [
   { code: 'ops', name: 'Operations', is_admin: false },
   { code: 'finance', name: 'Finance', is_admin: false },
   { code: 'cargo', name: 'Cargo', is_admin: false },
+  // Flight crew and cabin crew sign in to read their own pay (feature 5c); the account is linked to a crew member by `crew.staff_id`.
+  { code: 'crew', name: 'Crew', is_admin: false },
 ]
 
 const CORE_STAFF_SEEDS = [
@@ -74,6 +76,8 @@ const CORE_STAFF_SEEDS = [
   { email: 'baggage@flython.com', first_name: 'Supaporn', last_name: 'Kaewsai', role: 'baggage' },
   { email: 'loyalty@flython.com', first_name: 'Kanokwan', last_name: 'Maneerat', role: 'loyalty-admin' },
   { email: 'cargo@flython.com', first_name: 'Chaiwat', last_name: 'Thongdee', role: 'cargo' },
+  // Signs in as captain Somchai Kittipong (F8 crew DEMO001), who has a line in the paid pay run; linked in linkCrewSignIn.
+  { email: 'crew@flython.com', first_name: 'Somchai', last_name: 'Kittipong', role: 'crew' },
 ]
 
 const DEMO_CUSTOMER_PROFILES = [
@@ -591,6 +595,18 @@ async function seedCoreStaff(roleByCode: Map<string, string>): Promise<Map<strin
   return staffByRole
 }
 
+/**
+ * My pay (F5c) finds the caller's crew member through `crew.staff_id`. Link the seeded crew sign-in to one F8 crew member,
+ * unless that account or that crew member is already linked.
+ */
+async function linkCrewSignIn(staffId: string, employeeNumber: string) {
+  if (await prisma.crew.findFirst({ where: { staff_id: staffId }, select: { id: true } })) return
+  await prisma.crew.updateMany({
+    where: { employee_number: employeeNumber, deleted_at: null, staff_id: null },
+    data: { staff_id: staffId },
+  })
+}
+
 interface CustomerHandle {
   key: string
   customerId: string
@@ -699,9 +715,37 @@ async function seedAdminConsole(
   const grants: Array<{ role: string; screens: string[] }> = [
     { role: 'check-in', screens: ['f06.counter', 'f06.issues'] },
     { role: 'gate', screens: ['f06.gate'] },
-    { role: 'cs-agent', screens: ['f13.service_compensation'] },
-    { role: 'cs-supervisor', screens: ['f13.service_compensation'] },
-    { role: 'ops', screens: ['f08.roster_runs', 'f08.crew', 'f08.rules'] },
+    {
+      role: 'cs-agent',
+      screens: ['f13.service_compensation', 'f07.customer_search', 'f03.bookings', 'f03.book_for_customer', 'f07.assistance_queue'],
+    },
+    {
+      role: 'cs-supervisor',
+      screens: ['f13.service_compensation', 'f07.customer_search', 'f03.bookings', 'f03.book_for_customer', 'f07.assistance_queue'],
+    },
+    { role: 'security', screens: ['f07.security_screening'] },
+    { role: 'cargo', screens: ['f17.cargo_desk', 'f17.flight_cargo', 'f17.claims', 'f17.rates_settings'] },
+    { role: 'crew', screens: ['f5.my_pay'] },
+    {
+      role: 'ops',
+      screens: [
+        'f08.roster_runs',
+        'f08.crew',
+        'f08.rules',
+        'f02.schedule_flight',
+        'f02.airports',
+        'f02.routes',
+        'f02.congestion',
+        'f09.fleet_aircraft',
+        'f09.aircraft_types',
+        'f09.aircraft_readiness',
+        'f12.product_catalog',
+        'f12.offered_menu',
+        'f12.catering_orders',
+        'f12.stock',
+        'f12.flight_report',
+      ],
+    },
     { role: 'baggage', screens: ['f10.baggage'] },
     { role: 'loyalty-admin', screens: ['f11.member_lookup', 'f11.loyalty_rules', 'f11.award_release', 'f11.lounge_desk'] },
     {
@@ -716,6 +760,8 @@ async function seedAdminConsole(
         'f5.payment_exceptions',
         'f5.refund_queue',
         'f5.compensation_vouchers',
+        'f5.pay_runs',
+        'f5.my_pay',
       ],
     },
   ]
@@ -9411,6 +9457,7 @@ async function main() {
 
   // F8: Crew Management, Pairings, Roster Runs, Assignments & Rule Breaks
   const f8Refs = await seedCrewRosteringFull(flights, opsStaffId)
+  await linkCrewSignIn(staffByRole.get('crew')!.staffId, 'DEMO001')
 
   // F6: Operational Check-ins, Travel Docs, Checked Bags, Carry-on & Boarding Events
   const { checkedBagIds } = await seedOperationalCheckIns(flights, bundles, staffByRole, viktorRunId)

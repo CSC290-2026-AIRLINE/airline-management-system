@@ -14,7 +14,7 @@ describe('Feature 5 staff screens', () => {
   it('lists every screen a route asks for, so no module can switch another module’s screen off', () => {
     const modules = join(__dirname, '..', '..')
     const asked = new Set<string>()
-    for (const dir of ['payments-checkout', 'payments-refunds']) {
+    for (const dir of ['payments-checkout', 'payments-refunds', 'payments-crew-pay']) {
       for (const file of files(join(modules, dir)).filter((f) => f.endsWith('.controller.ts'))) {
         for (const match of readFileSync(file, 'utf8').matchAll(/@RequireScreen\('(f5\.[a-z_]+)'\)/g)) asked.add(match[1])
       }

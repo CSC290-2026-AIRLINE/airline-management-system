@@ -1,5 +1,7 @@
+import flythonLogo from '../assets/flython-logo.svg'
+
 /**
- * The "Airlines" bar that sits above every refusal screen.
+ * The logo bar that sits above every refusal screen.
  *
  * Both refusal states render outside the admin shell — the gate is above `AdminShell` in
  * `routes/_authenticated/admin/route.tsx`, so a refused user gets no sidebar. That leaves the wordmark orphaned, and
@@ -11,8 +13,8 @@
  */
 export function TopBar() {
   return (
-    <header className="relative z-2 flex  w-full shrink-0 items-center bg-primary px-5 font-sans text-white">
-      <span className="text-2xl font-bold tracking-wide">Airlines</span>
+    <header className="relative z-2 flex w-full shrink-0 items-center bg-sidebar px-5 py-2 font-sans text-white">
+      <img src={flythonLogo} alt="Flython Airline" className="h-10 w-auto" />
     </header>
   )
 }

@@ -1,10 +1,12 @@
 import {
   Accessibility,
+  Banknote,
   CalendarClock,
   Bot,
   ChartColumn,
   Globe,
   Gauge,
+  Gift,
   ClipboardCheck,
   DoorOpen,
   FileText,
@@ -34,10 +36,13 @@ import {
   Tag,
   Ticket,
   Truck,
+  TriangleAlert,
+  Undo2,
   UserCheck,
   UserPlus,
   Users,
   Utensils,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -63,7 +68,7 @@ export type NavRoute =
   // Feature 16 (IoT robot reports).
   | '/reports'
 
-/** Sidebar contents, shared by the live sidebar and the Role access "Preview as user". `code` is the registered screen code. */
+/** Sidebar contents, shared by the live sidebar and the Role access "Preview role". `code` is the registered screen code. */
 export interface NavItem {
   label: string
   icon: LucideIcon
@@ -195,3 +200,13 @@ export const CATERING_ITEMS = [
   { to: '/catering/stock', label: 'Stock', icon: Package },
   { to: '/catering/flight-report', label: 'Flight Report', icon: FileText },
 ] as const
+
+/** The Payments & Refunds screens (Feature 5), in the F5 frames' order. Pay Runs and My Pay are Feature 5c's (crew pay). */
+export const PAYMENTS_ITEMS: (NavItem & { to: NonNullable<NavItem['to']> })[] = [
+  { label: 'Payment Lookup', icon: Search, to: '/payments/lookup' },
+  { label: 'Refund Queue', icon: Undo2, to: '/payments/refunds' },
+  { label: 'Compensation & Vouchers', icon: Gift, to: '/payments/compensation' },
+  { label: 'Payment Exceptions', icon: TriangleAlert, to: '/payments/exceptions' },
+  { label: 'Pay Runs', icon: Banknote, to: '/payments/pay-runs' },
+  { label: 'My Pay', icon: Wallet, to: '/payments/my-pay' },
+]
