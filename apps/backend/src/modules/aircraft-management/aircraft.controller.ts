@@ -53,8 +53,8 @@ export class AircraftController {
     return this.aircraftService.findAll(query)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Post()
   async create(@Body() dto: CreateAircraftDto, @CurrentUser() user: AuthenticatedUser) {
     const staffId = await this.currentStaff.resolveStaffId(user.id)
@@ -67,45 +67,45 @@ export class AircraftController {
     return this.aircraftService.getAvailableAircraft(query)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Get('status-changes')
   getStatusChanges(@Query() query: StatusChangesQueryDto) {
     return this.aircraftService.getStatusChanges(query)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftService.findOne(id)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Put(':id')
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateAircraftDto, @CurrentUser() user: AuthenticatedUser) {
     const staffId = await this.currentStaff.resolveStaffId(user.id)
     return this.aircraftService.update(id, dto, staffId)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Get(':id/status')
   getStatus(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftService.getStatus(id)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Post(':id/status')
   async createStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateAircraftStatusDto, @CurrentUser() user: AuthenticatedUser) {
     const staffId = await this.currentStaff.resolveStaffId(user.id)
     return this.aircraftService.createStatus(id, dto, staffId)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @HttpCode(204)
   @Delete(':id/status/:periodId')
   async removeStatus(
@@ -117,8 +117,8 @@ export class AircraftController {
     return this.aircraftService.removeStatus(id, periodId, staffId)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Get(':id/status/history')
   getStatusHistory(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftService.getStatusHistory(id)
@@ -134,22 +134,22 @@ export class AircraftController {
     return this.aircraftService.getCapacity(id)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Get(':id/availability')
   getAvailability(@Param('id', ParseUUIDPipe) id: string, @Query() query: AvailabilityQueryDto) {
     return this.aircraftService.getAvailability(id, query)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Get(':id/maintenance')
   getMaintenanceList(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftService.getMaintenanceList(id)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Post(':id/maintenance')
   async createMaintenance(
     @Param('id', ParseUUIDPipe) id: string,
@@ -160,8 +160,8 @@ export class AircraftController {
     return this.aircraftService.createMaintenance(id, dto, staffId)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Post(':id/maintenance/:maintenanceId/decision')
   @HttpCode(200)
   async decideMaintenance(
@@ -174,8 +174,8 @@ export class AircraftController {
     return this.aircraftService.decideMaintenance(id, maintenanceId, dto.decision, staffId)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Put(':id/maintenance/:maintenanceId')
   async updateMaintenance(
     @Param('id', ParseUUIDPipe) id: string,
@@ -187,15 +187,15 @@ export class AircraftController {
     return this.aircraftService.updateMaintenance(id, maintenanceId, dto, staffId)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Get(':id/operating-days')
   getOperatingDays(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftService.getOperatingDays(id)
   }
 
-  @UseGuards(StaffGuard)
   @RequireScreen('f09.fleet_aircraft')
+  @UseGuards(StaffGuard)
   @Put(':id/operating-days')
   async setOperatingDays(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SetOperatingDaysDto, @CurrentUser() user: AuthenticatedUser) {
     const staffId = await this.currentStaff.resolveStaffId(user.id)

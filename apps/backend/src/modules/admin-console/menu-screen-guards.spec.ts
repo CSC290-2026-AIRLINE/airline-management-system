@@ -7,9 +7,10 @@ import { F06_SCREENS } from '../checkin-boarding/checkin-boarding.screens'
 import { F08_SCREENS } from '../crew-rostering/crew-rostering.screens'
 import { F10_SCREENS } from '../baggage/baggage.screens'
 import { F11_SCREENS } from '../loyalty/screens'
-import { REQUIRE_SCREEN_KEY } from './guards/screen-access.guard'
+import { REQUIRE_SCREEN_KEY, ScreenAccessGuard } from './guards/screen-access.guard'
 import { AircraftController } from '../aircraft-management/aircraft.controller'
 import { AircraftTypeController } from '../aircraft-management/aircraft-type.controller'
+import { StaffGuard } from '../aircraft-management/staff.guard'
 import { FleetController } from '../aircraft-management/fleet.controller'
 import { TurnaroundController } from '../aircraft-management/turnaround.controller'
 import { CargoController } from '../cargo/cargo.controller'
@@ -63,10 +64,12 @@ describe('staff routes of F9, F17 and crew pay name a screen', () => {
     for (const { name, handler } of found) {
       const label = `${controller.name}.${name}`
       if (SHARED_READS.has(label) || PUBLIC_READS.has(label)) continue
-      const screen = (Reflect.getMetadata(REQUIRE_SCREEN_KEY, handler) ?? Reflect.getMetadata(REQUIRE_SCREEN_KEY, controller)) as
-        string | undefined
-      expect({ route: label, screen: screen === undefined ? undefined : 'named' }).toEqual({ route: label, screen: 'named' })
-      expect({ route: label, registered: registered.has(screen as string) }).toEqual({ route: label, registered: true })
+      const screens = (Reflect.getMetadata(REQUIRE_SCREEN_KEY, handler) ?? Reflect.getMetadata(REQUIRE_SCREEN_KEY, controller)) as
+        string[] | undefined
+      expect({ route: label, screen: screens?.length ? 'named' : undefined }).toEqual({ route: label, screen: 'named' })
+      for (const screen of screens ?? []) {
+        expect({ route: label, screen, registered: registered.has(screen) }).toEqual({ route: label, screen, registered: true })
+      }
     }
   })
 
@@ -88,7 +91,26 @@ describe('staff routes of F9, F17 and crew pay name a screen', () => {
     [TurnaroundController, 'f09.aircraft_readiness'],
     [CargoTestToolsController, 'f17.cargo_desk'],
   ] as const)('%p is the screen of the page that calls it', (controller, screen) => {
-    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, controller)).toBe(screen)
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, controller)).toEqual([screen])
+  })
+
+  /** Booking detail (cargo desk) and Flight cargo both post booking milestones, so a role with either screen can. */
+  it('opens the booking events route to both pages that call it', () => {
+    const desk = CargoDeskController.prototype as unknown as Record<string, object>
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, desk.postEvent)).toEqual(['f17.cargo_desk', 'f17.flight_cargo'])
+  })
+
+  /**
+   * Decorators apply bottom-up, so `@RequireScreen` must sit above `@UseGuards(StaffGuard)` for the staff check to run first.
+   * The other way round a customer token gets the screen 403 and an `access_denied` row instead of the staff message.
+   */
+  it('runs the staff guard before the screen guard on aircraft routes', () => {
+    for (const { name, handler } of routes(AircraftController)) {
+      const guards = (Reflect.getMetadata('__guards__', handler) ?? []) as unknown[]
+      const screen = guards.indexOf(ScreenAccessGuard)
+      if (screen === -1) continue
+      expect({ route: name, order: guards }).toEqual({ route: name, order: [StaffGuard, ScreenAccessGuard] })
+    }
   })
 })
 

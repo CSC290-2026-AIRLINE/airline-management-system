@@ -127,6 +127,8 @@ export class CargoDeskController {
     return this.desk.rejectBooking(id, dto.measured_weight_kg, dto.measured_volume_m3, dto.reason, user.id)
   }
 
+  // The Flight cargo page marks bookings loaded and delivered here too, so either screen opens it.
+  @RequireScreen('f17.cargo_desk', 'f17.flight_cargo')
   @Post('bookings/:id/events')
   postEvent(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: PostEventDto, @CurrentUser() user: { id: string }) {
     return this.desk.postEvent(id, dto.event, dto.note, user.id)
