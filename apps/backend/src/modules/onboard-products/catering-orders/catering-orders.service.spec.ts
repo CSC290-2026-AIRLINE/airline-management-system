@@ -135,6 +135,18 @@ describe('CateringOrdersService shortage count', () => {
       ['business', 2],
     ])
   })
+
+  it("still counts this flight's own transfers while it waits for an earlier flight", async () => {
+    const buildLines = setup({
+      stock: [{ product_id: 'meal-a', quantity_on_hand: 0, quantity_reserved: 0 }],
+      transferred: [{ product_id: 'meal-a', quantity: 5 }],
+    })
+    const window = { aircraftId: 'aircraft-1', through: new Date(Date.now() + 3600_000), onboard: false }
+    expect(shorts(await buildLines(window))).toEqual([
+      ['economy', 0],
+      ['business', 0],
+    ])
+  })
 })
 
 describe('CateringOrdersService default meals', () => {

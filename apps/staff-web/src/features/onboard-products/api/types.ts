@@ -167,8 +167,9 @@ export interface CateringOrder {
     quantity: number
     reason: 'expired' | 'damaged' | 'expires_before_arrival' | 'expiring_soon'
   }>
-  // An earlier loaded flight on the same aircraft whose flight report is not in yet. The transfer waits for it.
-  waitingForReport?: { flightId: string; flightNumber: string; serviceDate: string }
+  // An earlier flight on the same aircraft that the transfer waits for: loaded without a flight report ('report'),
+  // or not departed yet ('load').
+  waitingForFlight?: { flightId: string; flightNumber: string; serviceDate: string; waitingFor: 'report' | 'load' }
   id: string
   flightId: string
   flightNumber: string

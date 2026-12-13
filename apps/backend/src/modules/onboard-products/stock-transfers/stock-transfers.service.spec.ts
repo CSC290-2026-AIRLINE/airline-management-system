@@ -31,6 +31,7 @@ function setup(
     onboard?: unknown[]
     openFlight?: unknown
     warehouseBatches?: unknown[]
+    warehouseStock?: unknown
   } = {},
 ) {
   const tx = {
@@ -60,7 +61,12 @@ function setup(
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
-    warehouse_stock: { update: jest.fn() },
+    warehouse_stock: {
+      update: jest.fn(),
+      findUnique: jest
+        .fn()
+        .mockResolvedValue(opts.warehouseStock ?? { quantity_on_hand: 100, quantity_reserved: 0, product: { name: 'Meal A' } }),
+    },
     aircraft_stock: { upsert: jest.fn(), findMany: jest.fn().mockResolvedValue(opts.onboard ?? []) },
     stock_transfer_line: { create: jest.fn().mockResolvedValue({ id: 'stl-1' }) },
     stock_movement: { create: jest.fn(), findMany: jest.fn().mockResolvedValue(opts.released ?? []) },
@@ -161,17 +167,63 @@ describe('StockTransfersService reservation release', () => {
 
   it('waits for the report of an earlier loaded flight on the same aircraft', async () => {
     const { service, tx } = setup({
-      openFlight: { id: 'flight-0', flight_number: 'FL400', service_date: new Date('2026-11-23T00:00:00Z') },
+      openFlight: {
+        id: 'flight-0',
+        flight_number: 'FL400',
+        service_date: new Date('2026-11-23T00:00:00Z'),
+        catering_order: { status: 'generated' },
+        _count: { stock_transfer: 1 },
+      },
     })
     await expect(service.transferToAircraft(INPUT, new Date('2026-11-23T12:00:00Z'))).rejects.toMatchObject({
-      response: { error: { code: 'PREVIOUS_FLIGHT_OPEN', details: { flightId: 'flight-0' } } },
+      response: { error: { code: 'PREVIOUS_FLIGHT_OPEN', details: { flightId: 'flight-0', waitingFor: 'report' } } },
     })
     expect(tx.flight.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ aircraft_id: 'aircraft-1', flight_report: { is: null }, status: { not: 'cancelled' } }),
+        where: expect.objectContaining({
+          aircraft_id: 'aircraft-1',
+          flight_report: { is: null },
+          status: { not: 'cancelled' },
+          // Loaded with a transfer, loaded from onboard stock alone, or not departed yet.
+          OR: [{ stock_transfer: { some: {} } }, { catering_order: { is: { status: 'loaded' } } }, { dep_at: { gt: NOW } }],
+        }),
       }),
     )
     expect(tx.stock_transfer.create).not.toHaveBeenCalled()
+  })
+
+  it('waits for an earlier flight that has not loaded or departed yet', async () => {
+    const { service, tx } = setup({
+      openFlight: {
+        id: 'flight-0',
+        flight_number: 'FL400',
+        service_date: new Date('2026-11-23T00:00:00Z'),
+        catering_order: { status: 'generated' },
+        _count: { stock_transfer: 0 },
+      },
+    })
+    await expect(service.transferToAircraft(INPUT, new Date('2026-11-23T12:00:00Z'))).rejects.toMatchObject({
+      response: {
+        error: {
+          code: 'PREVIOUS_FLIGHT_OPEN',
+          message: expect.stringContaining('flies this aircraft first'),
+          details: { waitingFor: 'load' },
+        },
+      },
+    })
+    expect(tx.stock_transfer.create).not.toHaveBeenCalled()
+  })
+
+  it('names the product when the warehouse cannot cover a line', async () => {
+    const { service, tx } = setup({
+      warehouseStock: { quantity_on_hand: 6, quantity_reserved: 3, product: { name: 'Meal A' } },
+    })
+    await expect(service.transferToAircraft(INPUT, new Date('2026-11-23T12:00:00Z'))).rejects.toMatchObject({
+      response: {
+        error: { code: 'STOCK_SHORTFALL', message: 'Only 3 of 5 Meal A can be loaded from the warehouse.', details: { short: 2 } },
+      },
+    })
+    expect(tx.stock_batch.updateMany).not.toHaveBeenCalled()
   })
 
   it('says a batch expires before arrival when it has not expired yet', async () => {

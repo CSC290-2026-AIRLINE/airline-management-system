@@ -10,16 +10,17 @@
 //   - the catering order loads only what usable aircraft stock does not
 //     already cover, so a retry moves nothing and returns the transfers
 //     that already exist;
-//   - it waits for the flight report of an earlier loaded flight on the
-//     same aircraft (PREVIOUS_FLIGHT_OPEN): until then that flight's
-//     stock is on board and would count toward this one.
+//   - it waits for an earlier flight on the same aircraft that is loaded
+//     without a flight report, or has not departed yet
+//     (PREVIOUS_FLIGHT_OPEN): that flight's stock would count toward
+//     this one.
 
 import { Injectable } from '@nestjs/common'
 import type { Prisma } from '../../../db/generated/prisma/client'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
 import { AuditService } from '../common/audit.service'
-import { aircraftCarryover, unreportedEarlierFlight, unreportedFlightMessage } from '../common/aircraft-carryover'
+import { aircraftCarryover, blockingEarlierFlight, blockingFlightMessage } from '../common/aircraft-carryover'
 import { SystemClock } from '../common/clock'
 import { ReservationsService } from '../common/reservations.service'
 
@@ -105,8 +106,13 @@ export class StockTransfersService {
           where: { id: input.flightId },
           select: { id: true, aircraft_id: true, scheduled_dep_at: true },
         })
-        const open = await unreportedEarlierFlight(tx, flight)
-        if (open) throw new ApiErrorException('PREVIOUS_FLIGHT_OPEN', unreportedFlightMessage(open), 409, { flightId: open.id })
+        const blocking = await blockingEarlierFlight(tx, flight, input.occurredAt)
+        if (blocking) {
+          throw new ApiErrorException('PREVIOUS_FLIGHT_OPEN', blockingFlightMessage(blocking), 409, {
+            flightId: blocking.flightId,
+            waitingFor: blocking.waitingFor,
+          })
+        }
       }
       const through = usableThrough && usableThrough > input.occurredAt ? usableThrough : input.occurredAt
       const already = usableThrough
@@ -165,6 +171,28 @@ export class StockTransfersService {
               reason: blocked.is_damaged ? 'damage' : 'expired',
             },
           )
+        }
+        if (usableThrough) {
+          // What this flight can take: on hand minus what other orders still hold
+          // (this flight's paid orders were released above), from batches that
+          // stay valid. Checked up front so a real shortfall names the product.
+          const stock = await tx.warehouse_stock.findUnique({
+            where: { warehouse_id_product_id: { warehouse_id: input.warehouseId, product_id: line.productId } },
+            select: { quantity_on_hand: true, quantity_reserved: true, product: { select: { name: true } } },
+          })
+          const free = Math.max(0, (stock?.quantity_on_hand ?? 0) - (stock?.quantity_reserved ?? 0))
+          const available = Math.min(
+            free,
+            usable.reduce((sum, batch) => sum + batch.quantity_remaining, 0),
+          )
+          if (available < line.quantity) {
+            throw new ApiErrorException(
+              'STOCK_SHORTFALL',
+              `Only ${available} of ${line.quantity} ${stock?.product.name ?? `product ${line.productId}`} can be loaded from the warehouse.`,
+              409,
+              { product: line.productId, short: line.quantity - available },
+            )
+          }
         }
         let remaining = line.quantity
         for (const batch of usable) {

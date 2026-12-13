@@ -406,7 +406,7 @@ export function CateringOrdersPage() {
   const selectedStatus: UiStatus | null = selectedFlight ? uiStatus(selectedFlight, selectedOrder) : null
   const selectedWarehouse = selectedFlight ? (warehouses.find((w) => w.id === selectedFlight.warehouseId) ?? null) : null
   const shortLineCount = selectedOrder ? selectedOrder.lines.filter(lineIsShort).length : 0
-  const waitingForReport = selectedOrder?.waitingForReport
+  const waitingForFlight = selectedOrder?.waitingForFlight
   const totalUnits = selectedOrder ? selectedOrder.lines.reduce((acc, l) => acc + l.quantityRequired, 0) : 0
   const totalShort = selectedOrder ? selectedOrder.lines.reduce((acc, l) => acc + l.quantityShort, 0) : 0
 
@@ -633,10 +633,12 @@ export function CateringOrdersPage() {
                     <Button
                       type="button"
                       onClick={() => setPendingAction('transfer')}
-                      disabled={busy || shortLineCount > 0 || waitingForReport != null}
+                      disabled={busy || shortLineCount > 0 || waitingForFlight != null}
                       title={
-                        waitingForReport
-                          ? `Submit the flight report for ${waitingForReport.flightNumber} first`
+                        waitingForFlight
+                          ? waitingForFlight.waitingFor === 'report'
+                            ? `Submit the flight report for ${waitingForFlight.flightNumber} first`
+                            : `${waitingForFlight.flightNumber} flies this aircraft first`
                           : shortLineCount > 0
                             ? 'Some items are short: receive stock first'
                             : undefined
@@ -764,13 +766,22 @@ export function CateringOrdersPage() {
                 {selectedOrder && selectedOrder.status !== 'open' && selectedStatus !== 'void' && (
                   <>
                     <h3 className="text-sm font-semibold">Catering plan</h3>
-                    {waitingForReport && (
+                    {waitingForFlight?.waitingFor === 'report' && (
                       <Alert variant="destructive">
-                        <AlertTitle>Waiting for the {waitingForReport.flightNumber} flight report</AlertTitle>
+                        <AlertTitle>Waiting for the {waitingForFlight.flightNumber} flight report</AlertTitle>
                         <AlertDescription>
-                          {waitingForReport.flightNumber} on {waitingForReport.serviceDate} flew this aircraft before and its flight report
-                          is not in yet. Its stock is still on board, so nothing on board counts toward this order. Submit that report
-                          before transferring.
+                          {waitingForFlight.flightNumber} on {waitingForFlight.serviceDate} flew this aircraft before and its flight report
+                          is not in yet. Its stock is still on board, so it does not count toward this order. Submit that report before
+                          transferring.
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    {waitingForFlight?.waitingFor === 'load' && (
+                      <Alert variant="destructive">
+                        <AlertTitle>{waitingForFlight.flightNumber} flies this aircraft first</AlertTitle>
+                        <AlertDescription>
+                          {waitingForFlight.flightNumber} on {waitingForFlight.serviceDate} uses this aircraft before this flight and has
+                          not departed yet. Its catering goes on board first, so transfer this order after it departs.
                         </AlertDescription>
                       </Alert>
                     )}
