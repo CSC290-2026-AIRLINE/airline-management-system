@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt'
 import { Test } from '@nestjs/testing'
 import request from 'supertest'
 import { JwtAuthGuard } from '@backend/auth/guards/jwt-auth.guard'
+import { screenAccessProviders } from '@backend/modules/admin-console/testing/screen-access-providers'
 import { BookingErrorFilter } from '../common/booking-error.filter'
 import { StaffAssistanceController } from './staff-assistance.controller'
 import { StaffAssistanceService } from './staff-assistance.service'
@@ -22,6 +23,7 @@ describe('StaffAssistanceController', () => {
     const module = await Test.createTestingModule({
       controllers: [StaffAssistanceController],
       providers: [
+        ...screenAccessProviders('cs-agent'),
         { provide: StaffAssistanceService, useValue: { list, review } },
         { provide: JwtService, useValue: { verifyAsync: jest.fn().mockResolvedValue({ sub: 'user', email: 'test@example.com' }) } },
         { provide: APP_GUARD, useClass: JwtAuthGuard },

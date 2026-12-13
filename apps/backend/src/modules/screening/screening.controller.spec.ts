@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core'
 import { JwtService } from '@nestjs/jwt'
 import request from 'supertest'
 import { JwtAuthGuard } from '@backend/auth/guards/jwt-auth.guard'
+import { screenAccessProviders } from '@backend/modules/admin-console/testing/screen-access-providers'
 import { ScreeningCheckController, ScreeningController } from './screening.controller'
 import { ScreeningCheckService } from './screening-check.service'
 import { ScreeningService } from './screening.service'
@@ -22,6 +23,7 @@ describe('Screening HTTP boundary with the existing JWT guard', () => {
     const module = await Test.createTestingModule({
       controllers: [ScreeningController, ScreeningCheckController],
       providers: [
+        ...screenAccessProviders('security'),
         CheckPipe,
         QueuePipe,
         ReviewPipe,

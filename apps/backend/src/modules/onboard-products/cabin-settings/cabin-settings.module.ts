@@ -6,10 +6,12 @@
 // compute the cutoff.
 
 import { Module } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { CabinSettingsController } from './cabin-settings.controller'
 import { CabinSettingsService } from './cabin-settings.service'
 
 @Module({
+  imports: [AuditModule],
   controllers: [CabinSettingsController],
   providers: [CabinSettingsService],
   exports: [CabinSettingsService],

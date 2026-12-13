@@ -17,6 +17,7 @@ import { LoyaltyStaffService } from './loyalty-staff.service'
 import { LoyaltyUpgradeService } from './loyalty-upgrade.service'
 import { F11_SCREENS } from './screens'
 import { StaffLoyaltyController } from './staff-loyalty.controller'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 
 /**
  * Feature 11, the loyalty programme. Imports the admin console for its audit writer, the one shared simulation clock
@@ -29,7 +30,7 @@ import { StaffLoyaltyController } from './staff-loyalty.controller'
  * LOYALTY_SEAT_PORT; rebind it to feature 3b's `upgradeCoupon` once 3b exports it.
  */
 @Module({
-  imports: [AdminConsoleModule],
+  imports: [AdminConsoleModule, AuditModule],
   controllers: [LoyaltyController, StaffLoyaltyController],
   providers: [
     LoyaltyDataService,

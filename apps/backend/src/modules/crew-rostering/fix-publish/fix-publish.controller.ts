@@ -7,6 +7,7 @@ import { StaffOnlyGuard } from '@backend/modules/crew-rostering/staff-only.guard
 import { BuildPairingService } from '@backend/modules/crew-rostering/build-pairing/build-pairing.service'
 import { OverrideDto, SickCallDto, SwapDto } from './dto/fix-publish.dto'
 import { FixPublishService, type FixOutcome, type FixPublishState, type PublishedRunSummary } from './fix-publish.service'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 /**
  * Feature 8 · Step 4 — fix and publish.
@@ -15,6 +16,7 @@ import { FixPublishService, type FixOutcome, type FixPublishState, type Publishe
  * a publish each write an `audit_log` row keyed on the caller's id.
  */
 @Controller('crew-rostering/fix-publish')
+@RequireScreen('f08.roster_runs')
 @UseGuards(StaffOnlyGuard)
 @UseFilters(RosteringExceptionFilter)
 @UsePipes(rosteringValidationPipe)

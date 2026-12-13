@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Param, Post, UsePipes, ValidationPipe } from '@nestjs/common'
 import type { ValidationError } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { CancelService } from './cancel.service'
@@ -46,6 +47,7 @@ export class CancelController {
 
   /** B7: the staff dialog's preview: the fee, the refund and the amounts when the agent waives the fee (D8). */
   @Get('staff/bookings/:ref/cancellation-preview')
+  @RequireScreen('f03.bookings')
   getStaffCancellationPreview(@CurrentUser() user: AuthenticatedUser, @Param('ref') ref: string): Promise<StaffCancellationPreview> {
     return this.cancel.getStaffPreview(ref, user.id)
   }
@@ -53,6 +55,7 @@ export class CancelController {
   /** B7: a staff cancellation, with a required reason and an optional fee waiver. */
   @Post('staff/bookings/:ref/cancel')
   @HttpCode(HttpStatus.OK)
+  @RequireScreen('f03.bookings')
   @UsePipes(
     new ValidationPipe({
       whitelist: true,

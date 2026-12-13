@@ -4,6 +4,7 @@ import { faker } from '@faker-js/faker'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { SELF_REGISTER_SCREENS } from '@backend/modules/admin-console/self-register'
 import { F10_SCREENS } from '@backend/modules/baggage/baggage.screens'
+import { F14_SCREENS } from '@backend/modules/bi-dashboards/bi-staff.guard'
 import { F06_SCREENS } from '@backend/modules/checkin-boarding/checkin-boarding.screens'
 import { F08_SCREENS } from '@backend/modules/crew-rostering/crew-rostering.screens'
 import { seedCrewRosteringDemo } from '@backend/modules/crew-rostering/seed/crew-rostering-demo.seed'
@@ -698,6 +699,7 @@ async function seedAdminConsole(
     ...F10_SCREENS,
     ...F11_SCREENS,
     ...F13_SCREENS,
+    ...F14_SCREENS,
   ]
   const screenByCode = new Map<string, { id: string; kind: string }>()
   for (const s of allScreens) {
@@ -744,9 +746,10 @@ async function seedAdminConsole(
         'f12.catering_orders',
         'f12.stock',
         'f12.flight_report',
+        'f14.operations',
       ],
     },
-    { role: 'baggage', screens: ['f10.baggage'] },
+    { role: 'baggage', screens: ['f10.baggage', 'f10.baggage_settings'] },
     { role: 'loyalty-admin', screens: ['f11.member_lookup', 'f11.loyalty_rules', 'f11.award_release', 'f11.lounge_desk'] },
     {
       role: 'finance',
@@ -762,6 +765,7 @@ async function seedAdminConsole(
         'f5.compensation_vouchers',
         'f5.pay_runs',
         'f5.my_pay',
+        'f14.finance',
       ],
     },
   ]

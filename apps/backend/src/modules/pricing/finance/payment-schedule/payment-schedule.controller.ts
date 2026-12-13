@@ -7,14 +7,17 @@ import { ListPaymentSchedulesDto } from './dto/list-payment-schedules.dto'
 import { UpdatePaymentScheduleDto } from './dto/update-payment-schedule.dto'
 import { PaymentScheduleService } from './payment-schedule.service'
 import { pricingValidationPipe } from '../../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/payment-schedules')
+@RequireScreen('f04.expenses_payments', 'f04.monthly_report')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class PaymentScheduleController {
   constructor(private readonly paymentScheduleService: PaymentScheduleService) {}
 
   @Get()
+  @RequireScreen('f04.expenses_payments', 'f04.monthly_report')
   findAll(@Query() query: ListPaymentSchedulesDto) {
     return this.paymentScheduleService.findAll(query)
   }

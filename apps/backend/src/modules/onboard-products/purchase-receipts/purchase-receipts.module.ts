@@ -4,10 +4,12 @@
 // stamped with the receiving staff member for audit.
 
 import { Module } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { PurchaseReceiptsController } from './purchase-receipts.controller'
 import { PurchaseReceiptsService } from './purchase-receipts.service'
 
 @Module({
+  imports: [AuditModule],
   controllers: [PurchaseReceiptsController],
   providers: [PurchaseReceiptsService],
   exports: [PurchaseReceiptsService],

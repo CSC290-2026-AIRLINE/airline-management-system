@@ -123,7 +123,7 @@ export function CreateRoleDialog({
               Create role
             </h2>
             <p className="mt-2 mb-0 text-sm leading-snug text-muted-foreground">
-              Name the role and tick the screens it can open. You can change its screens later on the Role access page.
+              Name the role and tick the pages it can open. You can change its screens later on the Role access page.
             </p>
           </div>
           <Button
@@ -196,7 +196,7 @@ export function CreateRoleDialog({
               groups.map((group) => (
                 <section key={group.key} aria-label={group.title}>
                   <header className="bg-muted py-2.5 pl-3 text-xs font-semibold text-foreground uppercase">{group.title}</header>
-                  <ScreenRows screens={group.screens} isChecked={isChecked} unsavedIds={new Set()} isAdminRole={false} onToggle={toggle} />
+                  <ScreenRows rows={group.rows} isChecked={isChecked} unsavedIds={new Set()} isAdminRole={false} onToggle={toggle} />
                 </section>
               ))
             )}

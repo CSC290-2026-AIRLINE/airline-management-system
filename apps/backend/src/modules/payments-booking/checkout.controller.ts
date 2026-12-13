@@ -1,8 +1,7 @@
-import { Body, Controller, Headers, HttpCode, Post, UseFilters, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common'
+import { Body, Controller, Headers, HttpCode, Post, UseFilters, UsePipes, ValidationPipe } from '@nestjs/common'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
-import { RequireScreen } from '@backend/modules/payments-checkout/guards/require-screen.decorator'
-import { ScreenAccessGuard } from '@backend/modules/payments-checkout/guards/screen-access.guard'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { PaymentsErrorFilter } from '@backend/modules/payments-checkout/payments-error.filter'
 import { BookingCheckoutService } from './booking-checkout.service'
 import { CheckoutDto, type CheckoutResultDto } from './dto/checkout.dto'
@@ -31,7 +30,6 @@ export class CheckoutController {
 /** `/api/staff/checkout` — the same checkout for a booking an agent made; the payer is the booking's customer. */
 @Controller('staff/checkout')
 @UseFilters(PaymentsErrorFilter)
-@UseGuards(ScreenAccessGuard)
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 export class StaffCheckoutController {
   constructor(private readonly svc: BookingCheckoutService) {}

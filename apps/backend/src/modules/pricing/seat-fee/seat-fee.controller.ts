@@ -7,8 +7,10 @@ import { LookupSeatFeeDto } from './dto/lookup-seat-fee.dto'
 import { UpdateSeatFeeDto } from './dto/update-seat-fee.dto'
 import { SeatFeeService } from './seat-fee.service'
 import { pricingValidationPipe } from '../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/seat-fees')
+@RequireScreen('f04.pricing_rules')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class SeatFeeController {

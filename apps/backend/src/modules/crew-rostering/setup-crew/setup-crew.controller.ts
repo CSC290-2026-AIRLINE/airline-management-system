@@ -13,6 +13,7 @@ import {
   type FleetOptionRow,
   type LanguageOptionRow,
 } from './setup-crew.service'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 /**
  * Feature 8 · Step 1 — crew directory.
@@ -21,6 +22,7 @@ import {
  * UUID pipes on path parameters, and each handler hands the typed value to the service.
  */
 @Controller('crew-rostering/setup-crew')
+@RequireScreen('f08.crew')
 @UseGuards(StaffOnlyGuard)
 @UseFilters(RosteringExceptionFilter)
 @UsePipes(rosteringValidationPipe)

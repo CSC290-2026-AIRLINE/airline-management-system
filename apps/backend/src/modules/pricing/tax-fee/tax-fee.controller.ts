@@ -6,8 +6,10 @@ import { CreateTaxFeeDto } from './dto/create-tax-fee.dto'
 import { UpdateTaxFeeDto } from './dto/update-tax-fee.dto'
 import { TaxFeeService } from './tax-fee.service'
 import { pricingValidationPipe } from '../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/tax-fees')
+@RequireScreen('f04.taxes_promos')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class TaxFeeController {

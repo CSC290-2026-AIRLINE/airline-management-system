@@ -6,10 +6,12 @@
 // count_correction.
 
 import { Module } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { StockMovementsController } from './stock-movements.controller'
 import { StockMovementsService } from './stock-movements.service'
 
 @Module({
+  imports: [AuditModule],
   controllers: [StockMovementsController],
   providers: [StockMovementsService],
   exports: [StockMovementsService],

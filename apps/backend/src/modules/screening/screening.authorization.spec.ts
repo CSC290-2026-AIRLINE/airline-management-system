@@ -5,6 +5,8 @@ import { JwtService } from '@nestjs/jwt'
 import request from 'supertest'
 import { JwtAuthGuard } from '@backend/auth/guards/jwt-auth.guard'
 import { DbService } from '@backend/db/db.service'
+import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
+import { screenAccessAudit } from '@backend/modules/admin-console/testing/screen-access-providers'
 import { DbModule } from '@backend/db/db.module'
 import { ScreeningModule } from './screening.module'
 import { ScreeningClock } from './screening.context'
@@ -71,7 +73,15 @@ describe('Screening authorization through the JWT guard and real services', () =
       ],
     })
       .overrideProvider(DbService)
-      .useValue({ $transaction: (work: (client: unknown) => Promise<unknown>) => work(tx) })
+      .useValue({
+        $transaction: (work: (client: unknown) => Promise<unknown>) => work(tx),
+        // Feature 15's screen guard resolves the caller's staff row and the screen's grant before the service runs.
+        staff: { findFirst: jest.fn().mockResolvedValue({ id: staffId, role_id: 'role-1', role: { code: 'security', is_admin: false } }) },
+        screen: { findUnique: jest.fn().mockResolvedValue({ id: 'screen-1', kind: 'assignable', is_active: true }) },
+        role_screen: { findUnique: jest.fn().mockResolvedValue({ screen_id: 'screen-1' }) },
+      })
+      .overrideProvider(AuditService)
+      .useValue(screenAccessAudit('security'))
       .overrideProvider(ScreeningClock)
       .useValue({ now: () => now })
       .overrideProvider(ScreeningMatcher)

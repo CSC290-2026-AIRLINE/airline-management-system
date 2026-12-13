@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, UseGuards, UsePipes, ValidationPipe, UseFilters } from '@nestjs/common'
+import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, UsePipes, ValidationPipe, UseFilters } from '@nestjs/common'
 import { PaymentsErrorFilter } from '@backend/modules/payments-checkout/payments-error.filter'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
@@ -6,19 +6,18 @@ import { PaymentsRefundsService } from './payments-refunds.service'
 import { IssueCompensationDto, RefundDecisionDto, VoidVoucherDto } from './dto/refund-action.dto'
 import { CompensationQueryDto, RefundQueueQueryDto } from './dto/refund-query.dto'
 import type { CompensationEntryDto, CompensationListDto, RefundDetailDto, RefundQueueListDto } from './dto/payments-refunds.types'
-import { RequireScreen } from '@backend/modules/payments-checkout/guards/require-screen.decorator'
-import { ScreenAccessGuard } from '@backend/modules/payments-checkout/guards/screen-access.guard'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 /**
  * `/api/staff/refunds` and `/api/staff/compensation` — the staff refund queue and the compensation page.
  *
- * `ScreenAccessGuard` is the only thing between a signed-in caller and a refund. The access token carries no user type,
- * so the guard asks the admin console instead: an admin grants `f5.refund_queue` / `f5.compensation_vouchers` to a role
- * on the Role access tab, and a caller with no staff account holds no grants, so a customer's token is refused here too.
+ * Feature 15's screen guard is the only thing between a signed-in caller and a refund. The access token carries no user
+ * type, so the guard asks the admin console instead: an admin grants `f5.refund_queue` / `f5.compensation_vouchers` to a
+ * role on the Role access tab, and a caller with no staff account holds no grants, so a customer's token is refused here
+ * too.
  */
 @Controller('staff')
 @UseFilters(PaymentsErrorFilter)
-@UseGuards(ScreenAccessGuard)
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 export class StaffRefundsController {
   constructor(private readonly svc: PaymentsRefundsService) {}
