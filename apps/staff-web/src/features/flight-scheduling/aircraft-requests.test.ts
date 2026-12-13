@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { type AircraftRequestRow, acceptedFor, aircraftGateReasons, fillable, openRequestOf } from './aircraft-requests.ts'
+import {
+  type AircraftRequestRow,
+  acceptedFor,
+  aircraftGateReasons,
+  fillable,
+  openRequestOf,
+  previewOfRequest,
+} from './aircraft-requests.ts'
 
 const request = {
   purpose: 'new_flight',
@@ -30,6 +37,13 @@ describe('aircraft requests', () => {
     const accepted = [{ ...request, offered_aircraft_id: 'offered' }]
     assert.equal(fillable([row], [row], accepted)[0].aircraft, 'offered')
     assert.deepEqual(fillable([row], [{ key: row.key, aircraft: 'by-hand' }], accepted), [])
+  })
+
+  it('rebuilds the previewed flight in each airport local time, so it matches its request again', () => {
+    const late = { ...request, dep_at: '2026-12-10T16:43:00.000Z', arr_at: '2026-12-10T17:58:00.000Z' }
+    const row = previewOfRequest(late, 'Asia/Bangkok', 'Asia/Bangkok')
+    assert.deepEqual([row.date, row.departs, row.arrives, row.overnight], ['2026-12-10', '23:43', '00:58', true])
+    assert.ok(acceptedFor([late], row))
   })
 
   it('matches an accepted request only while route and times are unchanged', () => {

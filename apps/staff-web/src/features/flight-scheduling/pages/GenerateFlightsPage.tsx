@@ -33,7 +33,7 @@ import { useNotice } from '../hooks/useNotice'
 import { useResource } from '../hooks/useResource'
 import { BASE, errorMessage, usePagedList } from '../hooks/usePagedList'
 import { CONNECTED } from '../connected'
-import { type AircraftRequestRow, aircraftGateReasons, fillable } from '../aircraft-requests'
+import { type AircraftRequestRow, aircraftGateReasons, fillable, previewOfRequest } from '../aircraft-requests'
 import { RequestAircraft } from '../components/RequestAircraft'
 import type { AirportRow, Approval, ApprovalRow, RouteRow, TimetableRow } from '../types'
 import '../flight-scheduling.css'
@@ -104,7 +104,7 @@ const APPROVAL_PILL: Record<Approval, { status: string; label: string }> = {
   rejected: { status: 'cancelled', label: 'Rejected' },
 }
 
-export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
+export function GenerateFlightsPage({ pattern, request }: { pattern?: string; request?: string }) {
   const { fetchWithAuth } = useAppAuth()
   // ponytail: first 100 of each; page through them when there are more.
   const timetables = usePagedList<TimetableRow>('/patterns?limit=100', fetchWithAuth)
@@ -422,11 +422,49 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
       answer: '',
       slots: [],
     }
+    addRow(row)
+    setOneOff(null)
+  }
+
+  function addRow(row: Row) {
     setRows((all) => [...all.filter((r) => r.key !== row.key), row])
     void fillAccepted([row])
     setPreviews((p) => p ?? [])
-    setOneOff(null)
   }
+
+  const requested = useResource<AircraftRequestRow>(
+    request && CONNECTED.aircraftRequests ? `/aircraft-requests/${request}` : null,
+    fetchWithAuth,
+  )
+  const continued = useRef(false)
+  // Once the request and the lists it needs have loaded, put its flight in the preview. Only once: the user may discard it.
+  useEffect(() => {
+    const r = requested.data
+    if (continued.current || !r || timetables.loading) return
+    const route = routeById.get(r.route_id)
+    const from = airports.rows.find((a) => a.iata_code === route?.origin)
+    const to = airports.rows.find((a) => a.iata_code === route?.destination)
+    if (!route || !from || !to) return
+    continued.current = true
+    if (r.status !== 'accepted') return say(`This aircraft request is ${r.status}, so there is nothing to continue.`)
+    const flight = previewOfRequest(r, from.timezone, to.timezone)
+    addRow({
+      ...flight,
+      key: `${flight.flight}-${flight.date}`,
+      origin: route.origin,
+      destination: route.destination,
+      patternId: timetables.rows.find((t) => t.route_id === r.route_id && t.flight_number === r.flight_number)?.id ?? null,
+      skipped: false,
+      note: 'from an aircraft request',
+      aircraft: '',
+      approvalId: null,
+      check: 'none',
+      checkText: '',
+      approval: 'none',
+      answer: '',
+      slots: [],
+    })
+  })
 
   const names = (previews ?? []).map((p) => p.flight_number).join(' and ')
   const periodFrom = (previews ?? []).map((p) => p.period.from).sort()[0]
@@ -543,6 +581,11 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
               {busy ? 'Generating…' : 'Generate'}
             </Button>
           </div>
+          {requested.error && (
+            <p className="fs-error" role="alert">
+              {requested.error}
+            </p>
+          )}
           {error && (
             <p className="fs-error" role="alert">
               {error}

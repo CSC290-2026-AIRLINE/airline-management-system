@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { Button } from '@staff-web/components/ui/button'
@@ -125,6 +126,13 @@ export function AircraftRequestsPage() {
                           }}
                         >
                           Answer
+                        </Button>
+                      )}
+                      {r.status === 'accepted' && r.purpose === 'new_flight' && (
+                        <Button asChild size="sm">
+                          <Link to="/generate-flights" search={{ request: r.id }} aria-label={`Continue ${r.flight_number}`}>
+                            Continue
+                          </Link>
                         </Button>
                       )}
                       {r.status === 'offered' && (

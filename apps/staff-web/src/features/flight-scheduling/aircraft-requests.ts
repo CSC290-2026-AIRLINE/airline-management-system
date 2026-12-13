@@ -1,4 +1,5 @@
 // "Request aircraft": which gate failures offer it, and how an accepted request finds its previewed flight again.
+import { localParts } from './format.ts'
 
 export type AircraftRequestStatus = 'pending' | 'offered' | 'accepted' | 'rejected' | 'cancelled' | 'expired' | 'consumed'
 
@@ -57,4 +58,20 @@ export function fillable<T extends Parameters<typeof acceptedFor>[1] & { key: st
     const found = taken ? undefined : acceptedFor(requests, r)
     return found?.offered_aircraft_id ? [{ ...r, aircraft: found.offered_aircraft_id }] : []
   })
+}
+
+/** The preview line of a new-flight request, so staff can continue from it without typing the flight again. */
+export function previewOfRequest(r: AircraftRequestRow, originZone: string, destinationZone: string) {
+  const dep = localParts(r.dep_at, originZone)
+  const arr = localParts(r.arr_at, destinationZone)
+  return {
+    flight: r.flight_number,
+    date: r.service_date.slice(0, 10),
+    routeId: r.route_id,
+    depAt: r.dep_at,
+    arrAt: r.arr_at,
+    departs: dep.time,
+    arrives: arr.time,
+    overnight: arr.date > dep.date,
+  }
 }
