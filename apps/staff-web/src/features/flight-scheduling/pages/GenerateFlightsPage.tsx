@@ -33,6 +33,8 @@ import { useNotice } from '../hooks/useNotice'
 import { useResource } from '../hooks/useResource'
 import { BASE, errorMessage, usePagedList } from '../hooks/usePagedList'
 import { CONNECTED } from '../connected'
+import { type AircraftRequestRow, acceptedFor, aircraftGateReasons } from '../aircraft-requests'
+import { RequestAircraft } from '../components/RequestAircraft'
 import type { AirportRow, Approval, ApprovalRow, RouteRow, TimetableRow } from '../types'
 import '../flight-scheduling.css'
 import { Button } from '@staff-web/components/ui/button'
@@ -84,6 +86,7 @@ interface Row {
   approvalId: string | null
   check: 'none' | 'passed' | 'failed'
   checkText: string
+  requestReasons?: string[] // failed aircraft gates; with any, "Request aircraft" is offered
   approval: Approval
   answer: string
   slots: Slot[] // departures the approver offered
@@ -163,35 +166,35 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
       setPreviews(result)
       setPicked(new Set())
       setConfirmed(null)
-      setRows(
-        result
-          .flatMap((p) =>
-            p.flights.map<Row>((f) => ({
-              key: `${f.flight_number}-${f.service_date}`,
-              flight: f.flight_number,
-              date: f.service_date,
-              origin: p.route.origin,
-              destination: p.route.destination,
-              departs: time(f.departure_local),
-              arrives: time(f.arrival_local),
-              overnight: f.overnight,
-              skipped: f.already_exists,
-              note: f.warnings.join('; '),
-              aircraft: '',
-              routeId: p.route.id,
-              patternId: p.timetable_id,
-              depAt: f.scheduled_dep_at,
-              arrAt: f.scheduled_arr_at,
-              approvalId: null,
-              check: 'none',
-              checkText: '',
-              approval: 'none',
-              answer: '',
-              slots: [],
-            })),
-          )
-          .sort((a, b) => a.date.localeCompare(b.date) || a.departs.localeCompare(b.departs)),
-      )
+      const generated = result
+        .flatMap((p) =>
+          p.flights.map<Row>((f) => ({
+            key: `${f.flight_number}-${f.service_date}`,
+            flight: f.flight_number,
+            date: f.service_date,
+            origin: p.route.origin,
+            destination: p.route.destination,
+            departs: time(f.departure_local),
+            arrives: time(f.arrival_local),
+            overnight: f.overnight,
+            skipped: f.already_exists,
+            note: f.warnings.join('; '),
+            aircraft: '',
+            routeId: p.route.id,
+            patternId: p.timetable_id,
+            depAt: f.scheduled_dep_at,
+            arrAt: f.scheduled_arr_at,
+            approvalId: null,
+            check: 'none',
+            checkText: '',
+            approval: 'none',
+            answer: '',
+            slots: [],
+          })),
+        )
+        .sort((a, b) => a.date.localeCompare(b.date) || a.departs.localeCompare(b.departs))
+      setRows(generated)
+      await fillAccepted(generated)
     } catch (e) {
       setPreviews(null)
       setError(e instanceof Error ? e.message : String(e))
@@ -232,18 +235,46 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
     return (await res.json()) as T
   }
 
+  // An accepted request outlives the preview: put its aircraft on the same flight again and rerun the gates.
+  async function fillAccepted(previewed: Row[]) {
+    if (!CONNECTED.aircraftRequests) return
+    const data: AircraftRequestRow[] = []
+    // A failure here is only reported: it must not throw away the preview.
+    try {
+      let cursor: string | null = null
+      do {
+        const res: Response = await fetchWithAuth(`${BASE}/aircraft-requests?status=accepted&limit=100${cursor ? `&cursor=${cursor}` : ''}`)
+        if (!res.ok) return say(await errorMessage(res))
+        const page = (await res.json()) as { data: AircraftRequestRow[]; nextCursor: string | null }
+        data.push(...page.data)
+        cursor = page.nextCursor
+      } while (cursor)
+    } catch (e) {
+      return say(e instanceof Error ? e.message : String(e))
+    }
+    const filled = previewed.flatMap((r) => {
+      const found = r.skipped ? undefined : acceptedFor(data, r)
+      return found?.offered_aircraft_id ? [{ ...r, aircraft: found.offered_aircraft_id }] : []
+    })
+    if (filled.length === 0) return
+    const byKey = new Map(filled.map((r) => [r.key, r.aircraft]))
+    update(new Set(byKey.keys()), (r) => ({ aircraft: byKey.get(r.key)! }))
+    await checkGates(filled)
+  }
+
   // The gates of each flight with an aircraft, in calls of at most 50. The answer names the exact rule a flight breaks.
-  async function checkGates() {
-    const without = chosen.filter((r) => !r.aircraft)
+  async function checkGates(targets: Row[] = chosen) {
+    const without = targets.filter((r) => !r.aircraft)
     update(new Set(without.map((r) => r.key)), () => ({ check: 'none', checkText: 'Assign an aircraft first' }))
     try {
-      for (const group of chunks(chosen.filter((r) => r.aircraft))) {
+      for (const group of chunks(targets.filter((r) => r.aircraft))) {
         const { results } = await post<{ results: GateCheckResult[] }>('/flights/check', gateCheckBody(group.map(planOf)))
         for (const result of results) {
           const outcome = checkOutcome(result)
           update(new Set([group[result.index].key]), () => ({
             check: outcome.check,
             checkText: outcome.text,
+            requestReasons: aircraftGateReasons(result.violations),
             approval: outcome.check === 'passed' ? 'not_requested' : 'none',
             approvalId: null,
             answer: '',
@@ -390,6 +421,7 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
       slots: [],
     }
     setRows((all) => [...all.filter((r) => r.key !== row.key), row])
+    void fillAccepted([row])
     setPreviews((p) => p ?? [])
     setOneOff(null)
   }
@@ -751,6 +783,22 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
                                   label={r.check === 'passed' ? 'Passed' : 'Failed'}
                                 />
                                 {r.check === 'failed' && <div className="fs-sub fs-sub-crit">{r.checkText}</div>}
+                                {CONNECTED.aircraftRequests && r.check === 'failed' && !!r.requestReasons?.length && (
+                                  <RequestAircraft
+                                    key={`${r.key}-${r.aircraft}`}
+                                    title={`${r.flight} · ${r.origin} to ${r.destination}`}
+                                    flightNumber={r.flight}
+                                    serviceDate={r.date}
+                                    body={{
+                                      route_id: r.routeId,
+                                      flight_number: r.flight,
+                                      service_date: r.date,
+                                      dep_at: r.depAt,
+                                      arr_at: r.arrAt,
+                                    }}
+                                    reasons={r.requestReasons}
+                                  />
+                                )}
                               </>
                             )}
                           </TableCell>

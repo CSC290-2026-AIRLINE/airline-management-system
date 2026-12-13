@@ -2,6 +2,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { Button } from '@staff-web/components/ui/button'
 import { AuthGate } from '@staff-web/features/flight-scheduling/components/AuthGate'
 import { SectionPage } from '@staff-web/features/flight-scheduling/components/SectionPage'
+import { AircraftRequestsPage } from '@staff-web/features/flight-scheduling/pages/AircraftRequestsPage'
 import { ApprovalsPage } from '@staff-web/features/flight-scheduling/pages/ApprovalsPage'
 import { ApproverConsolePage } from '@staff-web/features/flight-scheduling/pages/ApproverConsolePage'
 import { ConflictsPage } from '@staff-web/features/flight-scheduling/pages/ConflictsPage'
@@ -32,7 +33,9 @@ function Page() {
           </Button>
         }
       >
-        {tab === 'approvals' ? (
+        {tab === 'aircraft-requests' ? (
+          <AircraftRequestsPage />
+        ) : tab === 'approvals' ? (
           <ApprovalsPage />
         ) : tab === 'conflicts' ? (
           <ConflictsPage />
