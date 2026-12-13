@@ -630,43 +630,6 @@
   }
 }
 
-/* The aircraft requests table becomes one card per row on a phone; `data-label` on each cell carries its column name. */
-@media (max-width: 800px) {
-  .f9-reqtable thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  .f9-reqtable,
-  .f9-reqtable tbody,
-  .f9-reqtable tr,
-  .f9-reqtable td {
-    display: block;
-    width: 100%;
-  }
-
-  .f9-reqtable tr {
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--f9-border);
-  }
-
-  .f9-reqtable td {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 4px 0;
-    border: 0;
-  }
-
-  .f9-reqtable td::before {
-    content: attr(data-label);
-    color: var(--f9-muted);
-  }
-}
-
 /* A read-only seat map: the seats keep their colours but do not invite a click. */
 .f9-seat:disabled,
 .f9-seatmap__rownum:disabled {

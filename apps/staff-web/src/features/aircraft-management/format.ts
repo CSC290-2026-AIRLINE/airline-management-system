@@ -58,14 +58,6 @@ export function formatTime(value: string | null | undefined): string {
   return date ? clockTime.format(date) : '—'
 }
 
-const utcClockTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
-
-/** Date and time in UTC, labelled. The request API gives UTC instants and no airport time zone, so the origin's local time is not shown yet. */
-export function formatUtcDateTime(value: string | null | undefined): string {
-  const date = parse(value)
-  return date ? `${calendarDate.format(date)} ${utcClockTime.format(date)} UTC` : '—'
-}
-
 export function formatNumber(value: number): string {
   return wholeNumber.format(value)
 }

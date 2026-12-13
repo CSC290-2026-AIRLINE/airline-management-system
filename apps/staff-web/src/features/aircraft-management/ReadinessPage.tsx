@@ -1,69 +1,17 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Badge } from '@staff-web/components/ui/badge'
+import { Link } from '@tanstack/react-router'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardContent, CardTitle, CardDescription } from '@staff-web/components/ui/card'
 import { Input } from '@staff-web/components/ui/input'
-import { listAircraft } from './api/aircraft'
 import { errorMessage } from './api/http'
-import { getFleetReserve, getFleetSettings, getLatestTurnaround, setReserveRatio, updateTurnaroundTask } from './api/readiness'
-import { BADGE_TONES } from './components/badgeTones'
+import { getFleetReserve, getFleetSettings, setReserveRatio } from './api/readiness'
 import { Field } from './components/Field'
 import { FeatureErrorBoundary } from './components/FeatureErrorBoundary'
 import { StaffShell } from './components/StaffShell'
-import { EmptyMessage, ErrorMessage, LoadingMessage } from './components/StateMessage'
-import { formatNumber, formatRatio, formatTime, toDateInputValue } from './format'
+import { ErrorMessage, LoadingMessage } from './components/StateMessage'
+import { formatNumber, formatRatio, toDateInputValue } from './format'
 import { useApiFetcher, useAuthReady } from './hooks/useApiFetcher'
-import {
-  TURNAROUND_TASK_STATUSES,
-  type Aircraft,
-  type FleetReserve,
-  type Turnaround,
-  type TurnaroundTask,
-  type TurnaroundTaskStatus,
-} from './types'
-
-interface TurnaroundRow {
-  aircraft: Aircraft
-  turnaround: Turnaround
-}
-
-const TASK_LABELS: Record<string, string> = {
-  refuel: 'Refuel',
-  cleaning: 'Cleaning',
-  catering: 'Catering',
-  inspection: 'Inspection',
-}
-
-function taskLabel(taskType: string): string {
-  return TASK_LABELS[taskType] ?? taskType
-}
-
-/** The next status of the cycle the crew uses on the ground. */
-function nextStatus(status: TurnaroundTaskStatus): TurnaroundTaskStatus {
-  const index = TURNAROUND_TASK_STATUSES.indexOf(status)
-  return TURNAROUND_TASK_STATUSES[(index + 1) % TURNAROUND_TASK_STATUSES.length]
-}
-
-const PILL_VARIANTS: Record<TurnaroundTaskStatus, 'outline' | 'secondary' | 'default' | 'ghost'> = {
-  pending: 'outline',
-  in_progress: 'secondary',
-  completed: 'default',
-  skipped: 'ghost',
-}
-
-/** A turnaround is ready when it has tasks and every one is completed or skipped, the same rule the backend uses. */
-function allTasksDone(tasks: TurnaroundTask[]): boolean {
-  return tasks.length > 0 && tasks.every((task) => task.status === 'completed' || task.status === 'skipped')
-}
-
-/** The row with new tasks; is_ready follows the tasks, so the row does not stay stale until the next reload. */
-function withTasks(row: TurnaroundRow, tasks: TurnaroundTask[]): TurnaroundRow {
-  const isReady = allTasksDone(tasks)
-  return {
-    ...row,
-    turnaround: { ...row.turnaround, tasks, is_ready: isReady, ready_at: isReady ? row.turnaround.ready_at : null },
-  }
-}
+import type { FleetReserve } from './types'
 
 export function ReadinessPage() {
   const fetcher = useApiFetcher()
@@ -80,11 +28,6 @@ export function ReadinessPage() {
   const [ratioInput, setRatioInput] = useState('')
   const [ratioError, setRatioError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
-
-  const [rows, setRows] = useState<TurnaroundRow[]>([])
-  const [turnaroundsState, setTurnaroundsState] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [turnaroundsError, setTurnaroundsError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!ready) {
@@ -139,67 +82,6 @@ export function ReadinessPage() {
     }
   }, [ready, fetcher])
 
-  useEffect(() => {
-    if (!ready) {
-      return
-    }
-
-    let cancelled = false
-
-    async function loadTurnarounds() {
-      try {
-        const aircraft = await listAircraft(fetcher.current)
-        const inFleet = aircraft.filter(
-          (item) => item.entry_into_service_date <= selectedDate && (!item.retired_on || item.retired_on >= selectedDate),
-        )
-
-        const turnarounds = await Promise.all(
-          inFleet.map(async (item) => ({ aircraft: item, turnaround: await getLatestTurnaround(fetcher.current, item.id) })),
-        )
-
-        if (cancelled) {
-          return
-        }
-        setRows(turnarounds.filter((row): row is TurnaroundRow => row.turnaround !== null))
-        setTurnaroundsState('ready')
-      } catch (err) {
-        if (cancelled) {
-          return
-        }
-        setRows([])
-        setTurnaroundsError(errorMessage(err, 'Failed to load the turnarounds'))
-        setTurnaroundsState('error')
-      }
-    }
-
-    void loadTurnarounds()
-    return () => {
-      cancelled = true
-    }
-  }, [ready, fetcher, selectedDate])
-
-  const handleCycleTaskStatus = async (turnaroundId: string, taskId: string, current: TurnaroundTaskStatus) => {
-    setActionError(null)
-    setIsSaving(true)
-    try {
-      const updated = await updateTurnaroundTask(fetcher.current, turnaroundId, taskId, nextStatus(current))
-      setRows((currentRows) =>
-        currentRows.map((row) =>
-          row.turnaround.id === turnaroundId
-            ? withTasks(
-                row,
-                row.turnaround.tasks.map((task) => (task.id === taskId ? updated : task)),
-              )
-            : row,
-        ),
-      )
-    } catch (err) {
-      setActionError(errorMessage(err, 'Failed to update the task'))
-    } finally {
-      setIsSaving(false)
-    }
-  }
-
   const handleSaveRatio = async (event: FormEvent) => {
     event.preventDefault()
     const value = Number(ratioInput)
@@ -232,9 +114,7 @@ export function ReadinessPage() {
 
   return (
     <FeatureErrorBoundary>
-      <StaffShell title="Aircraft readiness" description="Check the fleet reserve for a day and follow each turnaround to ready.">
-        {actionError && <ErrorMessage message={actionError} />}
-
+      <StaffShell title="Aircraft readiness" description="Check the fleet reserve for a day.">
         <div className="f9-readiness">
           <Card>
             <CardContent className="flex flex-col gap-4">
@@ -319,59 +199,22 @@ export function ReadinessPage() {
             </CardContent>
           </Card>
 
-          <div>
-            <div className="f9-sectionhead">
+          <Card>
+            <CardContent className="flex flex-col gap-4">
+              <CardTitle>Aircraft requests</CardTitle>
+              <CardDescription>
+                When Flight Scheduling has no aircraft for a flight, it sends a request here to offer an aircraft or reject it.
+              </CardDescription>
               <div>
-                <h2 className="f9-readiness__title">Turnarounds</h2>
-                <p className="f9-readiness__lead">
-                  Click a task to cycle pending, in progress, completed, skipped. Ready when every task is completed or skipped.
-                </p>
+                <Button asChild variant="outline">
+                  {/* `as never` until the Aircraft requests tab (Feature 2) is in the route's search type; drop it then. */}
+                  <Link to="/schedule-board" search={{ tab: 'aircraft-requests' } as never}>
+                    View aircraft requests
+                  </Link>
+                </Button>
               </div>
-            </div>
-
-            {turnaroundsState === 'loading' ? (
-              <LoadingMessage>Loading turnarounds...</LoadingMessage>
-            ) : turnaroundsState === 'error' ? (
-              <ErrorMessage message={turnaroundsError ?? 'Failed to load the turnarounds'} />
-            ) : rows.length === 0 ? (
-              <EmptyMessage>No turnaround has been recorded for the aircraft in the fleet on this date.</EmptyMessage>
-            ) : (
-              <div className="f9-stack">
-                {rows.map((row) => (
-                  <Card key={row.turnaround.id}>
-                    <CardContent className="flex flex-col gap-3">
-                      <div className="f9-turnaround__head">
-                        <div>
-                          <span className="f9-turnaround__tail">{row.aircraft.tail_number}</span>{' '}
-                          <span className="f9-turnaround__meta">
-                            landed {row.turnaround.airport_code} · {formatTime(row.turnaround.arrived_at)}
-                          </span>
-                        </div>
-                        <Badge className={row.turnaround.is_ready ? BADGE_TONES.green : BADGE_TONES.amber}>
-                          {row.turnaround.is_ready ? 'Ready' : 'Not ready'}
-                        </Badge>
-                      </div>
-
-                      <div className="f9-turnaround__tasks">
-                        {row.turnaround.tasks.map((task) => (
-                          <Button
-                            key={task.id}
-                            type="button"
-                            size="sm"
-                            variant={PILL_VARIANTS[task.status]}
-                            disabled={isSaving}
-                            onClick={() => void handleCycleTaskStatus(row.turnaround.id, task.id, task.status)}
-                          >
-                            {taskLabel(task.task_type)} · {task.status.replace('_', ' ')}
-                          </Button>
-                        ))}
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
-            )}
-          </div>
+            </CardContent>
+          </Card>
         </div>
       </StaffShell>
     </FeatureErrorBoundary>
