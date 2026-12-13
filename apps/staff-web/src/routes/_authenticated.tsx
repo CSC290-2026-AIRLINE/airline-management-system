@@ -1,13 +1,11 @@
 import { createFileRoute, Outlet, redirect } from '@tanstack/react-router'
 import { AppAuthProvider } from '../auth/AuthProvider'
+import { RouteScreenGuard } from '../features/admin-console/components/RouteScreenGuard'
 
 export const Route = createFileRoute('/_authenticated')({
-  beforeLoad: ({ context, location }) => {
+  beforeLoad: ({ context }) => {
     if (!context.auth.isSignedIn) {
-      throw redirect({
-        to: '/login',
-        search: { redirect: location.href },
-      })
+      throw redirect({ to: '/login' })
     }
   },
   component: AuthenticatedLayout,
@@ -16,7 +14,9 @@ export const Route = createFileRoute('/_authenticated')({
 function AuthenticatedLayout() {
   return (
     <AppAuthProvider>
-      <Outlet />
+      <RouteScreenGuard>
+        <Outlet />
+      </RouteScreenGuard>
     </AppAuthProvider>
   )
 }
