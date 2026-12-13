@@ -76,6 +76,8 @@ const CORE_STAFF_SEEDS = [
   { email: 'baggage@flython.com', first_name: 'Supaporn', last_name: 'Kaewsai', role: 'baggage' },
   { email: 'loyalty@flython.com', first_name: 'Kanokwan', last_name: 'Maneerat', role: 'loyalty-admin' },
   { email: 'cargo@flython.com', first_name: 'Chaiwat', last_name: 'Thongdee', role: 'cargo' },
+  // Signs in as captain Somchai Kittipong (F8 crew DEMO001), who has a line in the paid pay run; linked in linkCrewSignIn.
+  { email: 'crew@flython.com', first_name: 'Somchai', last_name: 'Kittipong', role: 'crew' },
 ]
 
 const DEMO_CUSTOMER_PROFILES = [
@@ -591,6 +593,18 @@ async function seedCoreStaff(roleByCode: Map<string, string>): Promise<Map<strin
     }
   }
   return staffByRole
+}
+
+/**
+ * My pay (F5c) finds the caller's crew member through `crew.staff_id`. Link the seeded crew sign-in to one F8 crew member,
+ * unless that account or that crew member is already linked.
+ */
+async function linkCrewSignIn(staffId: string, employeeNumber: string) {
+  if (await prisma.crew.findFirst({ where: { staff_id: staffId }, select: { id: true } })) return
+  await prisma.crew.updateMany({
+    where: { employee_number: employeeNumber, deleted_at: null, staff_id: null },
+    data: { staff_id: staffId },
+  })
 }
 
 interface CustomerHandle {
@@ -9336,6 +9350,7 @@ async function main() {
 
   // F8: Crew Management, Pairings, Roster Runs, Assignments & Rule Breaks
   const f8Refs = await seedCrewRosteringFull(flights, opsStaffId)
+  await linkCrewSignIn(staffByRole.get('crew')!.staffId, 'DEMO001')
 
   // F6: Operational Check-ins, Travel Docs, Checked Bags, Carry-on & Boarding Events
   const { checkedBagIds } = await seedOperationalCheckIns(flights, bundles, staffByRole, viktorRunId)
