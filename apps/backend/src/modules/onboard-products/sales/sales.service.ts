@@ -1,4 +1,3 @@
-import type { Prisma } from '../../../db/generated/prisma/client'
 // SalesService: CRUD over product_sale. payment_id is opaque to F12
 // (F5 owns payments). Total amount is quantity * unit_price_amount.
 // Unit cost is filled in by the flight-report submit using the
@@ -7,6 +6,7 @@ import type { Prisma } from '../../../db/generated/prisma/client'
 import { randomUUID } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
 import { DbService } from '../../../db/db.service'
+import type { Prisma } from '../../../db/generated/prisma/client'
 import { ApiErrorException } from '../common/api-error'
 import { CateringSettingsService } from '../common/catering-settings.service'
 import { StubPaymentsService } from '../common/cross-module-ports'

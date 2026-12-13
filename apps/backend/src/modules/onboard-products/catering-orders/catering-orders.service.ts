@@ -1,4 +1,3 @@
-import { aircraftCarryover } from '../common/aircraft-carryover'
 // CateringOrdersService: per-flight catering order lifecycle.
 //
 // The flow the doc describes:
@@ -19,6 +18,7 @@ import { Injectable } from '@nestjs/common'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
 import { AuditService } from '../common/audit.service'
+import { aircraftCarryover } from '../common/aircraft-carryover'
 import { SystemClock } from '../common/clock'
 import { FlightContextService } from '../common/flight-context.service'
 import { defaultOffering, type OfferingRow } from '../common/menu'
@@ -623,8 +623,9 @@ export class CateringOrdersService {
     })
   }
 
-  // The default meal product per cabin, at the most specific level
-  // that has rows for that cabin.
+  // Units at the warehouse that this flight can still claim: stock on hand
+  // minus reservations held for other orders, optionally limited to batches
+  // that stay usable through the given time.
   private async warehousePool(
     warehouseId: string,
     orders: Array<{ id: string; product_order_line: Array<{ product_id: string; quantity: number }> }>,
@@ -668,6 +669,8 @@ export class CateringOrdersService {
     return pool
   }
 
+  // The default meal product per cabin, at the most specific level
+  // that has rows for that cabin.
   private async defaultOfferings(flightId: string, routeId: string): Promise<Map<F12Cabin, string>> {
     const rows = await this.db.product_offering.findMany({
       where: { deleted_at: null },

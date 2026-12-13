@@ -1,4 +1,3 @@
-import { aircraftCarryover } from '../common/aircraft-carryover'
 // StockTransfersService: FEFO pull from the warehouse into the
 // aircraft.
 //
@@ -15,6 +14,7 @@ import type { Prisma } from '../../../db/generated/prisma/client'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
 import { AuditService } from '../common/audit.service'
+import { aircraftCarryover } from '../common/aircraft-carryover'
 import { SystemClock } from '../common/clock'
 import { ReservationsService } from '../common/reservations.service'
 

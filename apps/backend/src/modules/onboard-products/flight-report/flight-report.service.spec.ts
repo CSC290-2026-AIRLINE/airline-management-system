@@ -1,4 +1,4 @@
-﻿import type { DbService } from '../../../db/db.service'
+import type { DbService } from '../../../db/db.service'
 import type { CateringOrdersService } from '../catering-orders/catering-orders.service'
 import type { AuditService } from '../common/audit.service'
 import type { SalesService } from '../sales/sales.service'
