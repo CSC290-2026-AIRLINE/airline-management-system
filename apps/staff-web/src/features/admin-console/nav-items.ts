@@ -65,7 +65,7 @@ export type NavRoute =
   // Feature 14 (Business intelligence).
   | '/bi'
 
-/** Sidebar contents, shared by the live sidebar and the Role access "Preview as user". `code` is the registered screen code. */
+/** Sidebar contents, shared by the live sidebar and the Role access "Preview role". `code` is the registered screen code. */
 export interface NavItem {
   label: string
   icon: LucideIcon
