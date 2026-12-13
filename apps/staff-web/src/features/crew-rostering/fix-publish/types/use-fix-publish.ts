@@ -119,8 +119,8 @@ export function useFixPublish(): FixPublishState {
   const [{ runId: runIdFromUrl, fix: startInFix = false }] = useState(() => parseWindowSearch(search))
   // Publishing can leave the uncrewed pairings in a new draft run for the same window, and a lookup by window opens a draft
   // first. So after a publish the page stays on the run it published: coming back to the tab must not swap it for that draft.
-  const [publishedRunId, setPublishedRunId] = useState<string | undefined>(undefined)
-  const runId = runIdFromUrl ?? publishedRunId
+  // A ref, not state: the publish answer is already on screen, so setting it must not start a reload of its own.
+  const publishedRunIdRef = useRef<string | undefined>(undefined)
   const navigate = useNavigate()
   // Opened without dates or a run (from the sidebar), the page first looks for a draft run in today's window and opens it
   // on its own dates, the same as Build pairings and Assign crew, before loading anything.
@@ -140,6 +140,9 @@ export function useFixPublish(): FixPublishState {
   // new times and the new person are in the list without a reload. Never in the middle of an edit, which reloads by itself.
   const [returnedAt, setReturnedAt] = useState(0)
   const busyRef = useRef(false)
+  // Bumped by every load and every edit. A load answers only if nothing started after it, so a reload still on its way when an
+  // edit (such as Publish) starts cannot overwrite the edit's answer with the roster as it was before.
+  const loadSeqRef = useRef(0)
   useEffect(() => {
     busyRef.current = isBusy
   }, [isBusy])
@@ -178,25 +181,28 @@ export function useFixPublish(): FixPublishState {
   useEffect(() => {
     if (!signedIn || !windowReady) return
     let cancelled = false
+    const seq = ++loadSeqRef.current
+    const stale = () => cancelled || seq !== loadSeqRef.current
     const api = getApi()
+    const runId = runIdFromUrl ?? publishedRunIdRef.current
     ;(runId ? api.getRun(runId) : api.getState(params))
       // Opening the page re-checks every rule first, so the breaks shown are what the rules say
       // about the roster as it is now, and a run nobody has crewed yet cannot look ready to publish.
       .then((loaded) => (loaded.rosterRun ? api.check(loaded.rosterRun.id) : loaded))
       .then((loaded) => {
-        if (cancelled) return
+        if (stale()) return
         setData(loaded)
         setLoadState('idle')
       })
       .catch((error: unknown) => {
-        if (cancelled) return
+        if (stale()) return
         setLoadError(error instanceof Error ? error.message : 'Could not load the roster.')
         setLoadState('error')
       })
     return () => {
       cancelled = true
     }
-  }, [getApi, signedIn, windowReady, params, runId, returnedAt])
+  }, [getApi, signedIn, windowReady, params, runIdFromUrl, returnedAt])
 
   const breaks = useMemo(() => [...(data?.breaks ?? [])].sort((a, b) => a.position - b.position), [data])
   const openBreaks = useMemo(() => breaks.filter((item) => item.resolution === undefined), [breaks])
@@ -208,6 +214,7 @@ export function useFixPublish(): FixPublishState {
   const edit = useCallback(async (write: () => Promise<FixOutcome | FixPublishData>): Promise<FixOutcome | FixPublishData | null> => {
     setIsBusy(true)
     setLoadError(null)
+    loadSeqRef.current += 1
     try {
       const answer = await write()
       setData('state' in answer ? answer.state : answer)
@@ -327,8 +334,8 @@ export function useFixPublish(): FixPublishState {
     void edit(() => getApi().publish(runId)).then((outcome) => {
       setSelectedId(null)
       if (!outcome) return
-      // Keep this run on screen, and in the URL so a full reload stays on it too.
-      setPublishedRunId(runId)
+      // Keep this run on screen when the tab is shown again, and in the URL so a full reload stays on it too.
+      publishedRunIdRef.current = runId
       void navigate({ to: '.', search: (previous: Record<string, unknown>) => ({ ...previous, runId }), replace: true })
     })
   }, [canPublish, data, edit, getApi, navigate])
