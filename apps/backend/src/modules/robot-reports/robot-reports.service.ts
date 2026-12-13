@@ -121,7 +121,7 @@ export class RobotReportsService {
         GROUP BY 1`,
       this.db.$queryRaw<{ sessions: bigint }[]>`
         SELECT COUNT(*) AS sessions FROM interaction_session s
-        WHERE s.started_at >= ${window.previousFrom} AND s.started_at < ${window.from}`,
+        WHERE s.started_at >= ${window.previousFrom} AND s.started_at < ${window.previousTo}`,
     ])
 
     const total = Number(sessionStats[0]?.sessions ?? 0)

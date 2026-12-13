@@ -16,7 +16,7 @@ export interface ReportsOverviewState {
 const EMPTY_SESSIONS: ReportSession[] = []
 
 /**
- * Loads the overview (stat cards + sessions-per-day series) and the session list for one reporting period.
+ * Loads the overview (stat cards + sessions-per-day series) and the latest sessions of one reporting period.
  *
  * A failed request sets `error` and leaves nothing to show, so the screen can say so and offer a retry.
  */
@@ -40,7 +40,7 @@ export function useReportsOverview(period: ReportPeriod): ReportsOverviewState {
     ;(async () => {
       setState((prev) => ({ ...prev, loading: true, error: null }))
       try {
-        const [overview, page] = await Promise.all([getReportOverview(period), listReportSessions({ limit: 7 })])
+        const [overview, page] = await Promise.all([getReportOverview(period), listReportSessions({ period, limit: 7 })])
         if (cancelled) return
         setState({
           loading: false,

@@ -40,13 +40,17 @@ export class RobotSessionsService {
     const answer = dto.answer?.trim() ? dto.answer.trim() : null
 
     try {
-      // One statement picks the next number and writes it, so two questions do not read the same last number.
+      // One statement picks the next number and writes it, so two questions do not read the same last number. It also
+      // writes only while the session is still open: `FOR SHARE` waits for an `end()` in flight and then reads the row
+      // again, so a session that ended after the check above gets no row and no question.
       const rows = await this.db.$queryRaw<{ seq: number }[]>`
         INSERT INTO session_detail (session_id, seq, question, answer)
-        SELECT ${id}::uuid, COALESCE(MAX(seq), 0) + 1, ${question}, ${answer}
-        FROM session_detail
-        WHERE session_id = ${id}::uuid
+        SELECT s.id, COALESCE((SELECT MAX(d.seq) FROM session_detail d WHERE d.session_id = s.id), 0) + 1, ${question}, ${answer}
+        FROM interaction_session s
+        WHERE s.id = ${id}::uuid AND s.ended_at IS NULL
+        FOR SHARE OF s
         RETURNING seq`
+      if (rows.length === 0) throw new ConflictException('This session has ended; start a new one')
       return { seq: Number(rows[0].seq) }
     } catch (error) {
       if (isUniqueViolation(error)) throw new ConflictException('Another question was saved at the same moment; send this one again')

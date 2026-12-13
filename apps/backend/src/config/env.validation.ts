@@ -38,6 +38,10 @@ export interface EnvConfig {
   // Optional. The shared key of the read-only integration routes (`/api/integrations/*`, `modules/integrations`),
   // sent as the X-API-Key header. Unset means those routes refuse every request.
   INTEGRATION_API_KEY?: string
+  // Optional. Express's `trust proxy` setting, for when the backend runs behind a reverse proxy: a hop count ("1") or
+  // the proxy addresses ("loopback", "10.0.0.0/8"). The integration rate limit then counts each client on its own.
+  // Unset means no proxy is trusted. "true" is refused: it trusts any X-Forwarded-For, which a caller can make up.
+  TRUST_PROXY?: number | string
 }
 
 const PAYMENT_PROVIDERS = ['fake', 'stripe'] as const
@@ -82,6 +86,8 @@ export function validateEnv(rawConfig: Record<string, string | undefined>): EnvC
   const devSeed = String(rawConfig.DEV_SEED_ENABLED ?? '').toLowerCase() === 'true'
   const devSeedToken = String(rawConfig.DEV_SEED_TOKEN ?? '')
 
+  const trustProxy = parseTrustProxy(rawConfig.TRUST_PROXY)
+
   const storageValues = [rawConfig.S3_ENDPOINT, rawConfig.S3_ACCESS_KEY, rawConfig.S3_SECRET_KEY]
   const hasPartialStorageConfig = storageValues.some(Boolean) && !storageValues.every(Boolean)
   if (hasPartialStorageConfig) {
@@ -125,7 +131,16 @@ export function validateEnv(rawConfig: Record<string, string | undefined>): EnvC
     F12_SCHEDULER_ENABLED: parseBoolean(rawConfig.F12_SCHEDULER_ENABLED),
     F12_SCHEDULER_INTERVAL_SECONDS: parsePositiveNumber(rawConfig.F12_SCHEDULER_INTERVAL_SECONDS),
     INTEGRATION_API_KEY: rawConfig.INTEGRATION_API_KEY?.trim() || undefined,
+    TRUST_PROXY: trustProxy,
   }
+}
+
+// A hop count or a list of proxy addresses; absent, "false" or "0" means no proxy is trusted.
+function parseTrustProxy(raw: string | undefined): number | string | undefined {
+  const value = raw?.trim() ?? ''
+  if (value === '' || value === 'false' || value === '0') return undefined
+  if (value === 'true') throw new Error('TRUST_PROXY must be a hop count or proxy addresses, not "true"')
+  return /^\d+$/.test(value) ? Number(value) : value
 }
 
 // An optional boolean: absent means "the default".

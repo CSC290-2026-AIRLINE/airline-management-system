@@ -53,10 +53,13 @@ export function usePagedList<TItem, TPage extends PagedPage<TItem> = PagedPage<T
   load,
 }: UsePagedListOptions<TItem, TPage>): PagedListState<TItem, TPage> {
   const [stacks, setStacks] = useState<Record<string, (string | null)[]>>({})
-  const [state, setState] = useState<{ loading: boolean; error: string | null; page: TPage | null }>({
+  // `loadedFor` says which query and cursor the page belongs to. While a new one loads, the old page is still here, and
+  // its rows and cursor must not pass for the new one's (Next would otherwise follow the previous filter's cursor).
+  const [state, setState] = useState<{ loading: boolean; error: string | null; page: TPage | null; loadedFor: string | null }>({
     loading: true,
     error: null,
     page: null,
+    loadedFor: null,
   })
 
   /** Bumped by `reload()` so Retry refetches in place instead of reloading the whole page. */
@@ -65,6 +68,8 @@ export function usePagedList<TItem, TPage extends PagedPage<TItem> = PagedPage<T
   const stack = stacks[queryKey] ?? [null]
   const cursor = stack[stack.length - 1] ?? null
   const page = stack.length - 1
+  const requestKey = JSON.stringify([queryKey, cursor])
+  const current = state.loadedFor === requestKey ? state.page : null
 
   useEffect(() => {
     let cancelled = false
@@ -73,10 +78,10 @@ export function usePagedList<TItem, TPage extends PagedPage<TItem> = PagedPage<T
       try {
         const loaded = await load(cursor)
         if (cancelled) return
-        setState({ loading: false, error: null, page: loaded })
+        setState({ loading: false, error: null, page: loaded, loadedFor: requestKey })
       } catch (e: unknown) {
         if (cancelled) return
-        setState({ loading: false, error: e instanceof Error ? e.message : String(e), page: null })
+        setState({ loading: false, error: e instanceof Error ? e.message : String(e), page: null, loadedFor: requestKey })
       }
     })()
     return () => {
@@ -88,10 +93,10 @@ export function usePagedList<TItem, TPage extends PagedPage<TItem> = PagedPage<T
   }, [queryKey, cursor, reloadKey])
 
   const next = useCallback(() => {
-    const nextCursor = state.page?.next_cursor
+    const nextCursor = current?.next_cursor
     if (!nextCursor) return
     setStacks((prev) => ({ ...prev, [queryKey]: [...(prev[queryKey] ?? [null]), nextCursor] }))
-  }, [queryKey, state.page])
+  }, [queryKey, current])
 
   const back = useCallback(() => {
     setStacks((prev) => {
@@ -108,15 +113,16 @@ export function usePagedList<TItem, TPage extends PagedPage<TItem> = PagedPage<T
   }, [])
 
   return {
-    loading: state.loading,
+    // Also loading in the render before the effect starts the new request, so an empty list never flashes.
+    loading: state.loading || state.loadedFor !== requestKey,
     error: state.error,
-    items: state.page?.items ?? [],
-    total: state.page?.total ?? 0,
-    raw: state.page,
+    items: current?.items ?? [],
+    total: current?.total ?? 0,
+    raw: current,
     page,
     limit,
     canGoBack: page > 0,
-    canGoForward: Boolean(state.page?.next_cursor),
+    canGoForward: Boolean(current?.next_cursor),
     next,
     back,
     reload,

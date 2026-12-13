@@ -145,6 +145,17 @@ describe('RobotReportsService.overview', () => {
     expect(first.values[0].toISOString()).toBe('2026-12-12T17:00:00.000Z')
     expect(first.values[1].toISOString()).toBe('2026-12-13T17:00:00.000Z')
   })
+
+  it('compares with the previous window up to the same time of day, not with all of it', async () => {
+    const { service, queryRaw } = setup()
+    queryRaw.mockResolvedValue([])
+
+    await service.overview({ period: 'today' })
+
+    const previous = queryRaw.mock.calls[3][0] as { values: Date[] }
+    expect(previous.values[0].toISOString()).toBe('2026-12-11T17:00:00.000Z')
+    expect(previous.values[1].toISOString()).toBe('2026-12-11T18:30:00.000Z')
+  })
 })
 
 describe('RobotReportsService.sessions', () => {

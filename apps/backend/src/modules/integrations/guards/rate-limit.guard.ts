@@ -11,8 +11,9 @@ interface Bucket {
 
 /**
  * A fixed window per client address, held in process memory (one backend instance, so nothing is shared or stored).
- * It runs before `ApiKeyGuard`, so guessing the key is limited too. Behind a proxy that Express does not trust, every
- * caller shares the proxy's address and so one bucket, which only makes the limit stricter.
+ * It runs after `ApiKeyGuard`, so only callers with the key use up a window: a caller without it is refused before it
+ * is counted and cannot rate-limit the robot out. Behind a proxy, set `TRUST_PROXY` so the address is the client's and
+ * not the proxy's; otherwise every caller shares one window.
  */
 @Injectable()
 export class RateLimitGuard implements CanActivate {

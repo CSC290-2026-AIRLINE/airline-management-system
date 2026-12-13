@@ -8,11 +8,11 @@ import { IntegrationsService } from './integrations.service'
 
 /**
  * Read-only lookups for the IoT group's robot. `@Public()` only steps past the global `JwtAuthGuard`; these routes are
- * guarded by the rate limit and then the `X-API-Key` header instead, and nothing else in the app uses that key.
+ * guarded by the `X-API-Key` header and then the rate limit instead, and nothing else in the app uses that key.
  */
 @Public()
 @UseFilters(IntegrationErrorFilter)
-@UseGuards(RateLimitGuard, ApiKeyGuard)
+@UseGuards(ApiKeyGuard, RateLimitGuard)
 @Controller('integrations')
 export class IntegrationsController {
   constructor(private readonly integrations: IntegrationsService) {}

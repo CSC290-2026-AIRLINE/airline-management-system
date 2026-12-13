@@ -44,4 +44,12 @@ describe('report periods', () => {
 
     expect(window.from.getTime() - window.previousFrom.getTime()).toBe(7 * 86_400_000)
   })
+
+  it('ends the previous window at the same time of day as now, so a part day is compared with a part day', () => {
+    const window = reportWindow('today', now)
+
+    expect(now.getTime() - window.previousTo.getTime()).toBe(86_400_000)
+    expect(window.previousTo.getTime()).toBeLessThan(window.from.getTime())
+    expect(window.previousTo.getTime()).toBeGreaterThan(window.previousFrom.getTime())
+  })
 })

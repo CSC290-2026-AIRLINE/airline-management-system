@@ -8,11 +8,11 @@ import { RobotSessionsService } from './robot-sessions.service'
 
 /**
  * Where the robot saves a conversation (Feature 16): start a session, add each question with its answer, end it. Same
- * protection as the lookups: the rate limit, then the `X-API-Key` header, and `@Public()` only steps past the JWT guard.
+ * protection as the lookups: the `X-API-Key` header, then the rate limit, and `@Public()` only steps past the JWT guard.
  */
 @Public()
 @UseFilters(IntegrationErrorFilter)
-@UseGuards(RateLimitGuard, ApiKeyGuard)
+@UseGuards(ApiKeyGuard, RateLimitGuard)
 @Controller('integrations/sessions')
 export class RobotSessionsController {
   constructor(private readonly sessions: RobotSessionsService) {}

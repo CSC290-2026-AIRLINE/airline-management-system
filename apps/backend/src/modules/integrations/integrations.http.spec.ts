@@ -168,9 +168,17 @@ describe('the rest of the app', () => {
 })
 
 describe('rate limiting', () => {
-  it('answers 429 with Retry-After past the limit, before the key is even checked', async () => {
-    for (let i = 0; i < RATE_LIMIT_MAX; i++) {
+  it('does not count callers without the key, so they cannot rate-limit the robot out', async () => {
+    for (let i = 0; i < RATE_LIMIT_MAX + 5; i++) {
       await request(app.getHttpServer()).get('/integrations/boarding-passes/K7M2QX9P').set('X-API-Key', 'wrong').expect(401)
+    }
+
+    await request(app.getHttpServer()).get('/integrations/boarding-passes/K7M2QX9P').set('X-API-Key', KEY).expect(200)
+  })
+
+  it('answers 429 with Retry-After once a caller with the key passes the limit', async () => {
+    for (let i = 0; i < RATE_LIMIT_MAX; i++) {
+      await request(app.getHttpServer()).get('/integrations/boarding-passes/K7M2QX9P').set('X-API-Key', KEY)
     }
 
     const res = await request(app.getHttpServer()).get('/integrations/boarding-passes/K7M2QX9P').set('X-API-Key', KEY).expect(429)

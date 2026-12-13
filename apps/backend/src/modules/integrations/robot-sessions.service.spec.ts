@@ -34,8 +34,8 @@ describe('RobotSessionsService.addQuestion', () => {
     const { service, queryRaw } = setup()
 
     await expect(service.addQuestion(ID, { question: '  Where is Gate A1?  ', answer: ' Follow the signs. ' })).resolves.toEqual({ seq: 3 })
-    expect(queryRaw.mock.calls[0][0]).toContain('COALESCE(MAX(seq), 0) + 1')
-    expect(queryRaw.mock.calls[0][1]).toEqual([ID, 'Where is Gate A1?', 'Follow the signs.', ID])
+    expect(queryRaw.mock.calls[0][0]).toContain('COALESCE((SELECT MAX(d.seq)')
+    expect(queryRaw.mock.calls[0][1]).toEqual(['Where is Gate A1?', 'Follow the signs.', ID])
   })
 
   it.each([undefined, null, '', '   '])('keeps a question with answer %p as unanswered', async (answer) => {
@@ -43,7 +43,7 @@ describe('RobotSessionsService.addQuestion', () => {
 
     await service.addQuestion(ID, { question: 'Can I upgrade?', answer })
 
-    expect(queryRaw.mock.calls[0][1]).toEqual([ID, 'Can I upgrade?', null, ID])
+    expect(queryRaw.mock.calls[0][1]).toEqual(['Can I upgrade?', null, ID])
   })
 
   it('refuses a blank question', async () => {
@@ -71,6 +71,15 @@ describe('RobotSessionsService.addQuestion', () => {
 
     await expect(service.addQuestion(ID, { question: 'Hi' })).rejects.toBeInstanceOf(ConflictException)
     expect(queryRaw).not.toHaveBeenCalled()
+  })
+
+  it('writes only to an open session, and answers 409 when the session ended after the first check', async () => {
+    const { service, queryRaw } = setup()
+    queryRaw.mockResolvedValueOnce([])
+
+    await expect(service.addQuestion(ID, { question: 'Hi' })).rejects.toBeInstanceOf(ConflictException)
+    expect(queryRaw.mock.calls[0][0]).toContain('s.ended_at IS NULL')
+    expect(queryRaw.mock.calls[0][0]).toContain('FOR SHARE OF s')
   })
 
   it('answers 409 when another question took the same number, and lets other errors through', async () => {

@@ -36,6 +36,11 @@ export interface ReportWindow {
   to: Date
   /** Start of the window of the same length just before this one. */
   previousFrom: Date
+  /**
+   * End of the previous window: `now` moved back by the window's length. Today is only partly over, so the previous
+   * window stops at the same time of day, and "vs previous" compares like with like.
+   */
+  previousTo: Date
 }
 
 export function reportWindow(period: ReportPeriod, now: Date): ReportWindow {
@@ -49,5 +54,6 @@ export function reportWindow(period: ReportPeriod, now: Date): ReportWindow {
     from: startOfBangkokDay(firstDay),
     to: startOfBangkokDay(addDays(lastDay, 1)),
     previousFrom: startOfBangkokDay(addDays(firstDay, -length)),
+    previousTo: new Date(now.getTime() - length * DAY_MS),
   }
 }

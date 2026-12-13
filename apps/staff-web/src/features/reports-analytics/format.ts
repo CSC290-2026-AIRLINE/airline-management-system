@@ -2,25 +2,28 @@
  * Display formatting for the Reports & Analytics screen.
  *
  * Everything goes through `Intl` so a later localisation pass is a one-line change per formatter.
- * All timestamps are read as UTC — the backend sends UTC (see `types.ts`), and the simulation clock
- * in the design is what the numbers are relative to.
+ * The backend sends instants in UTC (see `types.ts`) but cuts days in Bangkok time (`REPORT_TIME_ZONE`), so instants
+ * are shown in Bangkok time too: a session at 23:30 UTC is on the next day's bar, and its time should say so.
+ * Calendar days (`2026-10-14`) are not instants: they are read as UTC midnight and shown in UTC, so they never shift.
  */
 
 const UTC = 'UTC'
+const BANGKOK = 'Asia/Bangkok'
 
 const countFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const oneDecimalFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 const dayMonthFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: UTC })
 const dayMonthYearFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: UTC })
-const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: UTC })
+const instantDayMonthYearFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: BANGKOK })
+const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: BANGKOK })
 const dayMonthTimeFormat = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric',
   month: 'short',
   hour: '2-digit',
   minute: '2-digit',
   hour12: false,
-  timeZone: UTC,
+  timeZone: BANGKOK,
 })
 const updatedAtFormat = new Intl.DateTimeFormat('en-GB', {
   weekday: 'long',
@@ -29,7 +32,7 @@ const updatedAtFormat = new Intl.DateTimeFormat('en-GB', {
   hour: '2-digit',
   minute: '2-digit',
   hour12: true,
-  timeZone: UTC,
+  timeZone: BANGKOK,
 })
 
 /** `1332` -> "1,332". */
@@ -57,22 +60,22 @@ export function formatDayMonth(iso: string): string {
   return dayMonthFormat.format(new Date(`${iso}T00:00:00Z`))
 }
 
-/** `2026-11-12T23:41:00Z` -> "12 Nov 2026". */
+/** `2026-11-12` -> "12 Nov 2026"; an instant, `2026-11-12T23:41:00Z` -> "13 Nov 2026" (its Bangkok day). */
 export function formatDayMonthYear(iso: string): string {
-  return dayMonthYearFormat.format(new Date(iso))
+  return iso.length === 10 ? dayMonthYearFormat.format(new Date(`${iso}T00:00:00Z`)) : instantDayMonthYearFormat.format(new Date(iso))
 }
 
-/** `2026-11-12T23:41:00Z` -> "23:41". */
+/** `2026-11-12T23:41:00Z` -> "06:41" (Bangkok). */
 export function formatTime(iso: string): string {
   return timeFormat.format(new Date(iso))
 }
 
-/** `2026-11-12T23:41:00Z` -> "12 Nov, 23:41". */
+/** `2026-11-12T23:41:00Z` -> "13 Nov, 06:41" (Bangkok). */
 export function formatDateTime(iso: string): string {
   return dayMonthTimeFormat.format(new Date(iso))
 }
 
-/** `2026-11-12T23:53:00Z` -> "Thursday 12 Nov, 11:53 PM". */
+/** `2026-11-12T23:53:00Z` -> "Friday 13 Nov, 06:53 am" (Bangkok). */
 export function formatUpdatedAt(iso: string): string {
   return updatedAtFormat.format(new Date(iso))
 }

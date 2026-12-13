@@ -42,7 +42,7 @@ export function QaLogsPanel() {
 
   const { loading, error, items, total, raw, page, limit, canGoBack, canGoForward, next, back, reload } = useQaLogs({
     search: debouncedSearch.trim() || undefined,
-    session_no: /^\d+$/.test(debouncedSession) ? Number(debouncedSession) : undefined,
+    session_no: /^[1-9]\d*$/.test(debouncedSession) ? Number(debouncedSession) : undefined,
     answer,
   })
 

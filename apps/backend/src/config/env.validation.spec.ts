@@ -101,6 +101,14 @@ describe('validateEnv', () => {
     expect(validateEnv({ ...validEnv, INTEGRATION_API_KEY: '  abc123  ' }).INTEGRATION_API_KEY).toBe('abc123')
   })
 
+  it('reads TRUST_PROXY as a hop count or addresses, and refuses "true"', () => {
+    expect(validateEnv(validEnv).TRUST_PROXY).toBeUndefined()
+    expect(validateEnv({ ...validEnv, TRUST_PROXY: 'false' }).TRUST_PROXY).toBeUndefined()
+    expect(validateEnv({ ...validEnv, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1)
+    expect(validateEnv({ ...validEnv, TRUST_PROXY: ' loopback ' }).TRUST_PROXY).toBe('loopback')
+    expect(() => validateEnv({ ...validEnv, TRUST_PROXY: 'true' })).toThrow('TRUST_PROXY')
+  })
+
   it('refuses a live Stripe key', () => {
     const env = { ...validEnv, PAYMENT_PROVIDER: 'stripe', STRIPE_SECRET_KEY: 'sk_live_x', STRIPE_WEBHOOK_SECRET: 'whsec_x' }
 
