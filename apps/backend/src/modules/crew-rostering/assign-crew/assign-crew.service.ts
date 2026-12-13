@@ -396,7 +396,7 @@ export class AssignCrewService {
   async getRun(rosterRunId: string): Promise<RunResult> {
     const { run, pairings } = await this.loadRun(rosterRunId)
     const assignments = await this.activeAssignments(pairings)
-    return this.toResult(run, pairings, assignments, await this.openBreaks(rosterRunId), await this.fleetsAt(run.base_airport))
+    return this.toResult(run, pairings, assignments, await this.openBreaks(rosterRunId))
   }
 
   /**
@@ -524,13 +524,7 @@ export class AssignCrewService {
     const judged = pairings.filter((pairing) => inScope.has(pairing.id))
     const found = this.evaluate(judged, assignments, this.busyByCrew(history), context, await this.freePoliceSeats(judged, assignments))
     await this.storeBreaks(rosterRunId, found, inScope, run.status !== 'published', client)
-    return this.toResult(
-      run,
-      pairings,
-      assignments,
-      await this.openBreaks(rosterRunId, client),
-      await this.fleetsAt(run.base_airport, client),
-    )
+    return this.toResult(run, pairings, assignments, await this.openBreaks(rosterRunId, client))
   }
 
   /* ── assignment ─────────────────────────────────────────────────────────── */
@@ -539,10 +533,8 @@ export class AssignCrewService {
    * Picks the people for one pairing, seat by seat.
    *
    * A candidate must hold the seat's role, a licence valid through the last flight date,
-   * and, if a pilot, the fleet and a current type rating of every leg (cabin crew are trained
-   * on every type the airline flies, and police travel as passengers, so the aircraft does not
-   * matter for them), enough rest either side of the pairing and room under the 28-day
-   * cap. Among those, a person is picked at random, a local-language speaker first for the
+   * enough rest either side of the pairing and room under the 28-day cap. Crew are not tied
+   * to an aircraft type, so anyone free can take the pairing. Among those, a person is picked at random, a local-language speaker first for the
    * cabin when one is legal and free, and the police complement is always filled. With nobody
    * legal a seat stays empty, which is a real `NO_LEGAL_CREW` shortage. Only with `demoBreaks`
    * does the dice sometimes pick someone qualified but not rested (`BREAK_RATE`), skip the local
@@ -561,15 +553,12 @@ export class AssignCrewService {
     const start = first.dep.getTime() - limits.reportMinutes * 60_000
     const end = last.arr.getTime() + limits.releaseMinutes * 60_000
     const lastDate = pairing.legs.reduce((latest, leg) => (leg.serviceDate > latest ? leg.serviceDate : latest), first.serviceDate)
-    const models = [...new Set(pairing.legs.map((leg) => leg.aircraftType))]
     const block = pairing.legs.reduce((total, leg) => total + (leg.arr.getTime() - leg.dep.getTime()), 0)
     const chosen = new Set<string>()
 
     const eligible = (member: CrewDbRow, seat: SeatRole, strict = true): boolean => {
       if (member.role !== seat || chosen.has(member.id)) return false
       if (isoDate(member.licence_expires_on) < lastDate) return false
-      if (isPilot(seat) && models.some((model) => member.fleet_aircraft_type !== model)) return false
-      if (isPilot(seat) && models.some((model) => !this.rated(member, model, lastDate))) return false
       // Not strict means everything but rest and hours: the dice may pick such a person, and the check then reports the break.
       if (!strict) return true
 
@@ -681,11 +670,6 @@ export class AssignCrewService {
     if (role === 'cabin_crew') return leg.cabinCrewRequired
     if (role === 'police') return leg.international ? limits.minPoliceInternational : 0
     return 1
-  }
-
-  /** A current certification for this aircraft model on the flight date. */
-  private rated(member: CrewDbRow, model: string, onDate: string): boolean {
-    return member.crew_certification.some((cert) => cert.aircraft_type === model && isoDate(cert.expires_on) >= onDate)
   }
 
   /* ── rules ──────────────────────────────────────────────────────────────── */
@@ -805,21 +789,7 @@ export class AssignCrewService {
           if (isoDate(member.licence_expires_on) < leg.serviceDate) {
             raise({ ...person, rule: 'LICENCE_EXPIRED', detail: `${name}'s licence expired on ${isoDate(member.licence_expires_on)}.` })
           }
-          // Only pilots are tied to an aircraft type; cabin crew and police work on any of them.
-          if (isPilot(row.role) && member.fleet_aircraft_type !== leg.aircraftType) {
-            raise({
-              ...person,
-              rule: 'WRONG_FLEET',
-              detail: `${name} flies the ${member.fleet_aircraft_type}, but ${leg.flightNumber} is a ${leg.aircraftType}.`,
-            })
-          }
-          if (isPilot(row.role) && !this.rated(member, leg.aircraftType, leg.serviceDate)) {
-            raise({
-              ...person,
-              rule: 'NO_TYPE_RATING',
-              detail: `${name} has no valid ${leg.aircraftType} type rating on ${leg.serviceDate}.`,
-            })
-          }
+          // Crew are not tied to an aircraft type, so the aircraft of the leg raises nothing for anyone.
 
           const theirs = busy.get(member.id) ?? []
           const clash = theirs.find((other) => other.legId !== leg.id && other.dep < leg.arr && leg.dep < other.arr)
@@ -1040,16 +1010,6 @@ export class AssignCrewService {
 
   /* ── reads ──────────────────────────────────────────────────────────────── */
 
-  /** The aircraft models the pilots based at `base` fly (cabin crew and police work on any type). */
-  private async fleetsAt(base: string, client: Prisma.TransactionClient = this.db): Promise<Set<string>> {
-    const rows = await client.crew.findMany({
-      where: { deleted_at: null, base_airport: base, role: { in: ['captain', 'first_officer'] } },
-      select: { fleet_aircraft_type: true },
-      distinct: ['fleet_aircraft_type'],
-    })
-    return new Set(rows.map((row) => row.fleet_aircraft_type))
-  }
-
   /** The run with its pairings and legs, for the step that fixes and publishes it. */
   async loadRun(
     rosterRunId: string,
@@ -1182,19 +1142,12 @@ export class AssignCrewService {
     pairings: RunPairing[],
     assignments: (AssignmentDbRow & { crew: CrewDbRow })[],
     breaks: RuleBreakRow[],
-    fleets: ReadonlySet<string>,
   ): RunResult {
     const inScope = this.scopeOf(pairings, assignments)
+    // Crew are not tied to an aircraft type, so no aircraft keeps a pairing from being crewed.
     const notCrewed = pairings
       .filter((pairing) => !inScope.has(pairing.id))
-      .map((pairing): NotCrewedRow => {
-        const unflown = [...new Set(pairing.legs.map((leg) => leg.aircraftType))].filter((model) => !fleets.has(model))
-        return {
-          pairingId: pairing.id,
-          code: pairing.code,
-          reason: unflown.length > 0 ? `Nobody at ${run.base_airport} flies the ${unflown.join(' or ')}.` : null,
-        }
-      })
+      .map((pairing): NotCrewedRow => ({ pairingId: pairing.id, code: pairing.code, reason: null }))
     const rows: LegAssignmentRow[] = pairings.flatMap((pairing) =>
       pairing.legs.map((leg) => {
         const onLeg = assignments.filter((row) => row.pairing_leg_id === leg.id)
@@ -1292,10 +1245,6 @@ export class AssignCrewService {
     if (deps.length === 0) return { gte: new Date(0), lte: new Date(0) }
     return { gte: new Date(Math.min(...deps) - 28 * DAY), lte: new Date(Math.max(...deps) + 3 * DAY) }
   }
-}
-
-function isPilot(role: string): boolean {
-  return role === 'captain' || role === 'first_officer'
 }
 
 function speaks(spoken: readonly string[], wanted: readonly string[]): boolean {

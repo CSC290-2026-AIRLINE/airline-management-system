@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { EMPTY_CREW_FORM, hasErrors, isPilotRole, toCrewForm, validateCrewForm } from '../types/crew-form'
+import { EMPTY_CREW_FORM, hasErrors, toCrewForm, validateCrewForm } from '../types/crew-form'
 import type { CrewFormErrors, CrewMember, CrewProfileInput } from '../types/types'
 import { ALL_ROLES } from '../types/types'
 import { BaseModalOverlay, Button, CloseIcon, DateField, InputField, MultiSelect, SelectDropdown } from '../../shared/ui'
@@ -16,7 +16,7 @@ function oneOf(value: string, options: readonly string[]): string {
   return options.includes(value) ? value : (options[0] ?? value)
 }
 
-/** The type a new cabin crew member or police officer is held against, without a field for it: the A320, the main type. */
+/** The type a new crew member is stored with, without a field for it: the A320, the main type. */
 function defaultAircraftType(types: readonly string[]): string {
   return (
     types.find((type) => type === EMPTY_CREW_FORM.fleet) ??
@@ -73,18 +73,15 @@ export function CrewProfileModal({
   // A select whose value is not one of its options shows the first option but keeps the old value, so the form would send
   // something the operator never saw (the seeded `A320-200` where this database calls the model `A320`). The value sent is
   // the one on screen.
-  // The aircraft type is not shown as a "fleet": a new pilot picks it as the type rating they hold, anyone else new gets the
-  // default type, and an edit keeps what the profile has. An edit shows no type field, so it sends the stored type unchanged:
-  // swapping in the first option would move a pilot off the type they are rated on without anyone seeing it.
-  const fleet = mode === 'edit' ? form.fleet : isPilotRole(form.role) ? oneOf(form.fleet, fleets) : defaultAircraftType(fleets)
+  // Crew are not tied to an aircraft, so the form asks nobody for one or for a type rating. The profile still stores a type
+  // (the column is required): anyone new gets the default type, and an edit sends the stored type unchanged.
+  const fleet = mode === 'edit' ? form.fleet : defaultAircraftType(fleets)
   const shown: CrewProfileInput = { ...form, base: oneOf(form.base, bases), fleet }
-  // A new pilot gets the type rating for the fleet with the profile; anyone else, or an edit, sends none.
-  const asksTypeRating = mode === 'create' && isPilotRole(shown.role)
 
   function handleSubmit() {
-    const found = validateCrewForm(shown, takenNumbers, { requireTypeRating: mode === 'create' })
+    const found = validateCrewForm(shown, takenNumbers)
     setErrors(found)
-    if (!hasErrors(found)) onSubmit(asksTypeRating ? shown : { ...shown, typeRatingExpiresOn: null })
+    if (!hasErrors(found)) onSubmit({ ...shown, typeRatingExpiresOn: null })
   }
 
   return (
@@ -206,26 +203,6 @@ export function CrewProfileModal({
           error={errors.licenceExpiresOn}
           onChange={(event) => set('licenceExpiresOn', event.target.value)}
         />
-        {asksTypeRating && (
-          <>
-            <SelectDropdown
-              label="Type rating aircraft"
-              labelClassName={LABEL}
-              className="max-sm:order-9"
-              value={shown.fleet}
-              options={fleets.map((type) => ({ value: type, label: type }))}
-              onChange={(event) => set('fleet', event.target.value)}
-            />
-            <DateField
-              label="Type rating expiry"
-              labelClassName={LABEL}
-              className="max-sm:order-9"
-              value={form.typeRatingExpiresOn ?? ''}
-              error={errors.typeRatingExpiresOn}
-              onChange={(event) => set('typeRatingExpiresOn', event.target.value || null)}
-            />
-          </>
-        )}
         <DateField
           label="Date of birth (optional)"
           labelClassName={LABEL}
