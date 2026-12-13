@@ -105,7 +105,7 @@ export class AircraftRequestService {
             throw new ConflictException({ message: 'An aircraft request is already open for this flight', request_id: open.id })
           }
           // Stored first, so the stale row does not block the one-open-request index.
-          await this.store.update(open.id, open.status, { status: now }, tx)
+          await this.store.update(open.id, open.status, { status: now, closed_at: this.clock.now() }, tx)
         }
         return this.store.create(
           { ...data, reason: input.reason, note: input.note ?? null, requested_by: actorId, requested_at: this.clock.now() },
@@ -123,7 +123,7 @@ export class AircraftRequestService {
     const row = await this.openRequest(id, ['pending'])
     const answered = { responded_by: actorId, responded_at: this.clock.now(), response_note: input.note ?? null }
     if (input.answer === 'reject') {
-      await this.change(row, { status: 'rejected', ...answered })
+      await this.change(row, { status: 'rejected', ...answered, ...this.closed(actorId) })
     } else {
       // An offer reserves nothing: the gates run again when it is accepted.
       await this.assertCanFly(row, input.aircraft_id!)
@@ -141,6 +141,7 @@ export class AircraftRequestService {
     if (row.purpose === 'new_flight') {
       // Saved flights may have changed since the offer. Confirm runs the gates once more, under the aircraft lock.
       await this.assertCanFly(row, row.offered_aircraft_id!)
+      // Stays open for Generate flights until confirm consumes it.
       await this.change(row, { status: 'accepted' })
     } else {
       await this.operations.run(
@@ -148,7 +149,7 @@ export class AircraftRequestService {
         async (tx, flight) => {
           if (flight.aircraft_id !== row.flight_aircraft_id) throw new ConflictException('The flight got another aircraft; request again')
           const result = await this.operations.applyAircraftChange(tx, flight, { aircraft_id: row.offered_aircraft_id! }, actorId)
-          if (!(await this.store.update(row.id, 'offered', { status: 'accepted' }, tx)))
+          if (!(await this.store.update(row.id, 'offered', { status: 'accepted', ...this.closed(actorId) }, tx)))
             throw new ConflictException('The request was changed by someone else; reload and try again')
           return result
         },
@@ -158,9 +159,13 @@ export class AircraftRequestService {
     return this.get(id)
   }
 
-  async cancel(id: string) {
-    await this.change(await this.openRequest(id, OPEN_STATUSES), { status: 'cancelled' })
+  async cancel(id: string, actorId: string) {
+    await this.change(await this.openRequest(id, OPEN_STATUSES), { status: 'cancelled', ...this.closed(actorId) })
     return this.get(id)
+  }
+
+  private closed(actorId: string) {
+    return { closed_by: actorId, closed_at: this.clock.now() }
   }
 
   private async load(id: string): Promise<AircraftRequestRow> {

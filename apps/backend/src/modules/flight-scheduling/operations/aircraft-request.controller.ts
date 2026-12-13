@@ -52,7 +52,7 @@ export class AircraftRequestController {
   @Post(':id/cancel')
   @UseGuards(StaffGuard)
   @HttpCode(200)
-  cancel(@Param('id') id: string) {
-    return this.requests.cancel(id)
+  async cancel(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.requests.cancel(id, await this.actors.staffIdFor(user))
   }
 }

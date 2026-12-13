@@ -584,7 +584,8 @@ model flight {
   seat_inventory                                                  seat_inventory[]
   stock_movement                                                  stock_movement[]
   stock_transfer                                                  stock_transfer[]
-  aircraft_request aircraft_request[]
+  aircraft_request aircraft_request[] @relation("aircraft_request_flight")
+  aircraft_request_resulting aircraft_request[] @relation("aircraft_request_resulting_flight")
 
   @@unique([flight_number, service_date])
   @@unique([id, route_id], map: "flight_id_route_key")
@@ -1254,6 +1255,7 @@ model staff {
   visa_requirement                                                      visa_requirement[]
   watchlist_entry_watchlist_entry_cleared_by_staff_idTostaff            watchlist_entry[]         @relation("watchlist_entry_cleared_by_staff_idTostaff")
   watchlist_entry_watchlist_entry_created_by_staff_idTostaff            watchlist_entry[]         @relation("watchlist_entry_created_by_staff_idTostaff")
+  aircraft_request_closed aircraft_request[] @relation("aircraft_request_closed_by")
   aircraft_request_requested aircraft_request[] @relation("aircraft_request_requested_by")
   aircraft_request_responded aircraft_request[] @relation("aircraft_request_responded_by")
 
@@ -1469,12 +1471,18 @@ model aircraft_request {
   requested_at        DateTime  @db.Timestamptz(6)
   responded_by        String?   @db.Uuid
   responded_at        DateTime? @db.Timestamptz(6)
-  flight              flight?   @relation(fields: [flight_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  resulting_flight_id String?   @db.Uuid
+  closed_by           String?   @db.Uuid
+  closed_at           DateTime? @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @db.Timestamptz(6)
+  flight              flight?   @relation("aircraft_request_flight", fields: [flight_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   route               route     @relation(fields: [route_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   flight_aircraft     aircraft? @relation("aircraft_request_flight_aircraft", fields: [flight_aircraft_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "aircraft_request_flight_aircraft_fk")
   offered_aircraft    aircraft? @relation("aircraft_request_offered_aircraft", fields: [offered_aircraft_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "aircraft_request_offered_aircraft_fk")
   requester           staff     @relation("aircraft_request_requested_by", fields: [requested_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
   responder           staff?    @relation("aircraft_request_responded_by", fields: [responded_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  resulting_flight    flight?   @relation("aircraft_request_resulting_flight", fields: [resulting_flight_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  closer              staff?    @relation("aircraft_request_closed_by", fields: [closed_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([flight_number, service_date], map: "aircraft_request_open_uq", where: raw("(status = ANY (ARRAY['pending'::text, 'offered'::text]))"))
   @@index([requested_at], map: "aircraft_request_requested_at_idx")

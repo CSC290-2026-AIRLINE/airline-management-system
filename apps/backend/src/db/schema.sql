@@ -452,19 +452,26 @@ CREATE TABLE aircraft_request (
   reason              TEXT[] NOT NULL DEFAULT '{}',
   note                TEXT,
   status              TEXT NOT NULL DEFAULT 'pending' CHECK (status IN (
-                        'pending', 'offered', 'accepted', 'rejected', 'cancelled', 'expired')),
+                        'pending', 'offered', 'accepted', 'rejected', 'cancelled', 'expired', 'consumed')),
   offered_aircraft_id UUID,                                 -- feature 9 (cross-module FK)
   response_note       TEXT,
   requested_by        UUID NOT NULL REFERENCES staff (id),
   requested_at        TIMESTAMPTZ NOT NULL,
   responded_by        UUID REFERENCES staff (id),
   responded_at        TIMESTAMPTZ,
+  resulting_flight_id UUID REFERENCES flight (id),          -- new_flight only, set by confirm
+  closed_by           UUID REFERENCES staff (id),           -- empty when the backend closed it
+  closed_at           TIMESTAMPTZ,
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (arr_at > dep_at),
   CHECK ((purpose = 'replacement') = (flight_id IS NOT NULL)),
   CHECK ((purpose = 'replacement') = (flight_aircraft_id IS NOT NULL)),
   CHECK (status NOT IN ('offered', 'accepted') OR offered_aircraft_id IS NOT NULL),
   CHECK (status NOT IN ('offered', 'accepted', 'rejected') OR responded_at IS NOT NULL),
-  CHECK (status <> 'pending' OR (responded_at IS NULL AND offered_aircraft_id IS NULL))
+  CHECK (status <> 'pending' OR (responded_at IS NULL AND offered_aircraft_id IS NULL)),
+  CHECK ((responded_by IS NULL) = (responded_at IS NULL)),
+  CHECK (closed_by IS NULL OR closed_at IS NOT NULL),
+  CHECK (status <> 'consumed' OR (purpose = 'new_flight' AND resulting_flight_id IS NOT NULL))
 );
 
 -- One open request per flight number and service date.

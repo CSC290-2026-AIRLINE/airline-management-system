@@ -1,6 +1,6 @@
 // "Request aircraft": which gate failures offer it, and how an accepted request finds its previewed flight again.
 
-export type AircraftRequestStatus = 'pending' | 'offered' | 'accepted' | 'rejected' | 'cancelled' | 'expired'
+export type AircraftRequestStatus = 'pending' | 'offered' | 'accepted' | 'rejected' | 'cancelled' | 'expired' | 'consumed'
 
 export interface AircraftRequestRow {
   id: string

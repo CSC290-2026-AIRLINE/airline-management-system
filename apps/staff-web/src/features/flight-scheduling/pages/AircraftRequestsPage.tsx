@@ -24,6 +24,7 @@ const PILL: Record<AircraftRequestStatus, { status: string; label: string }> = {
   rejected: { status: 'failed', label: 'Rejected' },
   cancelled: { status: 'cancelled', label: 'Cancelled' },
   expired: { status: 'cancelled', label: 'Expired' },
+  consumed: { status: 'ok', label: 'Confirmed' },
 }
 
 // Both sides of "Request aircraft": the scheduler accepts or cancels, the fleet controller offers or rejects. One screen, because roles

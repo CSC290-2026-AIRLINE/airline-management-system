@@ -44,10 +44,15 @@ class MemoryStore implements AircraftRequestStore {
       response_note: null,
       responded_by: null,
       responded_at: null,
+      resulting_flight_id: null,
+      closed_by: null,
+      closed_at: null,
+      updated_at: NOW,
     }
     this.rows.push(row)
     return Promise.resolve(row)
   }
+  consume = () => Promise.resolve()
   update: AircraftRequestStore['update'] = (id, from, data) => {
     const row = this.rows.find((r) => r.id === id && r.status === from)
     if (row) Object.assign(row, data)
@@ -161,6 +166,11 @@ describe('AircraftRequestService', () => {
     feasibility.checkAircraftFeasibility.mockResolvedValue({ status: 'not_feasible', violations: [], pending: [] })
     await expect(service.accept(id, STAFF)).rejects.toThrow(ConflictException)
     expect(store.rows[0].status).toBe('offered')
+  })
+
+  it('records who cancelled and when', async () => {
+    const { id } = await request()
+    await expect(service.cancel(id, STAFF)).resolves.toMatchObject({ status: 'cancelled', closed_by: STAFF, closed_at: NOW })
   })
 
   it('requires an aircraft to offer and a note to reject', () => {

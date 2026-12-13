@@ -7,7 +7,7 @@ import type { Tx } from './flight-event-writer'
 export const AIRCRAFT_REQUESTS = Symbol('AIRCRAFT_REQUESTS')
 
 export const OPEN_STATUSES = ['pending', 'offered'] as const
-export const REQUEST_STATUSES = [...OPEN_STATUSES, 'accepted', 'rejected', 'cancelled', 'expired'] as const
+export const REQUEST_STATUSES = [...OPEN_STATUSES, 'accepted', 'rejected', 'cancelled', 'expired', 'consumed'] as const
 export type RequestStatus = (typeof REQUEST_STATUSES)[number]
 
 export interface AircraftRequestRow {
@@ -30,11 +30,26 @@ export interface AircraftRequestRow {
   requested_at: Date
   responded_by: string | null
   responded_at: Date | null
+  /** The flight a new-flight request ended up as. */
+  resulting_flight_id: string | null
+  /** Who closed the request; empty when the backend did (expired, or the flight changed). */
+  closed_by: string | null
+  closed_at: Date | null
+  updated_at: Date
 }
 
 export type NewAircraftRequest = Omit<
   AircraftRequestRow,
-  'id' | 'status' | 'offered_aircraft_id' | 'response_note' | 'responded_by' | 'responded_at'
+  | 'id'
+  | 'status'
+  | 'offered_aircraft_id'
+  | 'response_note'
+  | 'responded_by'
+  | 'responded_at'
+  | 'resulting_flight_id'
+  | 'closed_by'
+  | 'closed_at'
+  | 'updated_at'
 >
 
 export interface RequestFilter {
@@ -43,6 +58,12 @@ export interface RequestFilter {
   service_date?: Date
   cursor?: string
   take: number
+}
+
+export interface ConsumingFlight {
+  id: string
+  flight_number: string
+  service_date: Date
 }
 
 export interface AircraftRequestStore {
@@ -55,6 +76,8 @@ export interface AircraftRequestStore {
   create(data: NewAircraftRequest, tx: Tx): Promise<AircraftRequestRow>
   /** Changes the row only while it still has status `from`; false when someone else changed it first. */
   update(id: string, from: RequestStatus, data: Partial<AircraftRequestRow>, tx?: Tx): Promise<boolean>
+  /** Closes the accepted new-flight requests of a flight that was just confirmed, whichever aircraft it got. */
+  consume(flight: ConsumingFlight, actorId: string, at: Date, tx: Tx): Promise<void>
 }
 
 @Injectable()
@@ -87,6 +110,13 @@ export class DbAircraftRequestStore implements AircraftRequestStore {
   }
 
   async update(id: string, from: RequestStatus, data: Partial<AircraftRequestRow>, tx: Tx = this.db) {
-    return (await tx.aircraft_request.updateMany({ where: { id, status: from }, data })).count === 1
+    return (await tx.aircraft_request.updateMany({ where: { id, status: from }, data: { ...data, updated_at: new Date() } })).count === 1
+  }
+
+  async consume({ id, flight_number, service_date }: ConsumingFlight, actorId: string, at: Date, tx: Tx) {
+    await tx.aircraft_request.updateMany({
+      where: { flight_number, service_date, purpose: 'new_flight', status: 'accepted' },
+      data: { status: 'consumed', resulting_flight_id: id, closed_by: actorId, closed_at: at, updated_at: at },
+    })
   }
 }
