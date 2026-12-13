@@ -2,56 +2,89 @@
 
 > **Status: COMMITTED SCHEMA.** See the [current schema snapshot](../docs.md#current-schema-snapshot) for the verified source commit and schema totals. Committed definitions do not prove deployment or completed application behavior.
 
-## Embedded SQL / migration inserts
+## Reference rows inserted by migrations
 
-These statements exist in source; execution in a running database was not verified. Consolidated schema.sql includes the F2/F8 values; their incremental migrations insert them for an existing Level 1 installation.
+Production runs only `prisma migrate deploy`, so every row a feature needs before any data exists is inserted by its migration and repeated in consolidated `schema.sql`. These statements exist in source; execution in a running database was not verified.
 
-| Target                        | Inserted values                                                                 | Caveat                                                                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| flight_setting                | holding_limit_minutes=30; approval_mode=auto; approval_response_delay_minutes=0 | airline_code is not inserted                                                                                                           |
-| fleet_setting                 | reserve_ratio=1.10                                                              | Stored as TEXT                                                                                                                         |
-| cabin_setting                 | Four network cabin defaults                                                     | Provisional F12 defaults: economy/premium economy paid with zero included meals; business/first complimentary with one; 48-hour window |
-| catering_setting              | payment_hold_minutes=30                                                         | Stored as TEXT                                                                                                                         |
-| crew_setting                  | Eleven project defaults                                                         | See complete keys/values in [F8](./f8-crew-management-and-rostering.md#settings-inserted-by-sql-and-the-f8-migration)                  |
-| role (Level 1 migration only) | admin / Admin / is_admin=true                                                   | ON CONFLICT (code) DO NOTHING                                                                                                          |
+| Target                  | Inserted values                                                                                                                                                           | Caveat                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| role (Level 1 only)     | admin / Admin / is_admin=true                                                                                                                                             | ON CONFLICT (code) DO NOTHING                                                                 |
+| flight_setting          | holding_limit_minutes=30; approval_mode=auto; approval_response_delay_minutes=0                                                                                           | airline_code is set by seed.ts, not the migration                                             |
+| fleet_setting           | reserve_ratio=1.10                                                                                                                                                        | Stored as TEXT                                                                                |
+| cabin_setting           | Four network cabin defaults, now including `snacks_complimentary=false`                                                                                                   | Provisional F12 defaults; confirm with the F12 owner                                          |
+| catering_setting        | payment_hold_minutes=30                                                                                                                                                   | Stored as TEXT                                                                                |
+| crew_setting            | Eleven project defaults                                                                                                                                                   | See [F8](./f8-crew-management-and-rostering.md#settings-inserted-by-sql-and-the-f8-migration) |
+| check_in_setting        | check_in_opens_hours=24; check_in_closes_minutes=60; boarding_starts_minutes=40; checked_bag_max_linear_cm=158                                                            | bag_tag_airline_number is set by seed.ts                                                      |
+| carry_on_allowance      | 7 kg and 56 × 36 × 23 cm for all four cabins                                                                                                                              |                                                                                               |
+| baggage_setting         | lost_after_days=21; unclaimed_after_days=90                                                                                                                               |                                                                                               |
+| notification_type       | 26 types: 14 from F13 (F2, F6, F7, F10, F13 events), 5 F3 booking types, 3 F11 and 4 F5                                                                                   | `security_alert` types go to the authority address, never to a customer                       |
+| notification_template   | 74 default templates, one per type and channel                                                                                                                            | Supervisors edit wording through the F13 template routes                                      |
+| loyalty_setting         | miles_retention_months=36; expiry_reminder_days=30; award_cutoff_hours=72                                                                                                 | award_cutoff_hours is also read by F3                                                         |
+| loyalty_tier_rule       | silver 15,000 miles / 20 flights; gold 40,000 / 50; platinum 80,000 / 100; all valid 12 months                                                                            | Thresholds are starting values for tuning                                                     |
+| loyalty_tier_benefit    | silver: 5 kg, insurance 15.00; gold: 1 lounge guest, 10 kg, priority, insurance included; platinum: 2 guests, 20 kg, priority, included                                   | All tiers upgrade-eligible                                                                    |
+| cargo_setting           | Eight keys: volumetric 167 kg/m³, baggage reserve 15 kg/passenger and 50% floor, 4-hour cutoff, 15-minute hold, 10% tolerance, 14-day claim window, 30-day request window | Confirm with the F17 owner                                                                    |
+| cargo_status_transition | 24 allowed moves with their actor                                                                                                                                         |                                                                                               |
+| cargo_commodity_type    | 9 types (GEN, GAR, ELE, APP, MAC, FOD, MED, DGR, AVI)                                                                                                                     |                                                                                               |
+| cargo_rate              | 27 rows: three distance bands per commodity type                                                                                                                          | Inserted with a SELECT from cargo_commodity_type                                              |
+| cargo_prohibited_item   | 6 keywords (weapon, ammunition, firework, narcotic, counterfeit, banknote)                                                                                                |                                                                                               |
+| cargo_handling_conflict | dangerous + live_animal; dangerous + perishable                                                                                                                           | Stretch goal                                                                                  |
+| payment_setting         | min_hold_minutes=3; capture_retry_limit=5; voucher_valid_months=12; overtime_threshold_hours=10; overtime_multiplier=1.5; pay_run_override_limit=50000.00                 | capture_retry_limit and pay_run_override_limit are placeholders to confirm                    |
+| bi_setting              | on_time_minutes=15                                                                                                                                                        | Industry D15 on-time limit                                                                    |
 
-## seed.ts on a fresh migrated database
+## seed.ts (development and CI only)
 
-| Target                  | Rows / keys per run                                                           | Repeatability                                     |
-| ----------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------- |
-| role                    | check-in, gate, baggage, admin                                                | Upsert; existing rows preserved                   |
-| airport                 | BKK, CNX, HKT; country th; timezone Asia/Bangkok                              | Upsert; existing rows preserved                   |
-| partner_airline         | PA (Partner Air), SC (Sky Connect)                                            | Upsert; existing rows preserved                   |
-| route                   | BKK→CNX, CNX→BKK, BKK→HKT, HKT→BKK                                            | Upsert by origin/destination                      |
-| partner_airline_route   | PA on BKK→CNX; PA and SC on CNX→BKK                                           | Three compound-key upserts                        |
-| airport_approval_policy | BKK: 00:00–05:00, 20 departures/hour, slots; CNX: 23:00–06:00, 8/hour, window | Two upserts; local curfew times                   |
-| user                    | 3 customer-type + 2 staff-type users                                          | New Faker rows every execution                    |
-| passenger / customer    | 3 each, linked to customer users                                              | New rows every execution                          |
-| staff                   | 2, random choice among the four roles                                         | New rows every execution                          |
-| refresh_token           | 10 generated token hashes                                                     | Two per generated user; not usable Clerk sessions |
+`seed.ts` was rewritten into a comprehensive demo dataset for every feature (F1–F17). Run it with `npm run db:seed` after migrations are applied.
 
-HKT intentionally has no approval policy, and its routes have no partner coverage. No flights, schedule approvals or approval offers are seeded. The network/role upserts use empty updates, preserving existing values; rerunning does not repair old country codes or replace edited policies. The full seed is not idempotent because identity/session fixtures accumulate.
+- **Designed to be rerunnable:** rows use deterministic UUIDs (`sid(prefix, n)`, a SHA-256-based helper), Faker is seeded with a fixed value (2026), and most writes are upserts. Some demo flows clear and rebuild their own rows on each run (for example `clearCheckIns` for the F6 demo flights). Rerun behavior was not executed for this review.
+- **Relative dates:** flights, bookings and events are placed relative to the current date, so the demo data stays current but differs between runs on different days.
+- **Imports backend module code:** screen catalogues (`F04_SCREENS`, `F06_SCREENS`, `F08_SCREENS` and so on), F6 demo data, the F8 crew-rostering demo seed and the F4 finance summary service come from `src/modules/`. Changes to those modules can break the seed.
 
-## Remaining bootstrap and F8 data
+| Area    | What seed.ts creates                                                                                                                                                                                                                                                                                                                                |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| F1      | 12 staff roles (check-in, gate, baggage, admin, cs-agent, cs-supervisor, security, loyalty-admin, ops, finance, cargo, crew), one core staff account per role, demo customers with passengers, and placeholder refresh-token hashes (not usable sessions)                                                                                           |
+| F15     | Screen catalogue and role permissions from each module's screen constants, plus sample audit-log entries                                                                                                                                                                                                                                            |
+| F2 / F9 | Nine airports (BKK, CNX, HKT, DMK, NRT, ICN, SIN, HKG, KIX), routes, airport fees, partner airlines, approval policies, `flight_setting.airline_code`, aircraft types with seat layouts, aircraft, operating days, maintenance, flight patterns, operational and generated upcoming flights, congestion windows, schedule conflicts and turnarounds |
+| F4      | `pricing_setting.base_currency=THB`, currency rates, fare classes (Y, Q, W, J, F), base fares, seat fees, taxes and fees, baggage rates, pricing rules, promo codes, sample quotes, payment schedules, expenses and finance monthly summaries                                                                                                       |
+| F6      | Gates at each airport, visa examples, `bag_tag_airline_number=999`, demo flights with check-ins, travel documents, bags, carry-on checks, boarding passes and gate events                                                                                                                                                                           |
+| F10     | A baggage desk per airport; lost-bag reports in several states, found bags, matches, location events, deliveries and costs (linked to F4 expenses)                                                                                                                                                                                                  |
+| F11     | Earn multipliers per fare class (Y 1, Q 0.5, W 1.25, J 1.5, F 2), members, award releases, ledger rows, benefit uses and insurance                                                                                                                                                                                                                  |
+| F5      | Crew pay rates per F8 role; vouchers, payments, attempts, refunds, receipts, finance postings, pay runs, payroll lines and payouts                                                                                                                                                                                                                  |
+| F12     | Products, menus, warehouses, suppliers, stock batches, catering orders, transfers, sales and customer orders                                                                                                                                                                                                                                        |
+| F3      | Multi-passenger bookings, segments, coupons, seat assignments, assistance requests and a completed booking change; a SAVE10 promo redemption                                                                                                                                                                                                        |
+| F7      | Watchlist entries and screening checks and reviews                                                                                                                                                                                                                                                                                                  |
+| F8      | Country languages and legality rules, crew, certifications, pairings, a draft roster run with an open rule break; links the seeded crew sign-in to a crew member                                                                                                                                                                                    |
+| F13     | Complaint cases of each type (including a duplicate), compensations, inbound events and notifications in sent, queued and failed states                                                                                                                                                                                                             |
+| F17     | Cargo bookings with valid Air Waybill numbers, shipment event chains, claims and notices                                                                                                                                                                                                                                                            |
+| F14     | ETL runs and a reporting copy of routes, flights, cabins and delay causes                                                                                                                                                                                                                                                                           |
+| F16     | Robot interaction sessions and questions                                                                                                                                                                                                                                                                                                            |
 
-No complete approved level1-seed.sql or equivalent reference bootstrap exists in this checkout. Screen catalogue/permissions, pricing_setting.base_currency, flight_setting.airline_code and an approved initial administrator setup still need agreement. Random staff fixtures are not a controlled initial administrator account.
+## Other seed scripts and the dev seed route
 
-F8 has committed tables and inserted default settings, but no country_language, country_legality_rule, crew, certification, pairing, roster, assignment or rule-break fixtures in seed.ts. Agree country/language mappings, active aircraft model values and test scenarios with owners before adding them. Do not document example crew identities or licences as production records.
+| Command (backend workspace)              | Source                                                                            | Purpose                                                                                                 |
+| ---------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `npm run db:seed:f12-booking -- <email>` | `src/db/seed-f12-booking.ts`                                                      | Gives one signed-in customer a confirmed return booking (FTEST2) to try F12 orders; run `db:seed` first |
+| `npm run db:seed:security`               | `src/modules/watchlist/seed.ts`                                                   | F7 watchlist / screening data (owned by the F7 module, outside this folder)                             |
+| `npm run db:seed:f03`                    | `src/modules/booking-pnr/testing/seed-f03.ts` and `assistance/seed-assistance.ts` | F3 booking and assistance test data (owned by the F3 module)                                            |
+| —                                        | `src/db/smoke-f12.ts`                                                             | End-to-end F12 API smoke test; it writes through the API and is not a seed                              |
 
-## F7 screening migration and fixtures
+`GET /api/dev/seed` runs `seed.ts` from a browser when `DEV_SEED_ENABLED` is on, and needs `?token=` when `DEV_SEED_TOKEN` is set. It answers 404 otherwise. It is off by default but allowed in production for demos, so turn it off again after use.
 
-The F7 Iteration-03 migration backfills existing screening identity snapshots and assigns revision 1 to existing reviews. These UPDATEs migrate existing records; they are not seed fixtures. seed.ts still inserts passenger/customer identity fixtures but no watchlist entries, screening checks or reviews. New screening fixtures must supply passenger snapshots, the conditional entry snapshot, simulation timestamps and an explicit positive review revision. No screening seed or migration was executed in this review.
+## Remaining bootstrap gaps
+
+- The demo seed is not an approved production bootstrap. Its staff accounts, customers and placeholder tokens are fixtures, not a controlled initial administrator setup.
+- Reference rows that exist only in seed.ts still need an owner decision before production: `flight_setting.airline_code`, `pricing_setting.base_currency`, `check_in_setting.bag_tag_airline_number`, gates, visa rules, station contacts, F11 earn rules and F5 crew pay rates. The airline number is shared by bag tags, F3 ticket numbers and F17 Air Waybills.
+- Several migration defaults are marked as placeholders to confirm (F12 cabin defaults, F5 capture retry and pay-run limits, F17 settings).
 
 ## Verification checklist
 
-- [x] Documented migration settings and current seed.ts targets/counts from source.
-- [ ] Confirm remaining bootstrap values and reference-data owners.
-- [ ] Verify migration/seed execution against a clean disposable PostgreSQL database.
-- [ ] Test reruns with existing edited network rows and required country-code normalization.
-- [ ] Verify F8 assignment/override/publication constraints and application behavior when implemented.
+- [x] Documented migration reference rows and current seed.ts coverage from source.
+- [ ] Confirm production values for seed-only reference data with owners.
+- [ ] Verify migration and seed execution against a clean disposable PostgreSQL database.
+- [ ] Verify seed reruns on a database that already has edited rows.
+- [ ] Confirm the dev seed route is disabled in every shared environment.
 
-Run the repository's npm run db:seed only in the intended environment after migration deployment; no seed command was executed during this update. Never include credentials or raw tokens in documentation.
+Run `npm run db:seed` only in the intended environment after migration deployment; no seed command was executed during this update. Never include credentials or raw tokens in documentation.
 
 ---
 
-[← Database documentation home](../docs.md) · [Seeds](./seed-data.md) · [Relationships & migrations](./relationships-and-migrations.md) · [Decisions & maintenance](./decisions-and-maintenance.md)
+[← Database documentation home](../docs.md) · [Seed data](./seed-data.md) · [Relationships & migrations](./relationships-and-migrations.md) · [Decisions & maintenance](./decisions-and-maintenance.md)

@@ -123,7 +123,7 @@ One screening comparison: a passenger against one watchlist entry, or a clean ru
 | `run_id`                   | `UUID`        | required                                                                       | Identifier of a single screening invocation or background job pass.               |
 | `passenger_id`             | `UUID`        | FK → `passenger(id)`; required                                                 | Related traveller identity identifier.                                            |
 | `flight_id`                | `UUID`        | cross-FK → `flight(id)`; required                                              | Related dated flight identifier; the queue sorts by its departure time.           |
-| `pnr_id`                   | `UUID`        | nullable                                                                       | Optional booking locator ID (F3b, no FK).                                         |
+| `pnr_id`                   | `UUID`        | nullable; cross-FK → `booking(id)`                                             | Optional Feature 3b booking this check belongs to.                                |
 | `trigger_point`            | `TEXT`        | required; Allowed: booking, check_in, new_entry, entry_change, identity_change | Event that triggered the check; `entry_change` is an edited or reactivated entry. |
 | `watchlist_entry_id`       | `UUID`        | FK → `watchlist_entry(id)`; nullable                                           | Identifier of the related watchlist entry.                                        |
 | `match_level`              | `TEXT`        | required; Allowed: none, weak, probable, strong                                | Matching strength: none, weak, probable, or strong.                               |
@@ -148,7 +148,7 @@ One screening comparison: a passenger against one watchlist entry, or a clean ru
 
 **Indexes:** `screening_check_once_uq` (unique; `(passenger_id, flight_id, watchlist_entry_id, trigger_point) WHERE watchlist_entry_id IS NOT NULL AND trigger_point IN ('booking', 'check_in', 'new_entry')`); `screening_check_flight_idx` (index; `(flight_id)`); `screening_check_passenger_idx` (index; `(passenger_id, occurred_at DESC)`); `screening_check_open_idx` (index; `(flight_id) WHERE outcome IN ('flagged', 'held')`).
 
-**Cross-feature linkage:** `flight_id` → `flight(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `flight_id` → `flight(id)`; `pnr_id` → `booking(id)` (`screening_check_pnr_fk`, added with Feature 3). Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-screening_review"></a>
 
@@ -181,7 +181,7 @@ Staff decision on a flagged or held screening check, with corrections kept as hi
 - `screening_check_open_idx` indexes flagged/held outcomes by flight_id. Queue selection must join F2 flight for current departure time and exclude checks with a review; no queue view or worker is implemented here.
 - `screening_review` has UNIQUE (screening_check_id, revision), with positive revision and no default. Existing reviews become revision 1. New revisions, selecting the latest decision and mapping concurrent revision conflicts remain application responsibilities.
 - Neither screening table has SQL UPDATE/DELETE/TRUNCATE protection. Append-only behavior requires the feature service; do not confuse it with F15 audit_log triggers.
-- F7 reuses shared F1 staff/user identity, F2 flights and the planned F3b booking reference. The migration does not add F3b/F13 services or screening fixtures to seed.ts.
+- F7 reuses shared F1 staff/user identity, F2 flights and the F3 booking: `screening_check.pnr_id` is now an FK to `booking(id)`, added with the F3 migration. F6 `check_in` mirrors on_hold/denied screening outcomes and finds F7 rows through `screening_run_id`; F13 sends `security_alert` messages. `seed.ts` now seeds watchlist entries, screening checks and reviews, and `npm run db:seed:security` adds module-owned screening data.
 
 ---
 

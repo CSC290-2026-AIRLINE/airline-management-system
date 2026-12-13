@@ -1,5 +1,7 @@
 # Database documentation verification — 28 Oct 2026
 
+> **Historical snapshot:** This review describes 28 Oct, before the Level 2 and Level 3 features. See [13 Dec verification](./REVIEW_NOTES_2026-12-13.md) for the current 172-table / 1,609-column schema.
+
 **Source:** fetched origin/dev at `46a7f55be46a2237545869cbec356cd61e5a31d6` (F7 Iteration-03, PR #25). See [current snapshot](./docs.md#current-schema-snapshot).
 
 ## Update scope
