@@ -281,6 +281,10 @@ describe('FixPublishService cover rules', () => {
     expect(judge(member()).allowed).toBe(true)
   })
 
+  it('allows a new captain created without a type rating, whatever type they are stored with', () => {
+    expect(judge(member({ fleet_aircraft_type: 'A333', crew_certification: [] })).allowed).toBe(true)
+  })
+
   it('refuses someone whose role is not the seat', () => {
     const result = judge(member({ role: 'cabin_crew' }))
 
