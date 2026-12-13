@@ -139,6 +139,10 @@ export class FlightReportService {
     return this.db
       .$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM aircraft WHERE id = ${flight.aircraft_id}::uuid FOR UPDATE`
+        // A concurrent submit for this flight may have committed while this one waited for the lock.
+        if (await tx.flight_report.findUnique({ where: { flight_id: flightId }, select: { id: true } })) {
+          throw new ApiErrorException('REPORT_ALREADY_SUBMITTED', 'This flight already has a submitted report.', 409)
+        }
         const aircraft_stock = await tx.aircraft_stock.findMany({
           orderBy: [{ stock_batch: { expires_at: 'asc' } }, { id: 'asc' }],
           where: { aircraft_id: flight.aircraft_id, quantity: { gt: 0 } },
