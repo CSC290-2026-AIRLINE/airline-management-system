@@ -1,6 +1,6 @@
 # Integration API for the IoT robot
 
-Two read-only lookups for the ESP32 bot (XiaoZhi): flights, and a boarding pass by the reference in its QR code. They use an API key instead of a user login. Nothing here changes any data: looking up a boarding pass does **not** count as boarding.
+Routes for the ESP32 bot (XiaoZhi). Two are read-only lookups: flights, and a boarding pass by the reference in its QR code. Three let the robot save each conversation it has, which staff read under Reports. All use an API key instead of a user login. The lookups change nothing: looking up a boarding pass does **not** count as boarding. The only thing the robot can write is its own conversation log.
 
 Base URL: `http://localhost:8080/api` locally, and the deployed backend's `/api` otherwise.
 
@@ -14,12 +14,12 @@ X-API-Key: <the key>
 ```
 
 - No `Authorization` header or login is needed or used.
-- The key opens these two routes only. It does nothing on any other endpoint.
+- The key opens these routes only. It does nothing on any other endpoint.
 - If the backend has no key configured, every request is refused with `401`.
 
 ## Limits
 
-Each client address may make **60 requests per minute** across both routes. Past that the answer is `429` with a `Retry-After` header (seconds). A request with a wrong key counts too.
+Each client address may make **60 requests per minute** across all routes. Past that the answer is `429` with a `Retry-After` header (seconds). A request with a wrong key counts too.
 
 ## Conventions
 
@@ -145,11 +145,38 @@ A cancelled pass is still answered with `200`, so the robot can tell the passeng
 
 ---
 
+## Saving a conversation
+
+The robot saves a conversation as it happens: open a session, add each question with the answer it gave, then end the session. Staff see these under Reports → Robot reports. Send `Content-Type: application/json` on the two that take a body.
+
+| Step | Request | Answer |
+|---|---|---|
+| 1. A passenger starts talking | `POST /api/integrations/sessions` (no body) | `201` `{ "id": "<uuid>", "started_at": "<UTC time>" }`. Keep the `id`. |
+| 2. After each answer | `POST /api/integrations/sessions/:id/questions` | `201` `{ "seq": 1 }`, the question's number in the session. |
+| 3. The conversation is over | `POST /api/integrations/sessions/:id/end` (no body) | `200` `{ "id": "<uuid>", "ended_at": "<UTC time>" }`. Sending it twice is fine and answers the same. |
+
+Body of step 2:
+
+```json
+{ "question": "Where is Gate A1?", "answer": "Follow the signs for Concourse A." }
+```
+
+- `question` is required, at most 500 characters. Spaces at the ends are dropped.
+- `answer` is optional, at most 2000 characters. Leave it out, or send `null` or blank, when the robot had no answer: staff see that question as **unanswered**.
+- A session that is never ended shows as "In progress" until it is. End it when the passenger walks away; if the robot loses power first, the session stays open.
+- Send the questions one after another. Two at the same moment can answer `409`; send that one again.
+- Nothing here can read, change or delete a saved question.
+
+---
+
+
 ## Errors
 
 | Code | When |
 |---|---|
 | `400` | Neither `flight_number` nor both `origin` and `destination`; a bad flight number, airport code or date; an unknown query parameter; a reference that is not 8 letters or digits. `message` says which. |
 | `401` | `X-API-Key` missing, empty, wrong or repeated; or no key is configured on the backend. |
-| `404` | `GET /boarding-passes/:reference` and no pass has that reference. |
+| `400` (saving) | `question` missing, blank or over 500 characters; `answer` over 2000; a field that is not `question` or `answer`. |
+| `404` | `GET /boarding-passes/:reference` and no pass has that reference; or a session `id` that does not exist. |
+| `409` | A question for a session that has ended (start a new one), or two questions saved at the same moment. |
 | `429` | More than 60 requests a minute. Wait `Retry-After` seconds. |
