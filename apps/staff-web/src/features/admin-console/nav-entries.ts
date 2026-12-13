@@ -12,6 +12,7 @@ import {
   LOYALTY_ITEMS,
   PAYMENTS_ITEMS,
   PRICING_ITEMS,
+  REPORTS_ITEM,
   type NavItem,
 } from './nav-items'
 import { BI_VIEWS } from '../bi-dashboards/bi-views'
@@ -57,6 +58,9 @@ const MENU_SCREENS: Record<string, string> = {
   '/payments/my-pay': 'f5.my_pay',
 }
 const screensOf = (to: string): readonly string[] | undefined => (MENU_SCREENS[to] ? [MENU_SCREENS[to]] : undefined)
+
+/** Feature 16's robot reports page; the backend registers the code (`robot-reports.screens.ts`) and guards `/api/reports/*` with it. */
+const ROBOT_REPORTS_SCREENS = ['f16.reports']
 
 /** The four complaint pages share one screen. */
 const COMPLAINTS_SCREEN = 'f13.service_compensation'
@@ -172,6 +176,7 @@ export function buildNavEntries(): NavEntry[] {
     ),
     ...GROUPS.flatMap((g) => fromNavItems(g.label, g.items)),
     ...fromNavItems('Reports', [BI_ITEM], () => BI_SCREENS),
+    ...fromNavItems('Reports', [REPORTS_ITEM], () => ROBOT_REPORTS_SCREENS),
   ]
 }
 
