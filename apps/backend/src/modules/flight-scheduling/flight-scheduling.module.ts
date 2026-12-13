@@ -18,9 +18,6 @@ import { TimetableController } from './timetable.controller'
 import { TimetableService } from './timetable.service'
 import { AIRCRAFT_DIRECTORY, DbAircraftDirectory } from './operations/aircraft-directory'
 import { AircraftController } from './operations/aircraft.controller'
-import { AircraftRequestController } from './operations/aircraft-request.controller'
-import { AircraftRequestService } from './operations/aircraft-request.service'
-import { AIRCRAFT_REQUESTS, DbAircraftRequestStore } from './operations/aircraft-requests'
 import { AircraftFeasibilityService } from './operations/aircraft-feasibility.service'
 import { ApprovalController } from './operations/approval.controller'
 import { ApprovalService } from './operations/approval.service'
@@ -55,7 +52,6 @@ import { StaffActorService } from './operations/staff-actor.service'
     ApprovalPolicyController,
     ApprovalController,
     AircraftController,
-    AircraftRequestController,
   ],
   providers: [
     FlightSchedulingService,
@@ -75,8 +71,6 @@ import { StaffActorService } from './operations/staff-actor.service'
     { provide: FLIGHT_CLOCK, useClass: InterimMachineClock },
     { provide: AUDIT_SINK, useClass: AuditServiceSink },
     { provide: SCHEDULE_APPROVALS, useClass: DbScheduleApprovals },
-    { provide: AIRCRAFT_REQUESTS, useClass: DbAircraftRequestStore },
-    AircraftRequestService,
     FlightEventWriter,
     FlightEventBus,
     FlightEventPublisher,

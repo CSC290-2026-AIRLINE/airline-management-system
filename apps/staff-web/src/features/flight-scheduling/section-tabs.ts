@@ -2,5 +2,5 @@
 export const SECTION_TABS = {
   airports: ['fees', 'policy'],
   routes: ['patterns'],
-  board: ['approvals', 'conflicts', 'disruptions', 'settings', 'console', 'aircraft-requests'],
+  board: ['approvals', 'conflicts', 'disruptions', 'settings', 'console'],
 } as const

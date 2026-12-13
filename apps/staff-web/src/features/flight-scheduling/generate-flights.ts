@@ -38,7 +38,7 @@ export interface GateCheckResult {
   flight_number: string
   status: number
   feasible?: boolean
-  violations?: { kind?: string; detail: string }[]
+  violations?: { detail: string }[]
   pending?: string[]
   error?: unknown
 }

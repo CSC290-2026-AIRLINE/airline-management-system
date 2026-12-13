@@ -5,7 +5,6 @@ import { assertFlightNumber } from '../flight-number'
 import { formatLocal } from '../local-time'
 import { prismaCode } from '../pagination'
 import { AircraftFeasibilityService, assertGatesPass } from './aircraft-feasibility.service'
-import { AIRCRAFT_REQUESTS, type AircraftRequestStore } from './aircraft-requests'
 import { FlightEventPublisher } from './flight-event-bus'
 import { FlightEventWriter, lockAircraft } from './flight-event-writer'
 import { buildFlightEvent } from './flight-events'
@@ -25,7 +24,6 @@ export class FlightConfirmService {
     private readonly writer: FlightEventWriter,
     private readonly publisher: FlightEventPublisher,
     @Inject(SCHEDULE_APPROVALS) private readonly approvals: ScheduleApprovals,
-    @Inject(AIRCRAFT_REQUESTS) private readonly requests: AircraftRequestStore,
   ) {}
 
   /**
@@ -130,7 +128,6 @@ export class FlightConfirmService {
           },
         })
         await this.approvals.markConsumed(tx, input.approval_id, flight.id)
-        await this.requests.consume(flight, actorId, new Date(), tx)
         const event = buildFlightEvent({
           type: 'created',
           depAt: input.scheduled_dep_at,

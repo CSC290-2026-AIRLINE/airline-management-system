@@ -3,7 +3,6 @@ import type { DbService } from '@backend/db/db.service'
 import type { PrismaClient } from '@backend/db/generated/prisma/client'
 import { DbAircraftDirectory } from './aircraft-directory'
 import { AircraftFeasibilityService } from './aircraft-feasibility.service'
-import { DbAircraftRequestStore } from './aircraft-requests'
 import { ApprovalService } from './approval.service'
 import { FlightConfirmService } from './flight-confirm.service'
 import { CascadeDetector } from './cascade-detector'
@@ -104,7 +103,6 @@ suite('schedule approvals and confirm against Postgres', () => {
       new FlightEventWriter(clock),
       new FlightEventPublisher(db, new FlightEventBus(), clock),
       new DbScheduleApprovals(),
-      new DbAircraftRequestStore(db),
     )
     gates = new GateCheckService(db, new AircraftFeasibilityService(db, new DbAircraftDirectory(db)))
     const feasibility = new AircraftFeasibilityService(db, new DbAircraftDirectory(db))
