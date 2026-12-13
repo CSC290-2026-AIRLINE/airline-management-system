@@ -26,10 +26,17 @@ describe('aircraft requests', () => {
     assert.deepEqual(aircraftGateReasons([{ kind: 'range_exceeded', detail: 'too far' }]), ['too far'])
   })
 
-  it('treats only a pending or offered request as already sent', () => {
+  it('treats a pending, offered or accepted new-flight request as already sent', () => {
     assert.ok(openRequestOf([{ ...request, status: 'pending' }]))
     assert.ok(openRequestOf([{ ...request, status: 'offered' }]))
-    assert.equal(openRequestOf([request, { ...request, status: 'rejected' }]), undefined)
+    assert.ok(openRequestOf([request]))
+    assert.equal(
+      openRequestOf([
+        { ...request, purpose: 'replacement' },
+        { ...request, status: 'rejected' },
+      ]),
+      undefined,
+    )
   })
 
   it('never replaces an aircraft staff already chose', () => {

@@ -15,7 +15,7 @@ interface Props {
   reasons: string[]
 }
 
-// The "Request aircraft" button and its dialog. It is disabled while the flight already has an open request. `body` is the flight (a flight_id, or a new flight's data); `reasons` are the failed gates.
+// The "Request aircraft" button and its dialog. It is disabled while another request blocks a new one. `body` is the flight (a flight_id, or a new flight's data); `reasons` are the failed gates.
 export function RequestAircraft({ title, flightNumber, serviceDate, body, reasons }: Props) {
   const { fetchWithAuth } = useAppAuth()
   const [open, setOpen] = useState(false)
@@ -50,11 +50,13 @@ export function RequestAircraft({ title, flightNumber, serviceDate, body, reason
   return (
     <>
       <Button type="button" variant="outline" size="sm" disabled={requests.loading || !!sent} onClick={() => setOpen(true)}>
-        {sent ? 'Request sent' : 'Request aircraft'}
+        {sent ? (sent.status === 'accepted' ? 'Request accepted' : 'Request sent') : 'Request aircraft'}
       </Button>
       {sent && (
         <div className="fs-sub">
-          {sent.status === 'offered' ? 'An aircraft is offered.' : 'Waiting for an answer.'} See Aircraft requests.
+          {sent.status === 'accepted'
+            ? 'Accepted. Continue or cancel it in Aircraft requests.'
+            : `${sent.status === 'offered' ? 'An aircraft is offered.' : 'Waiting for an answer.'} See Aircraft requests.`}
         </div>
       )}
       <Dialog open={open} onOpenChange={setOpen}>

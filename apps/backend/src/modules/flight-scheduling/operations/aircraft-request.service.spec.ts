@@ -71,7 +71,12 @@ describe('AircraftRequestService', () => {
   let current = flight()
   const db = {
     $transaction: jest.fn((fn: (tx: object) => unknown) => fn({})),
-    flight: { findUnique: jest.fn(() => Promise.resolve(current)), findMany: jest.fn(() => Promise.resolve([current])), count: jest.fn() },
+    flight: {
+      findUnique: jest.fn(() => Promise.resolve(current)),
+      findMany: jest.fn(() => Promise.resolve([current])),
+      findFirst: jest.fn(),
+      count: jest.fn(),
+    },
     flight_setting: { findUnique: jest.fn(() => Promise.resolve(null)) },
     route: {
       findUnique: jest.fn(() =>
@@ -92,6 +97,7 @@ describe('AircraftRequestService', () => {
     jest.clearAllMocks()
     current = flight()
     db.flight.count.mockResolvedValue(0)
+    db.flight.findFirst.mockResolvedValue(null)
     clock.now.mockReturnValue(NOW)
     feasibility.checkAircraftFeasibility.mockResolvedValue({ status: 'feasible', violations: [], pending: [] })
     store = new MemoryStore()
@@ -108,11 +114,23 @@ describe('AircraftRequestService', () => {
   })
 
   it('stores a stale request as expired before creating the next one', async () => {
-    await request()
-    clock.now.mockReturnValue(new Date('2026-12-11T00:00:00Z'))
-    current = flight({ dep_at: new Date('2026-12-12T03:00:00Z') })
-    store.rows[0].purpose = 'new_flight' // its own snapshot time has passed
-    await request()
+    await newFlight()
+    clock.now.mockReturnValue(new Date('2026-12-10T05:00:00Z'))
+    await expect(
+      service.create(
+        {
+          new_flight: {
+            route_id: 'r',
+            flight_number: 'XX901',
+            service_date: flight().service_date,
+            dep_at: new Date('2026-12-10T10:00:00Z'),
+            arr_at: new Date('2026-12-10T11:15:00Z'),
+          },
+          reason: [],
+        },
+        STAFF,
+      ),
+    ).resolves.toMatchObject({ status: 'pending' })
     expect(store.rows.map((r) => r.status)).toEqual(['expired', 'pending'])
   })
 
@@ -207,6 +225,30 @@ describe('AircraftRequestService', () => {
     await expect(newFlight()).rejects.toThrow('cancel it first')
     await service.cancel(id, STAFF)
     await expect(newFlight()).resolves.toMatchObject({ status: 'pending' })
+  })
+
+  it.each(['pending', 'accepted'])('closes the %s new-flight request whose flight was saved some other way', async (stored) => {
+    const { id } = await newFlight()
+    if (stored === 'accepted') {
+      await offer(id)
+      await service.accept(id, STAFF)
+    }
+    // A seed or test tool saved the flight, so consume() never ran.
+    current = flight({ flight_number: 'XX901' })
+    db.flight.findFirst.mockResolvedValue(current)
+    await expect(service.get(id)).resolves.toMatchObject({ status: 'cancelled', dep_at: DEP })
+    await expect(request()).resolves.toMatchObject({ purpose: 'replacement', status: 'pending' })
+    expect(store.rows.map((r) => r.status)).toEqual(['cancelled', 'pending'])
+  })
+
+  it.each(['expired', 'cancelled'] as const)('reads accepted rows too when listing %s', async (status) => {
+    const findMany = jest.fn(() => Promise.resolve([]))
+    await new DbAircraftRequestStore({ aircraft_request: { findMany } } as never).list({ status, take: 1 })
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: { in: [status, 'pending', 'offered', 'accepted'] } }) as object,
+      }),
+    )
   })
 
   it('looks for accepted new-flight requests as well as open ones', async () => {

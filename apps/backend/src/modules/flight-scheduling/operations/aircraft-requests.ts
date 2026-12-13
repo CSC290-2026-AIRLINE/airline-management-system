@@ -95,13 +95,8 @@ export class DbAircraftRequestStore implements AircraftRequestStore {
   }
 
   async list({ status, flight_number, service_date, cursor, take }: RequestFilter) {
-    // A stored pending or offered row may be shown as expired or cancelled, and an accepted one as expired, so those filters read them too.
-    const stored =
-      status === 'expired'
-        ? { in: [status, ...OPEN_STATUSES, 'accepted'] }
-        : status === 'cancelled'
-          ? { in: [status, ...OPEN_STATUSES] }
-          : status
+    // A stored pending, offered or accepted row may be shown as expired or cancelled, so those filters read them too.
+    const stored = status === 'expired' || status === 'cancelled' ? { in: [status, ...OPEN_STATUSES, 'accepted'] } : status
     return (await this.db.aircraft_request.findMany({
       where: { status: stored, flight_number, service_date },
       orderBy: [{ requested_at: 'desc' }, { id: 'desc' }],

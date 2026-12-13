@@ -48,15 +48,17 @@ const isOpen = (status: RequestStatus) => (OPEN_STATUSES as readonly string[]).i
  * The status a request has now. Nothing runs on a schedule: an open request is cancelled once its flight is cancelled or got
  * another aircraft some other way, and expired once the departure time has passed. A replacement follows the flight's current
  * times, so a retimed flight stays open and is checked again when the offer is accepted. An accepted new-flight request is still
- * waiting for its flight to be confirmed, so it expires too.
+ * waiting for its flight to be confirmed, so it expires too, and it is cancelled like an open one if the flight got saved without it.
  */
 export function effectiveStatus(row: AircraftRequestRow, flight: CurrentFlight | null, now: Date): RequestStatus {
-  if (row.status === 'accepted' && row.purpose === 'new_flight') return row.dep_at <= now ? 'expired' : row.status
-  if (!isOpen(row.status)) return row.status
+  const awaitingConfirm = row.status === 'accepted' && row.purpose === 'new_flight'
+  if (!isOpen(row.status) && !awaitingConfirm) return row.status
   if (row.purpose === 'replacement') {
     if (!flight || flight.status === 'cancelled' || flight.aircraft_id !== row.flight_aircraft_id) return 'cancelled'
     return flight.dep_at <= now ? 'expired' : row.status
   }
+  // Confirm closes the request itself, so this flight came from a seed or test tool.
+  if (flight) return 'cancelled'
   return row.dep_at <= now ? 'expired' : row.status
 }
 
@@ -195,18 +197,25 @@ export class AircraftRequestService {
       throw new ConflictException('The request was changed by someone else; reload and try again')
   }
 
-  private flightOf(row: AircraftRequestRow) {
-    return row.flight_id ? this.db.flight.findUnique({ where: { id: row.flight_id }, select: FLIGHT_SELECT }) : Promise.resolve(null)
+  // A replacement's flight, or the one a new-flight request's number and date already belong to.
+  private flightOf({ flight_id, flight_number, service_date }: AircraftRequestRow) {
+    return flight_id
+      ? this.db.flight.findUnique({ where: { id: flight_id }, select: FLIGHT_SELECT })
+      : this.db.flight.findFirst({ where: { flight_number, service_date }, select: FLIGHT_SELECT })
   }
 
   // A replacement shows the flight's current times, not the ones it had when it was requested.
   private async present(rows: AircraftRequestRow[]) {
-    const ids = rows.map((r) => r.flight_id).filter((id): id is string => id !== null)
-    const flights = ids.length ? await this.db.flight.findMany({ where: { id: { in: ids } }, select: FLIGHT_SELECT }) : []
+    const where = rows.map(({ flight_id, flight_number, service_date }) =>
+      flight_id ? { id: flight_id } : { flight_number, service_date },
+    )
+    const flights = where.length ? await this.db.flight.findMany({ where: { OR: where }, select: FLIGHT_SELECT }) : []
     const byId = new Map(flights.map((f) => [f.id, f]))
+    const numberAndDate = (f: { flight_number: string; service_date: Date }) => `${f.flight_number} ${f.service_date.toISOString()}`
+    const byNumber = new Map(flights.map((f) => [numberAndDate(f), f]))
     return rows.map((row) => {
-      const flight = row.flight_id ? (byId.get(row.flight_id) ?? null) : null
-      const times = flight ? { dep_at: flight.dep_at, arr_at: flight.arr_at } : {}
+      const flight = (row.flight_id ? byId.get(row.flight_id) : byNumber.get(numberAndDate(row))) ?? null
+      const times = row.flight_id && flight ? { dep_at: flight.dep_at, arr_at: flight.arr_at } : {}
       return { ...row, ...times, status: effectiveStatus(row, flight, this.clock.now()) }
     })
   }
