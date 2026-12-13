@@ -14,6 +14,7 @@ The schema grew from 84 tables / 772 columns to **172 tables / 1,609 columns** t
 - **F12:** `cabin_setting.snacks_complimentary`, `product_premium_meal_only_check`, and enforced FKs from orders, order lines and sales to F3 and F5.
 - **F8 / F15:** integration and seed statements updated; F15 notes the new audit_log FKs and seeded screen catalogue.
 - **Shared guides:** all "Part 9" cross-FK references now say Part 18. The relationships guide gains a maintenance-lock section and the full migration history with data-preservation notes. The seed guide covers every migration reference row and the rewritten `seed.ts`, the extra seed scripts and the dev seed route.
+- **Review correction:** Part 18 holds only the optional and later-added cross-feature FKs. 93 other cross-feature FKs are declared inline in Parts 1–17 (mostly `staff`, `"user"`, `customer` and `passenger`, plus F13 → F12 `product`, F10 → F4 `expense` and F5 → F8 `crew`/`pairing`) and survive removing Part 18. The relationships guide now lists them, and `booking_change.requested_by_user_id` and `refund.requested_by_user_id` are documented as FKs to `"user"(id)`.
 
 ## Verification and limits
 

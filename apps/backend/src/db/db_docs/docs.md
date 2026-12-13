@@ -10,7 +10,7 @@
 
 **Verified:** 13 Dec 2026 against `dev` commit `3f4a6844d2cca4aac910fbced57c2f1fcd7e383a`.
 
-**Inventory:** 172 SQL tables / 1,609 columns, 172 Prisma models and 217 explicitly named indexes. `schema.sql` now has 18 parts; cross-feature FKs are in **Part 18**.
+**Inventory:** 172 SQL tables / 1,609 columns, 172 Prisma models and 217 explicitly named indexes. `schema.sql` now has 18 parts; optional and later-added cross-feature FKs are in **Part 18**, and the rest are declared inline in the feature parts (see [inline cross-feature FKs](docs/relationships-and-migrations.md#inline-cross-feature-fks)).
 
 **Latest migration:** `20261213120000_feature2_aircraft_request_closing` (23 migrations in total).
 
@@ -69,7 +69,7 @@ All paths below are relative to `apps/backend/src/db/`.
 
 ## Reading and integration notes
 
-- PK = primary key; FK = SQL-enforced foreign key; cross-FK = a cross-feature FK declared in `schema.sql` **Part 18**. The original Level 1 migration used Part 8 for that section, and the 28 Oct consolidation used Part 9.
+- PK = primary key; FK = SQL-enforced foreign key; cross-FK = a cross-feature FK declared in `schema.sql` **Part 18**; inline cross-feature FKs are shown as plain FK in the column tables. The original Level 1 migration used Part 8 for that section, and the 28 Oct consolidation used Part 9.
 - Required means SQL NOT NULL, primary key or generated identity; nullable means SQL permits NULL, possibly subject to conditional CHECKs.
 - Uniqueness can be compound, partial, expression-based or `NULLS NOT DISTINCT`; read each index definition. Several features add `UNIQUE (id, other_column)` keys only so another table can prove membership through a composite FK.
 - `created_at` / `updated_at` use real time; business timestamps have no default and come from the application simulation clock. Nothing updates `updated_at` automatically (no trigger, no `@updatedAt`), so the backend sets it on every update.

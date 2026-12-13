@@ -255,7 +255,7 @@ A stretch-goal booking change, linking the old and new segments.
 | `fare_difference`      | `NUMERIC(12, 2)` | required                                                            | Fare difference (negative means a refund is due).     |
 | `change_fee`           | `NUMERIC(12, 2)` | required; default `0`; CHECK `change_fee >= 0`                      | Fee charged for the change.                           |
 | `status`               | `TEXT`           | required; default `'pending'`; Allowed: pending, completed, expired | Current lifecycle status.                             |
-| `requested_by_user_id` | `UUID`           | required                                                            | User who requested the change.                        |
+| `requested_by_user_id` | `UUID`           | FK → `user(id)`; required                                           | User who requested the change.                        |
 | `requested_at`         | `TIMESTAMPTZ`    | required                                                            | Time it was requested.                                |
 | `completed_at`         | `TIMESTAMPTZ`    | nullable                                                            | Time it was completed.                                |
 | `created_at`           | `TIMESTAMPTZ`    | required; default `now()`                                           | Actual database creation timestamp.                   |
