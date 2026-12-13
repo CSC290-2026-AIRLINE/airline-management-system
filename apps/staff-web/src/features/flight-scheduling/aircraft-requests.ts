@@ -42,3 +42,19 @@ export function acceptedFor(
       Date.parse(r.arr_at) === Date.parse(flight.arrAt),
   )
 }
+
+/**
+ * The previewed rows an accepted request fills. A row that already holds an aircraft is left alone: staff chose it while the requests
+ * were loading.
+ */
+export function fillable<T extends Parameters<typeof acceptedFor>[1] & { key: string; skipped: boolean; aircraft: string }>(
+  previewed: T[],
+  current: { key: string; aircraft: string }[],
+  requests: AircraftRequestRow[],
+) {
+  return previewed.flatMap((r) => {
+    const taken = r.skipped || current.some((c) => c.key === r.key && c.aircraft)
+    const found = taken ? undefined : acceptedFor(requests, r)
+    return found?.offered_aircraft_id ? [{ ...r, aircraft: found.offered_aircraft_id }] : []
+  })
+}

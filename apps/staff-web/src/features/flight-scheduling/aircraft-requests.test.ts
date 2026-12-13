@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { type AircraftRequestRow, acceptedFor, aircraftGateReasons, openRequestOf } from './aircraft-requests.ts'
+import { type AircraftRequestRow, acceptedFor, aircraftGateReasons, fillable, openRequestOf } from './aircraft-requests.ts'
 
 const request = {
   purpose: 'new_flight',
@@ -23,6 +23,13 @@ describe('aircraft requests', () => {
     assert.ok(openRequestOf([{ ...request, status: 'pending' }]))
     assert.ok(openRequestOf([{ ...request, status: 'offered' }]))
     assert.equal(openRequestOf([request, { ...request, status: 'rejected' }]), undefined)
+  })
+
+  it('never replaces an aircraft staff already chose', () => {
+    const row = { ...flight, key: 'XX101-2026-12-10', skipped: false, aircraft: '' }
+    const accepted = [{ ...request, offered_aircraft_id: 'offered' }]
+    assert.equal(fillable([row], [row], accepted)[0].aircraft, 'offered')
+    assert.deepEqual(fillable([row], [{ key: row.key, aircraft: 'by-hand' }], accepted), [])
   })
 
   it('matches an accepted request only while route and times are unchanged', () => {

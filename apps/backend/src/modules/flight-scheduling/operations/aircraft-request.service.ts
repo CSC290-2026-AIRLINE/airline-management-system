@@ -47,9 +47,11 @@ const isOpen = (status: RequestStatus) => (OPEN_STATUSES as readonly string[]).i
 /**
  * The status a request has now. Nothing runs on a schedule: an open request is cancelled once its flight is cancelled or got
  * another aircraft some other way, and expired once the departure time has passed. A replacement follows the flight's current
- * times, so a retimed flight stays open and is checked again when the offer is accepted.
+ * times, so a retimed flight stays open and is checked again when the offer is accepted. An accepted new-flight request is still
+ * waiting for its flight to be confirmed, so it expires too.
  */
 export function effectiveStatus(row: AircraftRequestRow, flight: CurrentFlight | null, now: Date): RequestStatus {
+  if (row.status === 'accepted' && row.purpose === 'new_flight') return row.dep_at <= now ? 'expired' : row.status
   if (!isOpen(row.status)) return row.status
   if (row.purpose === 'replacement') {
     if (!flight || flight.status === 'cancelled' || flight.aircraft_id !== row.flight_aircraft_id) return 'cancelled'
@@ -160,7 +162,10 @@ export class AircraftRequestService {
   }
 
   async cancel(id: string, actorId: string) {
-    await this.change(await this.openRequest(id, OPEN_STATUSES), { status: 'cancelled', ...this.closed(actorId) })
+    const row = await this.openRequest(id, [...OPEN_STATUSES, 'accepted'])
+    // An accepted replacement has already changed the flight's aircraft; an accepted new flight is not saved yet.
+    if (row.status === 'accepted' && row.purpose !== 'new_flight') throw new ConflictException('The request is accepted')
+    await this.change(row, { status: 'cancelled', ...this.closed(actorId) })
     return this.get(id)
   }
 

@@ -76,7 +76,10 @@ export interface AircraftRequestStore {
   create(data: NewAircraftRequest, tx: Tx): Promise<AircraftRequestRow>
   /** Changes the row only while it still has status `from`; false when someone else changed it first. */
   update(id: string, from: RequestStatus, data: Partial<AircraftRequestRow>, tx?: Tx): Promise<boolean>
-  /** Closes the accepted new-flight requests of a flight that was just confirmed, whichever aircraft it got. */
+  /**
+   * Closes the new-flight requests of a flight that was just confirmed, whichever aircraft it got: an accepted one is consumed, one
+   * still pending or offered is cancelled.
+   */
   consume(flight: ConsumingFlight, actorId: string, at: Date, tx: Tx): Promise<void>
 }
 
@@ -89,8 +92,13 @@ export class DbAircraftRequestStore implements AircraftRequestStore {
   }
 
   async list({ status, flight_number, service_date, cursor, take }: RequestFilter) {
-    // A stored pending or offered row may be shown as expired or cancelled, so those two filters also read open rows.
-    const stored = status === 'expired' || status === 'cancelled' ? { in: [status, ...OPEN_STATUSES] } : status
+    // A stored pending or offered row may be shown as expired or cancelled, and an accepted one as expired, so those filters read them too.
+    const stored =
+      status === 'expired'
+        ? { in: [status, ...OPEN_STATUSES, 'accepted'] }
+        : status === 'cancelled'
+          ? { in: [status, ...OPEN_STATUSES] }
+          : status
     return (await this.db.aircraft_request.findMany({
       where: { status: stored, flight_number, service_date },
       orderBy: [{ requested_at: 'desc' }, { id: 'desc' }],
@@ -114,9 +122,16 @@ export class DbAircraftRequestStore implements AircraftRequestStore {
   }
 
   async consume({ id, flight_number, service_date }: ConsumingFlight, actorId: string, at: Date, tx: Tx) {
+    const ofFlight = { flight_number, service_date, purpose: 'new_flight' }
+    const closed = { closed_by: actorId, closed_at: at, updated_at: at }
     await tx.aircraft_request.updateMany({
-      where: { flight_number, service_date, purpose: 'new_flight', status: 'accepted' },
-      data: { status: 'consumed', resulting_flight_id: id, closed_by: actorId, closed_at: at, updated_at: at },
+      where: { ...ofFlight, status: 'accepted' },
+      data: { status: 'consumed', resulting_flight_id: id, ...closed },
+    })
+    // Still unanswered: the flight got its aircraft without them, and an open row would block the next request for this flight.
+    await tx.aircraft_request.updateMany({
+      where: { ...ofFlight, status: { in: [...OPEN_STATUSES] } },
+      data: { status: 'cancelled', ...closed },
     })
   }
 }

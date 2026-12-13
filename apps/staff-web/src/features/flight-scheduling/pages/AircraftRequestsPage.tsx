@@ -79,7 +79,7 @@ export function AircraftRequestsPage() {
       <ListState
         loading={list.loading}
         error={list.error}
-        empty={list.rows.length === 0}
+        empty={list.rows.length === 0 && !list.hasMore}
         noun="aircraft requests"
         emptyText="No requests match this filter."
       />
@@ -132,7 +132,7 @@ export function AircraftRequestsPage() {
                           Accept
                         </Button>
                       )}
-                      {(r.status === 'pending' || r.status === 'offered') && (
+                      {(r.status === 'pending' || r.status === 'offered' || (r.status === 'accepted' && r.purpose === 'new_flight')) && (
                         <Button
                           type="button"
                           size="sm"
@@ -150,6 +150,12 @@ export function AircraftRequestsPage() {
             </TableBody>
           </Table>
         </TableWrap>
+      )}
+
+      {list.hasMore && (
+        <Button type="button" variant="outline" className="mt-4" onClick={() => void list.loadMore()} disabled={list.loadingMore}>
+          {list.loadingMore ? 'Loading…' : 'Load more'}
+        </Button>
       )}
 
       {answering && (

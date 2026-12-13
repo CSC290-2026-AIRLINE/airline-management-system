@@ -9,6 +9,7 @@ import { StaffGuard } from './staff.guard'
 
 // Schedulers and fleet controllers are both staff; roles are not enforced in this repo yet, so there is no further check.
 @UseFilters(FlightErrorFilter)
+@UseGuards(StaffGuard)
 @Controller('flight-scheduling/aircraft-requests')
 export class AircraftRequestController {
   constructor(
@@ -27,7 +28,6 @@ export class AircraftRequestController {
   }
 
   @Post()
-  @UseGuards(StaffGuard)
   @HttpCode(201)
   async create(@Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
     const input = parseAircraftRequestBody(body)
@@ -35,7 +35,6 @@ export class AircraftRequestController {
   }
 
   @Post(':id/respond')
-  @UseGuards(StaffGuard)
   @HttpCode(200)
   async respond(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
     const input = parseAircraftResponseBody(body)
@@ -43,14 +42,12 @@ export class AircraftRequestController {
   }
 
   @Post(':id/accept')
-  @UseGuards(StaffGuard)
   @HttpCode(200)
   async accept(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.requests.accept(id, await this.actors.staffIdFor(user))
   }
 
   @Post(':id/cancel')
-  @UseGuards(StaffGuard)
   @HttpCode(200)
   async cancel(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.requests.cancel(id, await this.actors.staffIdFor(user))

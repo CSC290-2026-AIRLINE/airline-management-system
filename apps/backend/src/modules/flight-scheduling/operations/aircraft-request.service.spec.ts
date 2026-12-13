@@ -1,7 +1,9 @@
 import { ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { parseAircraftRequestBody, parseAircraftResponseBody } from '../dto/aircraft-request.dto'
+import { AircraftRequestController } from './aircraft-request.controller'
 import { AircraftRequestService } from './aircraft-request.service'
-import { type AircraftRequestRow, type AircraftRequestStore } from './aircraft-requests'
+import { type AircraftRequestRow, type AircraftRequestStore, DbAircraftRequestStore } from './aircraft-requests'
+import { StaffGuard } from './staff.guard'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 jest.mock('../settings.service', () => ({ SettingsService: class {} }))
@@ -171,6 +173,41 @@ describe('AircraftRequestService', () => {
   it('records who cancelled and when', async () => {
     const { id } = await request()
     await expect(service.cancel(id, STAFF)).resolves.toMatchObject({ status: 'cancelled', closed_by: STAFF, closed_at: NOW })
+  })
+
+  it('lets an accepted new-flight request be cancelled, but not an accepted replacement', async () => {
+    const added = await newFlight()
+    await offer(added.id)
+    await service.accept(added.id, STAFF)
+    await expect(service.cancel(added.id, STAFF)).resolves.toMatchObject({ status: 'cancelled', closed_by: STAFF })
+
+    const swapped = await request()
+    await offer(swapped.id)
+    await service.accept(swapped.id, STAFF)
+    await expect(service.cancel(swapped.id, STAFF)).rejects.toThrow(ConflictException)
+  })
+
+  it('expires an accepted new-flight request once its departure has passed', async () => {
+    const { id } = await newFlight()
+    await offer(id)
+    await service.accept(id, STAFF)
+    clock.now.mockReturnValue(new Date('2026-12-11T00:00:00Z'))
+    await expect(service.get(id)).resolves.toMatchObject({ status: 'expired' })
+  })
+
+  it('closes unanswered requests too when the flight is confirmed', async () => {
+    const tx = { aircraft_request: { updateMany: jest.fn() } }
+    const flown = { id: FLIGHT, flight_number: 'XX901', service_date: flight().service_date }
+    await new DbAircraftRequestStore({} as never).consume(flown, STAFF, NOW, tx as never)
+    const changes = tx.aircraft_request.updateMany.mock.calls.map(([c]) => [c.where.status, c.data.status])
+    expect(changes).toEqual([
+      ['accepted', 'consumed'],
+      [{ in: ['pending', 'offered'] }, 'cancelled'],
+    ])
+  })
+
+  it('lets only staff read or change requests', () => {
+    expect(Reflect.getMetadata('__guards__', AircraftRequestController)).toEqual([StaffGuard])
   })
 
   it('requires an aircraft to offer and a note to reject', () => {

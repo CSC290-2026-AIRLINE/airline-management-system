@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { Callout } from '../components/Callout'
 import { FormField } from '../components/FormField'
@@ -33,7 +33,7 @@ import { useNotice } from '../hooks/useNotice'
 import { useResource } from '../hooks/useResource'
 import { BASE, errorMessage, usePagedList } from '../hooks/usePagedList'
 import { CONNECTED } from '../connected'
-import { type AircraftRequestRow, acceptedFor, aircraftGateReasons } from '../aircraft-requests'
+import { type AircraftRequestRow, aircraftGateReasons, fillable } from '../aircraft-requests'
 import { RequestAircraft } from '../components/RequestAircraft'
 import type { AirportRow, Approval, ApprovalRow, RouteRow, TimetableRow } from '../types'
 import '../flight-scheduling.css'
@@ -122,6 +122,11 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [previews, setPreviews] = useState<Preview[] | null>(null)
   const [rows, setRows] = useState<Row[]>([])
+  // The rows as they are now, for work that finishes after the user has had a chance to change them.
+  const rowsRef = useRef(rows)
+  useEffect(() => {
+    rowsRef.current = rows
+  }, [rows])
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [assigning, setAssigning] = useState(false)
   const [assignTo, setAssignTo] = useState('')
@@ -252,13 +257,10 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
     } catch (e) {
       return say(e instanceof Error ? e.message : String(e))
     }
-    const filled = previewed.flatMap((r) => {
-      const found = r.skipped ? undefined : acceptedFor(data, r)
-      return found?.offered_aircraft_id ? [{ ...r, aircraft: found.offered_aircraft_id }] : []
-    })
+    const filled = fillable(previewed, rowsRef.current, data)
     if (filled.length === 0) return
     const byKey = new Map(filled.map((r) => [r.key, r.aircraft]))
-    update(new Set(byKey.keys()), (r) => ({ aircraft: byKey.get(r.key)! }))
+    update(new Set(byKey.keys()), (r) => (r.aircraft ? {} : { aircraft: byKey.get(r.key)! }))
     await checkGates(filled)
   }
 
