@@ -749,7 +749,7 @@ async function seedAdminConsole(
         'f14.operations',
       ],
     },
-    { role: 'baggage', screens: ['f10.baggage', 'f10.baggage_settings'] },
+    { role: 'baggage', screens: ['f10.baggage'] },
     { role: 'loyalty-admin', screens: ['f11.member_lookup', 'f11.loyalty_rules', 'f11.award_release', 'f11.lounge_desk'] },
     {
       role: 'finance',

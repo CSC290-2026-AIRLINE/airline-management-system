@@ -44,7 +44,6 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react'
-import { BAGGAGE_SETTINGS_SCREEN } from '../baggage/constants'
 
 /** The routes this sidebar links to. Every one of them is registered in the router. */
 export type NavRoute =
@@ -165,8 +164,9 @@ export const BAGGAGE_DESK_SCREEN = 'f10.baggage'
 
 /** The Feature 10 (lost and found baggage) staff pages. */
 export const BAGGAGE_ITEMS = [
-  // The Lost bag cases page also carries the settings card, so it needs the settings screen as well.
-  { to: '/baggage/lost-bag-cases', screens: [BAGGAGE_DESK_SCREEN, BAGGAGE_SETTINGS_SCREEN], label: 'Lost bag cases', icon: Luggage },
+  // The page opens with the baggage desk screen. The settings card inside it checks the settings screen itself, so a
+  // role that only holds the settings screen does not get a page whose desk calls would all be refused.
+  { to: '/baggage/lost-bag-cases', screens: [BAGGAGE_DESK_SCREEN], label: 'Lost bag cases', icon: Luggage },
   { to: '/baggage/found-bags', screens: [BAGGAGE_DESK_SCREEN], label: 'Found bags', icon: PackageSearch },
   { to: '/baggage/match-review', screens: [BAGGAGE_DESK_SCREEN], label: 'Match review', icon: GitCompareArrows },
   { to: '/baggage/deliveries', screens: [BAGGAGE_DESK_SCREEN], label: 'Deliveries', icon: Truck },

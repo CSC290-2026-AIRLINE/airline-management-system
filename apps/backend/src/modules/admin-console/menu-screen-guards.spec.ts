@@ -186,8 +186,16 @@ const CONTROLLERS: Type<unknown>[] = [
 /**
  * Routes left open to any staff on purpose: the flight scheduling page reads the aircraft list and availability, and the
  * Fleet page loads the aircraft-types list beside the aircraft list.
+ *
+ * `GET /api/staff/access` is in here too: it is a capability check, not a page. Several staff pages ask it on every load,
+ * so a screen on it would refuse staff who are not doing screening work.
  */
-const SHARED_READS = new Set(['AircraftController.findAll', 'AircraftController.getAvailable', 'AircraftTypeController.findAll'])
+const SHARED_READS = new Set([
+  'AircraftController.findAll',
+  'AircraftController.getAvailable',
+  'AircraftTypeController.findAll',
+  'StaffAccessController.getAccess',
+])
 /** Open to a customer token too (booking, check-in, baggage and cargo read them), so there is no staff screen to ask for. */
 const PUBLIC_READS = new Set(['AircraftController.getSeatMap', 'AircraftController.getCapacity'])
 /**
@@ -232,6 +240,24 @@ describe('every staff route names a screen', () => {
     }
     const types = AircraftTypeController.prototype as unknown as Record<string, object>
     expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, types.findAll)).toBeUndefined()
+    /* The capability check several staff pages call on every load: a screen on it would refuse staff who are not
+       doing screening work, and write an access_denied row for a page they never tried to open. */
+    const access = StaffAccessController.prototype as unknown as Record<string, object>
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, access.getAccess)).toBeUndefined()
+  })
+
+  /**
+   * The Monthly report reads the bills; it must not be able to change them. A role that holds only the report screen
+   * can list the bills and nothing more, so the class names the expenses screen alone and only the list GET adds the
+   * report — a screen on the class would open the writes too.
+   */
+  it('keeps the bill writes on the expenses screen', () => {
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, PaymentScheduleController)).toEqual(['f04.expenses_payments'])
+    const schedules = PaymentScheduleController.prototype as unknown as Record<string, object>
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, schedules.findAll)).toEqual(['f04.expenses_payments', 'f04.monthly_report'])
+    for (const name of ['create', 'update', 'pay', 'remove']) {
+      expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, schedules[name])).toBeUndefined()
+    }
   })
 
   /**

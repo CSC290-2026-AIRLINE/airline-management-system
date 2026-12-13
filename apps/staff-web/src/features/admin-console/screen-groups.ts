@@ -93,12 +93,13 @@ export function buildGroups(screens: ScreenDto[], entries: readonly NavEntry[] =
     })
   }
 
-  /* A screen with no page behind it yet is still grantable, so it keeps a row of its own at the end. */
+  /* A screen with no page of its own is still grantable, so it keeps a row of its own at the end: the settings card
+     inside the baggage desk page is one of these. */
   const unlinked = screens.filter((s) => s.kind !== 'core' && !onAPage.has(s.code))
   if (unlinked.length > 0) {
     groups.push({
       key: 'unlinked',
-      title: 'NOT IN THE MENU YET',
+      title: 'OTHER SCREENS',
       featureNos: [...new Set(unlinked.map((s) => s.feature_no))],
       locked: false,
       rows: unlinked.map((s) => ({ key: s.code, label: s.name, screens: [s], shared: false })),
