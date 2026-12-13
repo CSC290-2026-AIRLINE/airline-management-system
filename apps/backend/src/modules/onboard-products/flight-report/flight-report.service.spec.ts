@@ -12,18 +12,16 @@ it('writes the remaining usable quantity back to the aircraft when a report is s
   const tx = {
     $queryRaw: jest.fn(),
     aircraft_stock: {
-      findMany: jest
-        .fn()
-        .mockResolvedValue([
-          {
-            id: 'stock',
-            product_id: 'snack',
-            quantity: 60,
-            aircraft_id: 'aircraft',
-            stock_batch_id: 'batch',
-            stock_batch: { is_damaged: false, expires_at: null, product: { id: 'snack', name: 'Chocolate', category: 'snack' } },
-          },
-        ]),
+      findMany: jest.fn().mockResolvedValue([
+        {
+          id: 'stock',
+          product_id: 'snack',
+          quantity: 60,
+          aircraft_id: 'aircraft',
+          stock_batch_id: 'batch',
+          stock_batch: { is_damaged: false, expires_at: null, product: { id: 'snack', name: 'Chocolate', category: 'snack' } },
+        },
+      ]),
       update: jest.fn(),
     },
     product_sale: { findMany: jest.fn().mockResolvedValue([{ product_id: 'snack', quantity: 5 }]) },
