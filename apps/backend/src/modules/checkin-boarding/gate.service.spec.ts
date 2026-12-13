@@ -20,12 +20,13 @@ import {
   LoggerAudit,
   LoggerNotify,
 } from './providers/fixture-providers'
+import type { PoliceProvider } from './providers/providers'
 import { CheckInStore } from './store/checkin-store'
 
 const staff: Actor = { userId: 'user-staff', staffId: 'staff-demo' }
 const cust: Actor = { userId: 'user-anna', staffId: null }
 
-function build() {
+function build(police: PoliceProvider = new FixturePolice()) {
   const clock = new FixtureClock()
   const store = new CheckInStore(clock)
   const payments = new FixturePayments()
@@ -66,20 +67,7 @@ function build() {
     checkins,
     store,
   )
-  const gate = new GateService(
-    clock,
-    flights,
-    bookings,
-    new FixturePolice(),
-    seats,
-    screening,
-    sensor,
-    notify,
-    audit,
-    settings,
-    checkins,
-    store,
-  )
+  const gate = new GateService(clock, flights, bookings, police, seats, screening, sensor, notify, audit, settings, checkins, store)
   return { gate, checkins, counter, store, clock, notify, audit, sensor, screening, flights, seats }
 }
 
@@ -106,6 +94,25 @@ describe('GateService.passengerList', () => {
     expect(list.groups['4']).toHaveLength(3)
     expect(list.boardedCount).toBe(0)
     expect(list.groups['4'].every((p) => !p.isPolice)).toBe(true)
+  })
+
+  it("adds feature 8's rostered marshals to the police, by name, never as boarded", async () => {
+    const fixture = new FixturePolice()
+    const police: PoliceProvider = {
+      policePassengerIds: (flightId) => fixture.policePassengerIds(flightId),
+      rosteredOfficers: () => Promise.resolve([{ crewId: 'crew-1', name: 'Arthit Pongsa' }]),
+    }
+    const { gate } = build(police)
+    const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+    expect(list.police.map((p) => p.passengerName).sort()).toEqual(['Arthit Pongsa', 'Narong Sukjai'])
+    const officer = list.police.find((p) => p.passengerName === 'Arthit Pongsa')
+    expect(officer).toMatchObject({ checkInId: 'crew:crew-1', seat: '—', reference: '—', isPolice: true, boarded: false })
+    expect(
+      Object.values(list.groups)
+        .flat()
+        .some((p) => p.passengerName === 'Arthit Pongsa'),
+    ).toBe(false)
+    expect(list.boardedCount).toBe(0)
   })
 
   it('refuses a flight that is at another gate and names the right gate', async () => {

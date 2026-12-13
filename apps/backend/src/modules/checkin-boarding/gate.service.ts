@@ -235,6 +235,22 @@ export class GateService {
         status: record.status,
       })
     }
+    // Feature 8's rostered marshals are crew, not passengers: no check-in, seat or pass, so the row carries their name only
+    // and never counts as boarded. The ids are prefixed so they cannot clash with a check-in id.
+    for (const officer of (await this.police.rosteredOfficers?.(flightId)) ?? []) {
+      entries.push({
+        checkInId: `crew:${officer.crewId}`,
+        boardingPassId: '',
+        reference: '—',
+        passengerName: officer.name,
+        seat: '—',
+        boardingGroup: 0,
+        specialAssistance: [],
+        isPolice: true,
+        boarded: false,
+        status: 'checked_in',
+      })
+    }
     entries.sort((a, b) => a.boardingGroup - b.boardingGroup || surnameOf(a.passengerName).localeCompare(surnameOf(b.passengerName)))
 
     return toGateList({
