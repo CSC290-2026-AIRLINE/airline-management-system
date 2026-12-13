@@ -273,15 +273,21 @@ export function GenerateFlightsPage({ pattern, request }: { pattern?: string; re
         const { results } = await post<{ results: GateCheckResult[] }>('/flights/check', gateCheckBody(group.map(planOf)))
         for (const result of results) {
           const outcome = checkOutcome(result)
-          update(new Set([group[result.index].key]), () => ({
-            check: outcome.check,
-            checkText: outcome.text,
-            requestReasons: aircraftGateReasons(result.violations),
-            approval: outcome.check === 'passed' ? 'not_requested' : 'none',
-            approvalId: null,
-            answer: '',
-            slots: [],
-          }))
+          const checked = group[result.index]
+          // Staff may have picked another aircraft while the check ran; this answer is not about that one.
+          update(new Set([checked.key]), (r) =>
+            r.aircraft !== checked.aircraft
+              ? {}
+              : {
+                  check: outcome.check,
+                  checkText: outcome.text,
+                  requestReasons: aircraftGateReasons(result.violations),
+                  approval: outcome.check === 'passed' ? 'not_requested' : 'none',
+                  approvalId: null,
+                  answer: '',
+                  slots: [],
+                },
+          )
         }
       }
       say('Gates checked.')
@@ -440,12 +446,14 @@ export function GenerateFlightsPage({ pattern, request }: { pattern?: string; re
   // Once the request and the lists it needs have loaded, put its flight in the preview. Only once: the user may discard it.
   useEffect(() => {
     const r = requested.data
-    if (continued.current || !r || timetables.loading) return
+    if (continued.current || !r || timetables.loading || routes.loading || airports.loading) return
+    continued.current = true
     const route = routeById.get(r.route_id)
     const from = airports.rows.find((a) => a.iata_code === route?.origin)
     const to = airports.rows.find((a) => a.iata_code === route?.destination)
-    if (!route || !from || !to) return
-    continued.current = true
+    // ponytail: the page lists the first 100 active routes and airports; load these by id when the network grows past that.
+    if (!route || !from || !to)
+      return say(`Cannot continue ${r.flight_number}: its route or airports are not available. The route may be deactivated.`)
     if (r.status !== 'accepted') return say(`This aircraft request is ${r.status}, so there is nothing to continue.`)
     const flight = previewOfRequest(r, from.timezone, to.timezone)
     addRow({

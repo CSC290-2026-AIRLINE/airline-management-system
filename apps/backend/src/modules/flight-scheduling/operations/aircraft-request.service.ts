@@ -103,6 +103,10 @@ export class AircraftRequestService {
         const open = await this.store.findOpen(data.flight_number, data.service_date, tx)
         if (open) {
           const now = effectiveStatus(open, await this.flightOf(open), this.clock.now())
+          if (now === 'accepted') {
+            const message = 'An aircraft request is already accepted for this flight; cancel it first'
+            throw new ConflictException({ message, request_id: open.id })
+          }
           if (isOpen(now)) {
             throw new ConflictException({ message: 'An aircraft request is already open for this flight', request_id: open.id })
           }

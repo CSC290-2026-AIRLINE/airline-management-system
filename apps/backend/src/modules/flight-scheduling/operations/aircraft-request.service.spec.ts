@@ -36,7 +36,12 @@ class MemoryStore implements AircraftRequestStore {
   find = (id: string) => Promise.resolve(this.rows.find((r) => r.id === id) ?? null)
   list = () => Promise.resolve([...this.rows].reverse())
   findOpen = (n: string) =>
-    Promise.resolve(this.rows.find((r) => r.flight_number === n && ['pending', 'offered'].includes(r.status)) ?? null)
+    Promise.resolve(
+      this.rows.find(
+        (r) =>
+          r.flight_number === n && (['pending', 'offered'].includes(r.status) || (r.status === 'accepted' && r.purpose === 'new_flight')),
+      ) ?? null,
+    )
   create: AircraftRequestStore['create'] = (data) => {
     const row: AircraftRequestRow = {
       ...data,
@@ -193,6 +198,24 @@ describe('AircraftRequestService', () => {
     await service.accept(id, STAFF)
     clock.now.mockReturnValue(new Date('2026-12-11T00:00:00Z'))
     await expect(service.get(id)).resolves.toMatchObject({ status: 'expired' })
+  })
+
+  it('refuses a second request while a new-flight one is accepted', async () => {
+    const { id } = await newFlight()
+    await offer(id)
+    await service.accept(id, STAFF)
+    await expect(newFlight()).rejects.toThrow('cancel it first')
+    await service.cancel(id, STAFF)
+    await expect(newFlight()).resolves.toMatchObject({ status: 'pending' })
+  })
+
+  it('looks for accepted new-flight requests as well as open ones', async () => {
+    const tx = { aircraft_request: { findFirst: jest.fn() } }
+    await new DbAircraftRequestStore({} as never).findOpen('XX901', flight().service_date, tx as never)
+    expect(tx.aircraft_request.findFirst.mock.calls[0][0].where.OR).toEqual([
+      { status: { in: ['pending', 'offered'] } },
+      { status: 'accepted', purpose: 'new_flight' },
+    ])
   })
 
   it('closes unanswered requests too when the flight is confirmed', async () => {

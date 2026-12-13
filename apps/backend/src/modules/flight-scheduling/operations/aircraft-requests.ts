@@ -70,7 +70,10 @@ export interface AircraftRequestStore {
   find(id: string): Promise<AircraftRequestRow | null>
   /** Newest first. */
   list(filter: RequestFilter): Promise<AircraftRequestRow[]>
-  /** The stored pending or offered request of a flight number and date; the table allows one. */
+  /**
+   * The stored request that blocks a new one for this flight number and date: pending or offered (the table allows one), or an
+   * accepted new flight, which is still waiting to be confirmed.
+   */
   findOpen(flightNumber: string, serviceDate: Date, tx: Tx): Promise<AircraftRequestRow | null>
   /** Throws a Prisma P2002 error when an open request already exists. */
   create(data: NewAircraftRequest, tx: Tx): Promise<AircraftRequestRow>
@@ -109,7 +112,11 @@ export class DbAircraftRequestStore implements AircraftRequestStore {
 
   async findOpen(flightNumber: string, serviceDate: Date, tx: Tx) {
     return (await tx.aircraft_request.findFirst({
-      where: { flight_number: flightNumber, service_date: serviceDate, status: { in: [...OPEN_STATUSES] } },
+      where: {
+        flight_number: flightNumber,
+        service_date: serviceDate,
+        OR: [{ status: { in: [...OPEN_STATUSES] } }, { status: 'accepted', purpose: 'new_flight' }],
+      },
     })) as AircraftRequestRow | null
   }
 
