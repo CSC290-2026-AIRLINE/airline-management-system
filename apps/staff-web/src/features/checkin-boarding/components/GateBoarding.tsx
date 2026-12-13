@@ -360,7 +360,12 @@ export function GateBoarding({ api, airportCode, gateSlot }: GateBoardingProps) 
       <TableCell className="px-3 py-3">
         <Pill tone="warn">Police</Pill>
       </TableCell>
-      <TableCell className="px-3 py-3 text-sm text-foreground">{officer.name}</TableCell>
+      <TableCell className="px-3 py-3">
+        <span className="flex items-center gap-2">
+          <span className="text-sm text-foreground">{officer.name}</span>
+          {officer.possibleDuplicate ? <Pill tone="warn">Also checked in as a passenger?</Pill> : null}
+        </span>
+      </TableCell>
       <TableCell className="px-3 py-3 text-sm text-muted-foreground">—</TableCell>
       <TableCell className="px-3 py-3 text-sm text-muted-foreground">—</TableCell>
       <TableCell className="px-3 py-3">

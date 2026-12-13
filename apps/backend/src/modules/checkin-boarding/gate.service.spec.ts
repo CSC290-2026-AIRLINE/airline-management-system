@@ -112,13 +112,13 @@ describe('GateService.passengerList', () => {
       const plain = await build().gate.passengerList(staff, 'gate-a1', 'flt-fy204')
       const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
 
-      expect(list.rosteredOfficers).toEqual([{ crewId: 'crew-1', name: 'Arthit Pongsa' }])
+      expect(list.rosteredOfficers).toEqual([{ crewId: 'crew-1', name: 'Arthit Pongsa', possibleDuplicate: false }])
       expect(passengerRows(list).some((row) => row.passengerName === 'Arthit Pongsa')).toBe(false)
       expect(passengerRows(list)).toHaveLength(passengerRows(plain).length)
       expect(list.boardedCount).toBe(plain.boardedCount)
     })
 
-    it('leaves out an officer who is already a police passenger, so nobody shows twice', async () => {
+    it('keeps an officer whose name matches a police passenger, marked as a possible duplicate', async () => {
       const { gate } = build(
         withRoster(() =>
           Promise.resolve([
@@ -130,7 +130,20 @@ describe('GateService.passengerList', () => {
       const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
 
       expect(list.police.map((p) => p.passengerName)).toEqual(['Narong Sukjai'])
-      expect(list.rosteredOfficers.map((officer) => officer.crewId)).toEqual(['crew-2'])
+      expect(list.rosteredOfficers).toEqual([
+        { crewId: 'crew-1', name: '  narong   SUKJAI ', possibleDuplicate: true },
+        { crewId: 'crew-2', name: 'Arthit Pongsa', possibleDuplicate: false },
+      ])
+    })
+
+    it('does not mark an officer whose name only matches a passenger who is not police', async () => {
+      const { gate } = build()
+      const nonPolice = (await gate.passengerList(staff, 'gate-a1', 'flt-fy204')).groups['4'][0]?.passengerName
+      expect(nonPolice).toBeDefined()
+      const roster = build(withRoster(() => Promise.resolve([{ crewId: 'crew-1', name: nonPolice }])))
+      const list = await roster.gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+
+      expect(list.rosteredOfficers).toEqual([{ crewId: 'crew-1', name: nonPolice, possibleDuplicate: false }])
     })
 
     it('still loads the gate list when the roster lookup fails, with no rostered officers', async () => {

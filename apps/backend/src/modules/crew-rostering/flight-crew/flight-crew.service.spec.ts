@@ -42,6 +42,16 @@ describe('FlightCrewService.policeOnFlight', () => {
     ])
   })
 
+  it('lists an officer once when they are still on the flight in two published runs', async () => {
+    const arthit = { id: 'crew-1', first_name: 'Arthit', last_name: 'Pongsa', employee_number: 'POL-001', languages: ['th'] }
+    const dej = { id: 'crew-2', first_name: 'Dej', last_name: 'Ekkachai', employee_number: 'POL-002', languages: ['th'] }
+    const { service } = serviceWith([{ crew: dej }, { crew: arthit }, { crew: arthit }])
+
+    const officers = await service.policeOnFlight(FLIGHT_ID)
+
+    expect(officers.map((officer) => officer.crewId)).toEqual(['crew-2', 'crew-1'])
+  })
+
   it('answers an empty list for an id that is not a UUID, without asking the database', async () => {
     const { service, findMany } = serviceWith([])
 

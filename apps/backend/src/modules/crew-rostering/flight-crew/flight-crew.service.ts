@@ -43,12 +43,18 @@ export class FlightCrewService {
       select: { crew: { select: { id: true, first_name: true, last_name: true, employee_number: true, languages: true } } },
       orderBy: [{ crew: { last_name: 'asc' } }, { crew: { first_name: 'asc' } }],
     })
-    return rows.map(({ crew }) => ({
-      crewId: crew.id,
-      firstName: crew.first_name,
-      lastName: crew.last_name,
-      employeeNumber: crew.employee_number,
-      languages: crew.languages,
-    }))
+    // One row per assignment: an officer still on the flight in two published runs (or two pairings) is one person, listed once.
+    const officers = new Map<string, PoliceOnFlightRow>()
+    for (const { crew } of rows) {
+      if (officers.has(crew.id)) continue
+      officers.set(crew.id, {
+        crewId: crew.id,
+        firstName: crew.first_name,
+        lastName: crew.last_name,
+        employeeNumber: crew.employee_number,
+        languages: crew.languages,
+      })
+    }
+    return [...officers.values()]
   }
 }

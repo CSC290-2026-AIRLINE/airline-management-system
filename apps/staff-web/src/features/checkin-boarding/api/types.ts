@@ -196,6 +196,8 @@ export interface GateList {
 export interface RosteredOfficer {
   crewId: string
   name: string
+  /** A police passenger on this flight has the same name: maybe the same person, maybe two people. The agent checks. */
+  possibleDuplicate: boolean
 }
 export interface ScanResult {
   event: 'boarded' | 'rejected'
