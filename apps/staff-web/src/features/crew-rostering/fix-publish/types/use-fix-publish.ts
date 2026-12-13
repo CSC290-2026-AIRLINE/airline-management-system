@@ -9,7 +9,7 @@
  * which item is selected, and the sentences about the edit just made.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearch } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useAppAuth } from '../../../../auth/AuthProvider'
 import { createBuildPairingsApi } from '../../build-pairings/types/api'
 import { formatDateRange, todayAndTomorrow } from '../../build-pairings/types/format'
@@ -116,7 +116,12 @@ export function useFixPublish(): FixPublishState {
   }))
   // A run named in the URL (a published roster reopened from the history page) wins over the window, which could
   // hold a newer draft beside it.
-  const [{ runId, fix: startInFix = false }] = useState(() => parseWindowSearch(search))
+  const [{ runId: runIdFromUrl, fix: startInFix = false }] = useState(() => parseWindowSearch(search))
+  // Publishing can leave the uncrewed pairings in a new draft run for the same window, and a lookup by window opens a draft
+  // first. So after a publish the page stays on the run it published: coming back to the tab must not swap it for that draft.
+  const [publishedRunId, setPublishedRunId] = useState<string | undefined>(undefined)
+  const runId = runIdFromUrl ?? publishedRunId
+  const navigate = useNavigate()
   // Opened without dates or a run (from the sidebar), the page first looks for a draft run in today's window and opens it
   // on its own dates, the same as Build pairings and Assign crew, before loading anything.
   const [windowReady, setWindowReady] = useState(() => {
@@ -319,8 +324,14 @@ export function useFixPublish(): FixPublishState {
   const publish = useCallback(() => {
     const runId = data?.rosterRun?.id
     if (!runId || !canPublish) return
-    void edit(() => getApi().publish(runId)).then(() => setSelectedId(null))
-  }, [canPublish, data, edit, getApi])
+    void edit(() => getApi().publish(runId)).then((outcome) => {
+      setSelectedId(null)
+      if (!outcome) return
+      // Keep this run on screen, and in the URL so a full reload stays on it too.
+      setPublishedRunId(runId)
+      void navigate({ to: '.', search: (previous: Record<string, unknown>) => ({ ...previous, runId }), replace: true })
+    })
+  }, [canPublish, data, edit, getApi, navigate])
 
   const recheck = useCallback(() => {
     const runId = data?.rosterRun?.id
