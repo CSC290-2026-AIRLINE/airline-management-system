@@ -306,7 +306,7 @@ export function PassengersPage({
         </Field>
         <p className="rounded-md border border-link/20 bg-link/5 px-3 py-2 text-xs text-link">
           The code is checked when you create the booking hold. If the total changes, you can review it before continuing. It is used up
-          only when payment succeeds.
+          only when payment succeeds. <b>Have a voucher? You can use it when you pay.</b>
         </p>
       </fieldset>
       {error && (
