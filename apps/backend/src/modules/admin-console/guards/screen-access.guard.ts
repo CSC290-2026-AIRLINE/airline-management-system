@@ -5,10 +5,10 @@ import { DbService } from '@backend/db/db.service'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { AuditService } from '../audit/audit.service'
 
-/** Metadata key `@RequireScreen` writes and `ScreenAccessGuard` reads. */
+/** Metadata key `@RequireScreen` writes and `ScreenAccessGuard` reads: the route's screen codes, any one of which is enough. */
 export const REQUIRE_SCREEN_KEY = 'f15:require-screen'
 
-/** What the guard resolved for a caller it let through, for handlers that want it. */
+/** What the guard resolved for a caller it let through, for handlers that want it. `screenCode` is the screen that opened. */
 export interface ScreenAccess {
   screenCode: string
   staffId: string
@@ -23,7 +23,7 @@ type ScreenRequest = Request & { user?: AuthenticatedUser; screenAccess?: Screen
 type DenyReason = 'not_staff' | 'unknown_screen' | 'screen_off' | 'not_granted' | 'admin_only'
 
 /**
- * Lets a request through only when the caller's role can open the screen named by `@RequireScreen(...)`. It applies the
+ * Lets a request through only when the caller's role can open a screen named by `@RequireScreen(...)`. It applies the
  * same rule as the sidebar and `GET /me/screens` (`AdminConsoleService.screensForRole`):
  *
  *   - the screen must be registered and turned on (`screen.is_active`), for everyone, admins included;
@@ -55,8 +55,11 @@ export class ScreenAccessGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     // A method's @RequireScreen wins over its controller's.
-    const screenCode = this.reflector.getAllAndOverride<string | undefined>(REQUIRE_SCREEN_KEY, [context.getHandler(), context.getClass()])
-    if (!screenCode) return true
+    const codes = this.reflector.getAllAndOverride<readonly string[] | undefined>(REQUIRE_SCREEN_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ])
+    if (!codes?.length) return true
 
     const req = context.switchToHttp().getRequest<ScreenRequest>()
     const user = req.user
@@ -66,56 +69,65 @@ export class ScreenAccessGuard implements CanActivate {
     // access for this request was already worked out, so the second run stops here rather than asking the database
     // again. The guard stays attached to both on purpose: a route that names a screen is protected even when the
     // controller does not name one, and a team cannot leave a route open by forgetting to register the guard.
-    if (req.screenAccess?.screenCode === screenCode) return true
+    if (req.screenAccess && codes.includes(req.screenAccess.screenCode)) return true
 
-    const [staff, screen] = await Promise.all([
-      this.db.staff.findFirst({
-        where: { user_id: user.id, deleted_at: null, user: { type: 'staff', disabled_at: null, deleted_at: null } },
-        select: { id: true, role_id: true, role: { select: { code: true, is_admin: true } } },
-      }),
-      this.db.screen.findUnique({ where: { code: screenCode }, select: { id: true, kind: true, is_active: true } }),
-    ])
-
-    if (!staff) return this.deny(req, user, screenCode, 'not_staff', null)
+    const staff = await this.db.staff.findFirst({
+      where: { user_id: user.id, deleted_at: null, user: { type: 'staff', disabled_at: null, deleted_at: null } },
+      select: { id: true, role_id: true, role: { select: { code: true, is_admin: true } } },
+    })
+    if (!staff) return this.deny(req, user, codes, 'not_staff', null)
     const role = { code: staff.role.code, isAdmin: staff.role.is_admin }
 
+    // A route that names several screens lets in a role that can open any one of them. They are tried in order and the
+    // first one that opens wins, so the common case still costs one screen lookup. A refusal reports the first screen's
+    // reason.
+    let firstRefusal: DenyReason | undefined
+    for (const screenCode of codes) {
+      const why = await this.check(screenCode, staff.role_id, role.isAdmin)
+      if (!why) {
+        req.screenAccess = { screenCode, staffId: staff.id, roleId: staff.role_id, roleCode: role.code, isAdmin: role.isAdmin }
+        return true
+      }
+      firstRefusal ??= why
+    }
+    return this.deny(req, user, codes, firstRefusal ?? 'not_granted', role.code)
+  }
+
+  /** Why this role cannot open `screenCode`, or `null` when it can. */
+  private async check(screenCode: string, roleId: string, isAdmin: boolean): Promise<DenyReason | null> {
+    const screen = await this.db.screen.findUnique({ where: { code: screenCode }, select: { id: true, kind: true, is_active: true } })
     if (!screen) {
       // A typo in the decorator, or a feature that never registered the screen: refuse rather than open it.
       this.logger.warn(`@RequireScreen('${screenCode}') names a screen that is not registered; refusing the request.`)
-      return this.deny(req, user, screenCode, 'unknown_screen', role.code)
+      return 'unknown_screen'
     }
-    if (!screen.is_active) return this.deny(req, user, screenCode, 'screen_off', role.code)
-
-    if (!role.isAdmin) {
-      if (screen.kind === 'admin') return this.deny(req, user, screenCode, 'admin_only', role.code)
-      if (screen.kind !== 'core') {
-        const grant = await this.db.role_screen.findUnique({
-          where: { role_id_screen_id: { role_id: staff.role_id, screen_id: screen.id } },
-          select: { screen_id: true },
-        })
-        if (!grant) return this.deny(req, user, screenCode, 'not_granted', role.code)
-      }
-    }
-
-    req.screenAccess = { screenCode, staffId: staff.id, roleId: staff.role_id, roleCode: role.code, isAdmin: role.isAdmin }
-    return true
+    if (!screen.is_active) return 'screen_off'
+    if (isAdmin) return null
+    if (screen.kind === 'admin') return 'admin_only'
+    if (screen.kind === 'core') return null
+    const grant = await this.db.role_screen.findUnique({
+      where: { role_id_screen_id: { role_id: roleId, screen_id: screen.id } },
+      select: { screen_id: true },
+    })
+    return grant ? null : 'not_granted'
   }
 
   private async deny(
     req: ScreenRequest,
     user: AuthenticatedUser,
-    screenCode: string,
+    codes: readonly string[],
     why: DenyReason,
     roleCode: string | null,
   ): Promise<never> {
     const path = (req.originalUrl ?? req.url ?? '').split('?')[0]
+    const screenCode = codes[0]
     try {
       const actor = await this.audit.resolveActor(user.id)
       await this.audit.recordAccessDenied(actor, {
         sourceFeature: '15',
         entityType: 'screen',
         entityId: screenCode,
-        summary: `Denied access to ${screenCode} (${req.method} ${path})`,
+        summary: `Denied access to ${codes.join(' or ')} (${req.method} ${path})`,
         reason: denyReasonText(why, roleCode ?? actor.role),
       })
     } catch {

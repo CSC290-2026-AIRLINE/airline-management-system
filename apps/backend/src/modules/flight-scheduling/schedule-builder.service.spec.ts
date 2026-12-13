@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { ScheduleBuilderService } from './schedule-builder.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -67,7 +67,7 @@ describe('ScheduleBuilderService.preview', () => {
     db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
     db.flight.count.mockResolvedValue(0)
     const body = { route_id: TT, dep_at: '2026-11-02T03:00:00.000Z' }
-    await expect(service.preview({ ...body, flight_number: 'SD232' })).rejects.toBeInstanceOf(BadRequestException)
+    await expect(service.preview({ ...body, flight_number: 'SD232' })).rejects.toBeInstanceOf(UnprocessableEntityException)
     await expect(service.preview({ ...body, flight_number: 'XX232' })).resolves.toBeDefined()
   })
 

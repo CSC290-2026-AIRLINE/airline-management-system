@@ -65,7 +65,7 @@ describe('ApprovalService', () => {
   describe('create', () => {
     it('refuses a new flight whose number does not use the airline code', async () => {
       db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
-      await expect(service.create(request({ flight_number: 'SD232' }), STAFF)).rejects.toBeInstanceOf(BadRequestException)
+      await expect(service.create(request({ flight_number: 'SD232' }), STAFF)).rejects.toBeInstanceOf(UnprocessableEntityException)
       expect(tx.schedule_approval.create).not.toHaveBeenCalled()
     })
 

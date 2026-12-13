@@ -11,6 +11,7 @@ import { F13_SCREENS } from '@backend/modules/customer-service/customer-service.
 import { F11_SCREENS } from '@backend/modules/loyalty/screens'
 import { F5_SCREENS } from '@backend/modules/payments-checkout/guards/f5-screens'
 import { F04_SCREENS } from '@backend/modules/pricing/pricing.screens'
+import { FinanceSummaryService } from '@backend/modules/pricing/finance/summary/finance-summary.service'
 import { SEAT_FEE_TYPE } from '@backend/modules/checkin-boarding/providers/providers'
 import { DEMO_FLIGHTS, DEMO_LAYOUT, DEMO_PASSENGERS, demoDepartures } from '@backend/modules/checkin-boarding/providers/demo-data'
 import type { DemoFlight } from '@backend/modules/checkin-boarding/providers/demo-data'
@@ -61,6 +62,8 @@ const STAFF_ROLES = [
   { code: 'ops', name: 'Operations', is_admin: false },
   { code: 'finance', name: 'Finance', is_admin: false },
   { code: 'cargo', name: 'Cargo', is_admin: false },
+  // Flight crew and cabin crew sign in to read their own pay (feature 5c); the account is linked to a crew member by `crew.staff_id`.
+  { code: 'crew', name: 'Crew', is_admin: false },
 ]
 
 const CORE_STAFF_SEEDS = [
@@ -73,6 +76,8 @@ const CORE_STAFF_SEEDS = [
   { email: 'baggage@flython.com', first_name: 'Supaporn', last_name: 'Kaewsai', role: 'baggage' },
   { email: 'loyalty@flython.com', first_name: 'Kanokwan', last_name: 'Maneerat', role: 'loyalty-admin' },
   { email: 'cargo@flython.com', first_name: 'Chaiwat', last_name: 'Thongdee', role: 'cargo' },
+  // Signs in as captain Somchai Kittipong (F8 crew DEMO001), who has a line in the paid pay run; linked in linkCrewSignIn.
+  { email: 'crew@flython.com', first_name: 'Somchai', last_name: 'Kittipong', role: 'crew' },
 ]
 
 const DEMO_CUSTOMER_PROFILES = [
@@ -590,6 +595,18 @@ async function seedCoreStaff(roleByCode: Map<string, string>): Promise<Map<strin
   return staffByRole
 }
 
+/**
+ * My pay (F5c) finds the caller's crew member through `crew.staff_id`. Link the seeded crew sign-in to one F8 crew member,
+ * unless that account or that crew member is already linked.
+ */
+async function linkCrewSignIn(staffId: string, employeeNumber: string) {
+  if (await prisma.crew.findFirst({ where: { staff_id: staffId }, select: { id: true } })) return
+  await prisma.crew.updateMany({
+    where: { employee_number: employeeNumber, deleted_at: null, staff_id: null },
+    data: { staff_id: staffId },
+  })
+}
+
 interface CustomerHandle {
   key: string
   customerId: string
@@ -698,9 +715,37 @@ async function seedAdminConsole(
   const grants: Array<{ role: string; screens: string[] }> = [
     { role: 'check-in', screens: ['f06.counter', 'f06.issues'] },
     { role: 'gate', screens: ['f06.gate'] },
-    { role: 'cs-agent', screens: ['f13.service_compensation'] },
-    { role: 'cs-supervisor', screens: ['f13.service_compensation'] },
-    { role: 'ops', screens: ['f08.roster_runs', 'f08.crew', 'f08.rules'] },
+    {
+      role: 'cs-agent',
+      screens: ['f13.service_compensation', 'f07.customer_search', 'f03.bookings', 'f03.book_for_customer', 'f07.assistance_queue'],
+    },
+    {
+      role: 'cs-supervisor',
+      screens: ['f13.service_compensation', 'f07.customer_search', 'f03.bookings', 'f03.book_for_customer', 'f07.assistance_queue'],
+    },
+    { role: 'security', screens: ['f07.security_screening'] },
+    { role: 'cargo', screens: ['f17.cargo_desk', 'f17.flight_cargo', 'f17.claims', 'f17.rates_settings'] },
+    { role: 'crew', screens: ['f5.my_pay'] },
+    {
+      role: 'ops',
+      screens: [
+        'f08.roster_runs',
+        'f08.crew',
+        'f08.rules',
+        'f02.schedule_flight',
+        'f02.airports',
+        'f02.routes',
+        'f02.congestion',
+        'f09.fleet_aircraft',
+        'f09.aircraft_types',
+        'f09.aircraft_readiness',
+        'f12.product_catalog',
+        'f12.offered_menu',
+        'f12.catering_orders',
+        'f12.stock',
+        'f12.flight_report',
+      ],
+    },
     { role: 'baggage', screens: ['f10.baggage'] },
     { role: 'loyalty-admin', screens: ['f11.member_lookup', 'f11.loyalty_rules', 'f11.award_release', 'f11.lounge_desk'] },
     {
@@ -715,6 +760,8 @@ async function seedAdminConsole(
         'f5.payment_exceptions',
         'f5.refund_queue',
         'f5.compensation_vouchers',
+        'f5.pay_runs',
+        'f5.my_pay',
       ],
     },
   ]
@@ -2447,35 +2494,15 @@ async function seedPricingCatalogAndFinance(
     })
   }
 
-  // Finance monthly summaries (last 4 months, exact CHECK: profit = rev - pass_through - refund - costs)
-  const monthlySummaries = [
-    { m: 3, rev: 4850000, pt: 620000, ref: 115000, maint: 780000, staff: 1320000, cat: 310000, other: 280000 },
-    { m: 2, rev: 5120000, pt: 655000, ref: 98000, maint: 690000, staff: 1350000, cat: 335000, other: 295000 },
-    { m: 1, rev: 5490000, pt: 702000, ref: 142000, maint: 840000, staff: 1380000, cat: 360000, other: 310000 },
-    { m: 0, rev: 3920000, pt: 495000, ref: 86000, maint: 540000, staff: 1150000, cat: 270000, other: 215000 },
-  ]
-  for (const s of monthlySummaries) {
-    const month = monthStart(s.m)
-    const profit = s.rev - s.pt - s.ref - s.maint - s.staff - s.cat - s.other
-    await prisma.finance_monthly_summary.upsert({
-      where: { month },
-      update: {},
-      create: {
-        month,
-        revenue_amount: s.rev,
-        pass_through_amount: s.pt,
-        refund_amount: s.ref,
-        maintenance_cost: s.maint,
-        staff_cost: s.staff,
-        catering_cost: s.cat,
-        other_cost: s.other,
-        profit_amount: profit,
-        computed_at: NOW,
-      },
-    })
-  }
-
   return { fareClassByCode, promoByCode, quoteByKey }
+}
+
+// Finance monthly summaries for the last 4 months, computed by the same service as the staff "Recompute" button, so they
+// match the seeded expenses and Feature 5's finance postings. Call it after every seed step that writes either. Recompute
+// overwrites each month's row, so a re-seed gives the same figures.
+async function seedFinanceMonthlySummaries() {
+  const summaries = new FinanceSummaryService(prisma as unknown as ConstructorParameters<typeof FinanceSummaryService>[0])
+  await summaries.recomputeRange(monthStart(3).toISOString().slice(0, 7), monthStart(0).toISOString().slice(0, 7))
 }
 
 // ── F6 Reference Setup ───────────────────────────────────────────────────────────────────────────────────────
@@ -9323,6 +9350,7 @@ async function main() {
 
   // F8: Crew Management, Pairings, Roster Runs, Assignments & Rule Breaks
   const f8Refs = await seedCrewRosteringFull(flights, opsStaffId)
+  await linkCrewSignIn(staffByRole.get('crew')!.staffId, 'DEMO001')
 
   // F6: Operational Check-ins, Travel Docs, Checked Bags, Carry-on & Boarding Events
   const { checkedBagIds } = await seedOperationalCheckIns(flights, bundles, staffByRole, viktorRunId)
@@ -9338,6 +9366,9 @@ async function main() {
 
   // F5 & F12 Orders: Vouchers, Payments, Refunds, Receipts, Finance Postings, Crew Pay & F12 Customer Orders
   await seedFeature5PaymentsAndF12Orders(customers, bundles, checkedBagIds, cargoMap, f13Refs, auditRefs, f8Refs, staffByRole)
+
+  // F4: Finance Monthly Summaries, computed from the expenses and F5 postings seeded above
+  await seedFinanceMonthlySummaries()
 
   // F11: Loyalty Members, Award Releases, Transactions, Benefit Uses & Travel Insurance
   await seedFeature11Loyalty(

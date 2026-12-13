@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
+import { ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { FlightConfirmService } from './flight-confirm.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -99,7 +99,7 @@ describe('FlightConfirmService.confirm', () => {
 
   it('refuses a flight whose number does not use the airline code, and saves nothing', async () => {
     db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
-    await expect(service.confirm(input({ flight_number: 'SD232' }), STAFF)).rejects.toBeInstanceOf(BadRequestException)
+    await expect(service.confirm(input({ flight_number: 'SD232' }), STAFF)).rejects.toBeInstanceOf(UnprocessableEntityException)
     expect(tx.flight.create).not.toHaveBeenCalled()
   })
 
@@ -116,7 +116,9 @@ describe('FlightConfirmService.confirm', () => {
     db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
     db.flight_pattern.findUnique.mockResolvedValueOnce({ flight_number: 'SD232' })
 
-    await expect(service.confirm(input({ flight_number: 'SD999', pattern_id: 'p1' }), STAFF)).rejects.toBeInstanceOf(BadRequestException)
+    await expect(service.confirm(input({ flight_number: 'SD999', pattern_id: 'p1' }), STAFF)).rejects.toBeInstanceOf(
+      UnprocessableEntityException,
+    )
   })
 
   it('is blocked with 409 while schedule_approval is missing; nothing is saved or published', async () => {
@@ -210,7 +212,7 @@ describe('FlightConfirmService.confirmBatch', () => {
       return Promise.resolve(done(f.flight_number) as never)
     })
 
-    const { results } = await service.confirmBatch(
+    const { results, summary } = await service.confirmBatch(
       {
         flights: [
           flight('ZZ101', '2026-11-02T01:00:00Z'),
@@ -220,6 +222,7 @@ describe('FlightConfirmService.confirmBatch', () => {
       },
       STAFF,
     )
+    expect(summary).toEqual({ ok: 2, failed: 1 })
 
     expect(results.map((r) => [r.flight_number, r.status])).toEqual([
       ['ZZ101', 201],

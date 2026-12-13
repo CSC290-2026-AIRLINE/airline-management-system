@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { AirportFeeService } from './airport-fee.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -52,7 +52,7 @@ describe('AirportFeeService', () => {
     { effective_from: '2026-02-30' },
     { effective_from: '2026-05-01', effective_to: '2026-04-01' },
   ])('rejects %j', async (patch) => {
-    await expect(service.create({ ...valid, ...patch })).rejects.toBeInstanceOf(BadRequestException)
+    await expect(service.create({ ...valid, ...patch })).rejects.toBeInstanceOf(UnprocessableEntityException)
     expect(db.airport_fee.create).not.toHaveBeenCalled()
   })
 

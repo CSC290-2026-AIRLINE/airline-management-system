@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { TimetableService } from './timetable.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -58,8 +58,11 @@ describe('TimetableService', () => {
       expect(result).toMatchObject({ dep_time_local: '10:00', valid_from: '2026-11-01', valid_to: '2027-03-31' })
     })
 
+    it('rejects a body that is not an object with 400', async () => {
+      await expect(service.create('nope')).rejects.toBeInstanceOf(BadRequestException)
+    })
+
     it.each([
-      ['non-object body', 'nope'],
       ['bad route id', { ...valid, route_id: 'x' }],
       ['blank flight number', { ...valid, flight_number: ' ' }],
       ['bad time', { ...valid, dep_time_local: '25:00' }],
@@ -72,7 +75,7 @@ describe('TimetableService', () => {
       ['impossible date', { ...valid, valid_to: '2027-02-30' }],
       ['valid_to before valid_from', { ...valid, valid_from: '2027-04-01' }],
     ])('rejects %s', async (_label, body) => {
-      await expect(service.create(body)).rejects.toBeInstanceOf(BadRequestException)
+      await expect(service.create(body)).rejects.toBeInstanceOf(UnprocessableEntityException)
       expect(db.flight_pattern.create).not.toHaveBeenCalled()
     })
 
@@ -84,11 +87,11 @@ describe('TimetableService', () => {
 
     it('uses the airline code setting when it exists, else a 2-character fallback', async () => {
       db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'FL' })
-      await expect(service.create({ ...valid, flight_number: 'XX123' })).rejects.toBeInstanceOf(BadRequestException)
-      await expect(service.create({ ...valid, flight_number: 'FL12345' })).rejects.toBeInstanceOf(BadRequestException)
-      await expect(service.create({ ...valid, flight_number: 'FL' })).rejects.toBeInstanceOf(BadRequestException)
+      await expect(service.create({ ...valid, flight_number: 'XX123' })).rejects.toBeInstanceOf(UnprocessableEntityException)
+      await expect(service.create({ ...valid, flight_number: 'FL12345' })).rejects.toBeInstanceOf(UnprocessableEntityException)
+      await expect(service.create({ ...valid, flight_number: 'FL' })).rejects.toBeInstanceOf(UnprocessableEntityException)
       db.flight_setting.findUnique.mockResolvedValue(null)
-      await expect(service.create({ ...valid, flight_number: 'FLIGHT1' })).rejects.toBeInstanceOf(BadRequestException)
+      await expect(service.create({ ...valid, flight_number: 'FLIGHT1' })).rejects.toBeInstanceOf(UnprocessableEntityException)
       expect(db.flight_pattern.create).not.toHaveBeenCalled()
     })
 

@@ -1087,10 +1087,9 @@ export class AdminConsoleService {
   }
 
   /**
-   * `GET /admin/staff/:id/screens`: the menu one staff member gets, by the same policy as `GET /me/screens` — what the
-   * Role access "Preview as user" dialog shows. Saved grants only. `active: false` means the account is switched off
-   * and cannot sign in at all; `screens` is still what their role would show. `STAFF_NOT_FOUND` (404) for an unknown or
-   * removed staff id.
+   * `GET /admin/staff/:id/screens`: the menu one staff member gets, by the same policy as `GET /me/screens`. Saved
+   * grants only. `active: false` means the account is switched off and cannot sign in at all; `screens` is still what
+   * their role would show. `STAFF_NOT_FOUND` (404) for an unknown or removed staff id.
    */
   async screensForStaff(staffId: string): Promise<StaffScreensDto> {
     const staff = await this.db.staff.findFirst({

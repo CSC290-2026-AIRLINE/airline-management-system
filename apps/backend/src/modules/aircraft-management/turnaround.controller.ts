@@ -7,8 +7,10 @@ import { ApiValidationPipe } from './api-validation.pipe'
 import { CreateTurnaroundDto, UpdateTaskStatusDto } from './dto/turnaround.dto'
 import { TurnaroundService } from './turnaround.service'
 import { StaffGuard } from './staff.guard'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller()
+@RequireScreen('f09.aircraft_readiness')
 @UseGuards(StaffGuard)
 @UseFilters(ApiExceptionFilter)
 @UsePipes(ApiValidationPipe)

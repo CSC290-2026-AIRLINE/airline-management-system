@@ -92,15 +92,6 @@ export interface AuditFilters {
   to?: string
 }
 
-/** Response of `GET /api/admin/staff/:id/screens` — the menu one staff member gets. */
-export interface StaffScreensResponse {
-  staff_id: string
-  /** `false` when the account is switched off: they cannot sign in, so they see nothing. */
-  active: boolean
-  role: { id: string; code: string; name: string; is_admin: boolean }
-  screens: ScreenDto[]
-}
-
 /* ----- Staff & roles ------------------------------------------------------- */
 /* Mirrors `apps/backend/src/modules/admin-console/dto/staff.types.ts`. */
 
