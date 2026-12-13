@@ -14,6 +14,7 @@ import { Badge } from '@staff-web/components/ui/badge'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@staff-web/components/ui/card'
 import { Input } from '@staff-web/components/ui/input'
+import { Label } from '@staff-web/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@staff-web/components/ui/native-select'
 import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
@@ -520,9 +521,12 @@ export function CateringOrdersPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-                Departure date
+              <div className="flex min-w-0 flex-col gap-1">
+                <Label htmlFor="catering-date-filter" className="text-xs font-normal text-muted-foreground">
+                  Departure date
+                </Label>
                 <Input
+                  id="catering-date-filter"
                   type="date"
                   className="min-w-0"
                   value={dateFilter}
@@ -531,10 +535,13 @@ export function CateringOrdersPage() {
                     setPageSize(8)
                   }}
                 />
-              </label>
-              <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-                Sort by departure
+              </div>
+              <div className="flex min-w-0 flex-col gap-1">
+                <Label htmlFor="catering-departure-sort" className="text-xs font-normal text-muted-foreground">
+                  Sort by departure
+                </Label>
                 <NativeSelect
+                  id="catering-departure-sort"
                   className="w-full"
                   value={departureSort}
                   onChange={(e) => {
@@ -545,7 +552,7 @@ export function CateringOrdersPage() {
                   <NativeSelectOption value="latest">Latest first</NativeSelectOption>
                   <NativeSelectOption value="earliest">Earliest first</NativeSelectOption>
                 </NativeSelect>
-              </label>
+              </div>
             </div>
 
             {loading ? (
