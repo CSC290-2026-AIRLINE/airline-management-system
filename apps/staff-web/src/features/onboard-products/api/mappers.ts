@@ -625,6 +625,7 @@ interface WireCateringOrderLine {
 
 interface WireCateringOrder {
   onboardWarnings?: CateringOrder['onboardWarnings']
+  waitingForReport?: CateringOrder['waitingForReport']
   id: string
   flightId: string
   flightNumber: string
@@ -663,6 +664,7 @@ export function mapCateringOrderLine(wire: WireCateringOrderLine): CateringOrder
 export function mapCateringOrder(wire: WireCateringOrder): CateringOrder {
   return {
     onboardWarnings: wire.onboardWarnings,
+    waitingForReport: wire.waitingForReport,
     id: required('GET /api/staff/flights/:flightId/catering-order', 'id', wire.id),
     flightId: required('GET /api/staff/flights/:flightId/catering-order', 'flightId', wire.flightId),
     flightNumber: required('GET /api/staff/flights/:flightId/catering-order', 'flightNumber', wire.flightNumber),

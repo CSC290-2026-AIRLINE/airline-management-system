@@ -23,9 +23,25 @@ const INPUT = {
 
 const paidOrder = (id: string, lines: Array<{ product_id: string; quantity: number }>) => ({ id, product_order_line: lines })
 
-function setup(opts: { paidOrders?: unknown[]; released?: unknown[]; alreadyTransferred?: unknown[]; onboard?: unknown[] } = {}) {
+function setup(
+  opts: {
+    paidOrders?: unknown[]
+    released?: unknown[]
+    alreadyTransferred?: unknown[]
+    onboard?: unknown[]
+    openFlight?: unknown
+    warehouseBatches?: unknown[]
+  } = {},
+) {
   const tx = {
     $queryRaw: jest.fn(),
+    flight: {
+      findUniqueOrThrow: jest
+        .fn()
+        .mockResolvedValue({ id: 'flight-1', aircraft_id: 'aircraft-1', scheduled_dep_at: new Date('2026-11-23T11:00:00Z') }),
+      // An earlier loaded flight on the aircraft that has no report yet.
+      findFirst: jest.fn().mockResolvedValue(opts.openFlight ?? null),
+    },
     $executeRaw: jest.fn().mockResolvedValue(1),
     stock_transfer: {
       create: jest.fn().mockResolvedValue({
@@ -38,7 +54,9 @@ function setup(opts: { paidOrders?: unknown[]; released?: unknown[]; alreadyTran
       }),
     },
     stock_batch: {
-      findMany: jest.fn().mockResolvedValue([{ id: 'batch-1', quantity_remaining: 50, is_damaged: false, expires_at: null }]),
+      findMany: jest
+        .fn()
+        .mockResolvedValue(opts.warehouseBatches ?? [{ id: 'batch-1', quantity_remaining: 50, is_damaged: false, expires_at: null }]),
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
@@ -139,5 +157,29 @@ describe('StockTransfersService reservation release', () => {
 
     expect(tx.stock_transfer.create).not.toHaveBeenCalled()
     expect(reservations.release).not.toHaveBeenCalled()
+  })
+
+  it('waits for the report of an earlier loaded flight on the same aircraft', async () => {
+    const { service, tx } = setup({
+      openFlight: { id: 'flight-0', flight_number: 'FL400', service_date: new Date('2026-11-23T00:00:00Z') },
+    })
+    await expect(service.transferToAircraft(INPUT, new Date('2026-11-23T12:00:00Z'))).rejects.toMatchObject({
+      response: { error: { code: 'PREVIOUS_FLIGHT_OPEN', details: { flightId: 'flight-0' } } },
+    })
+    expect(tx.flight.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ aircraft_id: 'aircraft-1', flight_report: { is: null }, status: { not: 'cancelled' } }),
+      }),
+    )
+    expect(tx.stock_transfer.create).not.toHaveBeenCalled()
+  })
+
+  it('says a batch expires before arrival when it has not expired yet', async () => {
+    const { service } = setup({
+      warehouseBatches: [{ id: 'batch-1', quantity_remaining: 50, is_damaged: false, expires_at: new Date('2026-11-23T11:30:00Z') }],
+    })
+    await expect(service.transferToAircraft(INPUT, new Date('2026-11-23T12:00:00Z'))).rejects.toMatchObject({
+      response: { error: { code: 'BATCH_EXPIRED', message: expect.stringContaining('before the flight arrives') } },
+    })
   })
 })

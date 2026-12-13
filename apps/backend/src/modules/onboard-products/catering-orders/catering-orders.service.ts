@@ -18,7 +18,7 @@ import { Injectable } from '@nestjs/common'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
 import { AuditService } from '../common/audit.service'
-import { aircraftCarryover } from '../common/aircraft-carryover'
+import { aircraftCarryover, unreportedEarlierFlight } from '../common/aircraft-carryover'
 import { SystemClock } from '../common/clock'
 import { FlightContextService } from '../common/flight-context.service'
 import { defaultOffering, type OfferingRow } from '../common/menu'
@@ -63,6 +63,9 @@ export interface CateringOrderDto {
   generatedAt: string
   loadedAt: string | null
   onboardWarnings?: Awaited<ReturnType<typeof aircraftCarryover>>['warnings']
+  // An earlier loaded flight on the same aircraft with no flight report yet. Until it is in, nothing on board
+  // counts toward this order and the transfer answers PREVIOUS_FLIGHT_OPEN.
+  waitingForReport?: { flightId: string; flightNumber: string; serviceDate: string }
   warehouseId: string | null
   aircraftId: string
   cabin: string
@@ -270,7 +273,13 @@ export class CateringOrdersService {
     const onHand = new Map(stock.map((s) => [s.product_id, s.quantity_on_hand]))
     const now = this.clock.now()
     const through = order.flight.scheduled_arr_at > now ? order.flight.scheduled_arr_at : now
-    const plan = order.status === 'generated' ? await aircraftCarryover(this.db, order.flight.aircraft_id, through, now) : null
+    const waiting = order.status === 'generated' ? await unreportedEarlierFlight(this.db, order.flight) : null
+    const plan =
+      order.status !== 'generated'
+        ? null
+        : waiting
+          ? { usable: new Map<string, number>(), warnings: [] }
+          : await aircraftCarryover(this.db, order.flight.aircraft_id, through, now)
     const orders = plan
       ? await this.db.product_order.findMany({
           where: { flight_id: flightId, status: 'confirmed' },
@@ -296,6 +305,15 @@ export class CateringOrdersService {
       aircraftId: order.flight.aircraft_id,
       cabin: 'economy',
       onboardWarnings: plan?.warnings,
+      ...(waiting
+        ? {
+            waitingForReport: {
+              flightId: waiting.id,
+              flightNumber: waiting.flight_number,
+              serviceDate: waiting.service_date.toISOString().slice(0, 10),
+            },
+          }
+        : {}),
       lines: order.catering_order_line.map((l) => {
         const onboard = Math.min(l.quantity_required, plan?.usable.get(l.product_id) ?? 0)
         const toLoad = l.quantity_required - onboard
@@ -350,8 +368,10 @@ export class CateringOrdersService {
 
   // The generation core, shared by the scheduled job (staffId null,
   // first generation only) and the staff refresh (staffId set). The
-  // lines are replaced; stock already transferred for the flight counts
-  // as covered, so a refresh after the transfer does not turn it short.
+  // lines are replaced; usable stock already on the aircraft counts as
+  // covered, so a refresh after the transfer does not turn it short.
+  // While an earlier flight on the aircraft has no report, nothing on
+  // board counts: that flight's closeout decides what stays.
   async generate(flightId: string, staffId: string | null): Promise<CateringOrderDto> {
     const flight = await this.db.flight.findUnique({ where: { id: flightId } })
     if (!flight) throw new ApiErrorException('NOT_FOUND', 'Flight not found.', 404)
@@ -371,7 +391,12 @@ export class CateringOrdersService {
     const warehouse = await this.flightContext.warehouseForFlight(flightId)
     const nowForLoad = this.clock.now()
     const through = flight.scheduled_arr_at > nowForLoad ? flight.scheduled_arr_at : nowForLoad
-    const lines = await this.buildLines(flightId, flight.route_id, warehouse.id, resolved, { aircraftId: flight.aircraft_id, through })
+    const onboard = !(await unreportedEarlierFlight(this.db, flight))
+    const lines = await this.buildLines(flightId, flight.route_id, warehouse.id, resolved, {
+      aircraftId: flight.aircraft_id,
+      through,
+      onboard,
+    })
 
     const now = this.clock.now()
     await this.db.$transaction(async (tx) => {
@@ -551,7 +576,7 @@ export class CateringOrdersService {
     routeId: string,
     warehouseId: string,
     resolved: Record<F12Cabin, ResolvedCabinSetting>,
-    window?: { aircraftId: string; through: Date },
+    window?: { aircraftId: string; through: Date; onboard: boolean },
   ): Promise<LineDraft[]> {
     const orders = await this.db.product_order.findMany({
       where: { flight_id: flightId, status: 'confirmed' },
@@ -606,10 +631,10 @@ export class CateringOrdersService {
     // flight (so a refresh after the transfer is not short). Lines share
     // the pool, so two lines cannot claim the same units.
     const pool = await this.warehousePool(warehouseId, orders, window?.through)
-    if (window) {
+    if (window?.onboard) {
       const { usable } = await aircraftCarryover(this.db, window.aircraftId, window.through, this.clock.now())
       for (const [productId, quantity] of usable) pool.set(productId, (pool.get(productId) ?? 0) + quantity)
-    } else {
+    } else if (!window) {
       const transferred = await this.db.stock_transfer_line.findMany({
         where: { stock_transfer: { flight_id: flightId } },
         select: { product_id: true, quantity: true },

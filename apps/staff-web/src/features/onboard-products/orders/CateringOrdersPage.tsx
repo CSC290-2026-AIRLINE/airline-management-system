@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { CateringApiError, useOnboardApi } from '@staff-web/features/onboard-products/api'
 import { toast } from 'sonner'
-import { Alert, AlertDescription } from '@staff-web/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@staff-web/components/ui/alert'
 import { Badge } from '@staff-web/components/ui/badge'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@staff-web/components/ui/card'
@@ -405,6 +405,7 @@ export function CateringOrdersPage() {
   const selectedStatus: UiStatus | null = selectedFlight ? uiStatus(selectedFlight, selectedOrder) : null
   const selectedWarehouse = selectedFlight ? (warehouses.find((w) => w.id === selectedFlight.warehouseId) ?? null) : null
   const shortLineCount = selectedOrder ? selectedOrder.lines.filter(lineIsShort).length : 0
+  const waitingForReport = selectedOrder?.waitingForReport
   const totalUnits = selectedOrder ? selectedOrder.lines.reduce((acc, l) => acc + l.quantityRequired, 0) : 0
   const totalShort = selectedOrder ? selectedOrder.lines.reduce((acc, l) => acc + l.quantityShort, 0) : 0
 
@@ -625,8 +626,14 @@ export function CateringOrdersPage() {
                     <Button
                       type="button"
                       onClick={() => setPendingAction('transfer')}
-                      disabled={busy || shortLineCount > 0}
-                      title={shortLineCount > 0 ? 'Some items are short: receive stock first' : undefined}
+                      disabled={busy || shortLineCount > 0 || waitingForReport != null}
+                      title={
+                        waitingForReport
+                          ? `Submit the flight report for ${waitingForReport.flightNumber} first`
+                          : shortLineCount > 0
+                            ? 'Some items are short: receive stock first'
+                            : undefined
+                      }
                     >
                       Transfer to aircraft
                     </Button>
@@ -750,19 +757,38 @@ export function CateringOrdersPage() {
                 {selectedOrder && selectedOrder.status !== 'open' && selectedStatus !== 'void' && (
                   <>
                     <h3 className="text-sm font-semibold">Catering plan</h3>
-                    {selectedOrder.onboardWarnings?.map((warning, index) => (
-                      <p key={index} className="text-sm text-muted-foreground">
-                        {warning.productName} ({warning.quantity}):{' '}
-                        {
-                          {
-                            damaged: 'Damaged - remove',
-                            expired: 'Expired - remove',
-                            expires_before_arrival: 'Expires before arrival - replace',
-                            expiring_soon: 'Expiring soon after arrival',
-                          }[warning.reason]
-                        }
-                      </p>
-                    ))}
+                    {waitingForReport && (
+                      <Alert variant="destructive">
+                        <AlertTitle>Waiting for the {waitingForReport.flightNumber} flight report</AlertTitle>
+                        <AlertDescription>
+                          {waitingForReport.flightNumber} on {waitingForReport.serviceDate} flew this aircraft before and its flight report
+                          is not in yet. Its stock is still on board, so nothing on board counts toward this order. Submit that report
+                          before transferring.
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    {selectedOrder.onboardWarnings && selectedOrder.onboardWarnings.length > 0 && (
+                      <Alert>
+                        <AlertTitle>Check the stock already on board</AlertTitle>
+                        <AlertDescription>
+                          <ul className="list-disc pl-4">
+                            {selectedOrder.onboardWarnings.map((warning, index) => (
+                              <li key={index}>
+                                {warning.productName} ({warning.quantity}):{' '}
+                                {
+                                  {
+                                    damaged: 'Damaged - remove',
+                                    expired: 'Expired - remove',
+                                    expires_before_arrival: 'Expires before arrival - replace',
+                                    expiring_soon: 'Expiring soon after arrival',
+                                  }[warning.reason]
+                                }
+                              </li>
+                            ))}
+                          </ul>
+                        </AlertDescription>
+                      </Alert>
+                    )}
                     <Table>
                       <TableHeader>
                         <TableRow>

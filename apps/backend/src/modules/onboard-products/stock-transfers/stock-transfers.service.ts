@@ -5,16 +5,21 @@
 //   - the batch with the earliest expiry goes first;
 //   - an expired or damaged batch is never transferred (BATCH_EXPIRED);
 //   - a line the warehouse cannot cover is a STOCK_SHORTFALL;
-//   - the transfer is safe to retry: the quantity already transferred
-//     for the flight is subtracted first, so a second call moves
-//     nothing and returns the transfers that already exist.
+//   - a batch that expires before the flight arrives is not loaded
+//     either (BATCH_EXPIRED);
+//   - the catering order loads only what usable aircraft stock does not
+//     already cover, so a retry moves nothing and returns the transfers
+//     that already exist;
+//   - it waits for the flight report of an earlier loaded flight on the
+//     same aircraft (PREVIOUS_FLIGHT_OPEN): until then that flight's
+//     stock is on board and would count toward this one.
 
 import { Injectable } from '@nestjs/common'
 import type { Prisma } from '../../../db/generated/prisma/client'
 import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
 import { AuditService } from '../common/audit.service'
-import { aircraftCarryover } from '../common/aircraft-carryover'
+import { aircraftCarryover, unreportedEarlierFlight, unreportedFlightMessage } from '../common/aircraft-carryover'
 import { SystemClock } from '../common/clock'
 import { ReservationsService } from '../common/reservations.service'
 
@@ -94,7 +99,15 @@ export class StockTransfersService {
   async transferToAircraft(input: TransferToAircraftInput, usableThrough: Date): Promise<StockTransferDto | null>
   async transferToAircraft(input: TransferToAircraftInput, usableThrough?: Date): Promise<StockTransferDto | null> {
     return this.db.$transaction(async (tx) => {
-      if (usableThrough) await tx.$queryRaw`SELECT id FROM aircraft WHERE id = ${input.aircraftId}::uuid FOR UPDATE`
+      if (usableThrough) {
+        await tx.$queryRaw`SELECT id FROM aircraft WHERE id = ${input.aircraftId}::uuid FOR UPDATE`
+        const flight = await tx.flight.findUniqueOrThrow({
+          where: { id: input.flightId },
+          select: { id: true, aircraft_id: true, scheduled_dep_at: true },
+        })
+        const open = await unreportedEarlierFlight(tx, flight)
+        if (open) throw new ApiErrorException('PREVIOUS_FLIGHT_OPEN', unreportedFlightMessage(open), 409, { flightId: open.id })
+      }
       const through = usableThrough && usableThrough > input.occurredAt ? usableThrough : input.occurredAt
       const already = usableThrough
         ? (await aircraftCarryover(tx, input.aircraftId, through, input.occurredAt)).usable
@@ -137,11 +150,14 @@ export class StockTransfersService {
         const usable = batches.filter((b) => !b.is_damaged && (b.expires_at == null || b.expires_at > through))
         if (usable.length === 0 && batches.length > 0) {
           const blocked = batches[0]
+          const expiry = blocked.expires_at?.toISOString()
           throw new ApiErrorException(
             'BATCH_EXPIRED',
             blocked.is_damaged
               ? `The only batch of product ${line.productId} is damaged.`
-              : `The only batch of product ${line.productId} expired on ${blocked.expires_at?.toISOString()}.`,
+              : blocked.expires_at && blocked.expires_at > input.occurredAt
+                ? `The only batch of product ${line.productId} expires on ${expiry}, before the flight arrives.`
+                : `The only batch of product ${line.productId} expired on ${expiry}.`,
             409,
             {
               product: line.productId,

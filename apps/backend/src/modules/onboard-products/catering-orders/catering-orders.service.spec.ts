@@ -31,6 +31,7 @@ interface SetupOptions {
   resolved?: unknown
   perCabin?: Record<string, { passengers: number; ordered: number }>
   defaults?: Record<string, string>
+  onboard?: unknown[]
 }
 
 const PAID_ORDERS = [
@@ -44,6 +45,15 @@ function setup(opts: SetupOptions) {
     warehouse_stock: { findMany: jest.fn().mockResolvedValue(opts.stock) },
     stock_transfer_line: { findMany: jest.fn().mockResolvedValue(opts.transferred) },
     stock_movement: { findMany: jest.fn().mockResolvedValue(opts.released ?? []) },
+    aircraft_stock: { findMany: jest.fn().mockResolvedValue(opts.onboard ?? []) },
+    stock_batch: {
+      groupBy: jest.fn().mockResolvedValue(
+        (opts.stock as Array<{ product_id: string; quantity_on_hand: number }>).map((row) => ({
+          product_id: row.product_id,
+          _sum: { quantity_remaining: row.quantity_on_hand },
+        })),
+      ),
+    },
   }
   const service = new CateringOrdersService(
     db as unknown as DbService,
@@ -55,12 +65,13 @@ function setup(opts: SetupOptions) {
   const internals = service as unknown as {
     passengerSummary: () => Promise<Map<string, unknown>>
     defaultOfferings: () => Promise<Map<string, string>>
-    buildLines: (flightId: string, routeId: string, warehouseId: string, resolved: unknown) => Promise<LineDraft[]>
+    buildLines: (flightId: string, routeId: string, warehouseId: string, resolved: unknown, window?: unknown) => Promise<LineDraft[]>
   }
   const perCabin = new Map(Object.entries(opts.perCabin ?? {}))
   jest.spyOn(internals, 'passengerSummary').mockResolvedValue(new Map([['flight-1', { passengers: 0, orderedMeals: 0, perCabin }]]))
   jest.spyOn(internals, 'defaultOfferings').mockResolvedValue(new Map(Object.entries(opts.defaults ?? {})))
-  return () => internals.buildLines('flight-1', 'route-1', 'wh-1', opts.resolved ?? NO_DEFAULT_MEALS)
+  return (window?: { aircraftId: string; through: Date; onboard: boolean }) =>
+    internals.buildLines('flight-1', 'route-1', 'wh-1', opts.resolved ?? NO_DEFAULT_MEALS, window)
 }
 
 const shorts = (lines: LineDraft[]) => lines.map((l) => [l.cabin, l.quantityShort])
@@ -103,6 +114,25 @@ describe('CateringOrdersService shortage count', () => {
     expect(shorts(await buildLines())).toEqual([
       ['economy', 0],
       ['business', 1],
+    ])
+  })
+
+  it('counts usable aircraft stock only once no earlier flight on the aircraft is waiting for its report', async () => {
+    const meal = { name: 'Meal A', category: 'meal' }
+    const buildLines = setup({
+      stock: [{ product_id: 'meal-a', quantity_on_hand: 0, quantity_reserved: 0 }],
+      transferred: [],
+      onboard: [{ product_id: 'meal-a', quantity: 5, stock_batch: { product: meal, is_damaged: false, expires_at: null } }],
+    })
+    const window = { aircraftId: 'aircraft-1', through: new Date(Date.now() + 3600_000) }
+    expect(shorts(await buildLines({ ...window, onboard: true }))).toEqual([
+      ['economy', 0],
+      ['business', 0],
+    ])
+    // The 5 on board may be the earlier flight's meals, which its closeout discards.
+    expect(shorts(await buildLines({ ...window, onboard: false }))).toEqual([
+      ['economy', 3],
+      ['business', 2],
     ])
   })
 })

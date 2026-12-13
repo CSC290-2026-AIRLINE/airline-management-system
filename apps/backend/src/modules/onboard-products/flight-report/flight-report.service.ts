@@ -14,6 +14,16 @@ import { SystemClock } from '../common/clock'
 import { SalesService } from '../sales/sales.service'
 import { CateringOrdersService } from '../catering-orders/catering-orders.service'
 
+// Notes on the aircraft stock movements written at submit. The report view
+// finds the closeout discards by this note, so the writer and the reader
+// share it.
+export const CLOSEOUT_DISCARD_NOTE = 'discarded at flight closeout'
+// Units served or sold on board. The ledger has no consumption type, and an
+// adjust needs one of the four reasons, so these are adjust +
+// count_correction on an aircraft. A report on stock corrections should
+// leave out the rows with this note.
+export const FLIGHT_CONSUMPTION_NOTE = 'served or sold on flight'
+
 export interface FlightReportLineDto {
   id: string
   productId: string
@@ -69,7 +79,7 @@ export class FlightReportService {
     if (!row) return null
     const discards = await this.db.stock_movement.groupBy({
       by: ['product_id'],
-      where: { flight_id: flightId, aircraft_id: { not: null }, type: 'discard', note: 'discarded at flight closeout' },
+      where: { flight_id: flightId, aircraft_id: { not: null }, type: 'discard', note: CLOSEOUT_DISCARD_NOTE },
       _sum: { quantity: true },
     })
     const discardedByProduct = new Map(discards.map((entry) => [entry.product_id, -(entry._sum.quantity ?? 0)]))
@@ -239,14 +249,14 @@ export class FlightReportService {
             if (carryover === row.quantity) continue
             await tx.aircraft_stock.update({ where: { id: row.id }, data: { quantity: carryover } })
             for (const movement of [
-              { quantity: used, type: 'adjust', reason: 'count_correction', note: 'served or sold on flight' },
+              { quantity: used, type: 'adjust', reason: 'count_correction', note: FLIGHT_CONSUMPTION_NOTE },
               { quantity: broken, type: 'discard', reason: 'damage', note: 'damaged on flight' },
               { quantity: thrownAway, type: 'discard', reason: null, note: 'wasted on flight' },
               {
                 quantity: leftover - carryover,
                 type: 'discard',
                 reason: batch.is_damaged ? 'damage' : expired ? 'expired' : null,
-                note: 'discarded at flight closeout',
+                note: CLOSEOUT_DISCARD_NOTE,
               },
             ]) {
               if (!movement.quantity) continue

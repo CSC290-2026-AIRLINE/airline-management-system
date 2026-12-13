@@ -137,7 +137,7 @@ interface UsageRow {
 
 function buildUsageRows(
   products: Product[],
-  aircraftRows: Array<{ productId: string; quantity: number }>,
+  aircraftRows: Array<{ productId: string; productName: string; quantity: number }>,
   sales: ProductSale[],
   report: FlightReport | null,
 ): UsageRow[] {
@@ -168,16 +168,20 @@ function buildUsageRows(
   for (const s of sales) {
     soldByProduct.set(s.productId, (soldByProduct.get(s.productId) ?? 0) + s.quantity)
   }
-  for (const [productId, initial] of byProduct) {
+  // The server wants every onboard or sold product reported, so a product missing from the catalog list (for example
+  // one deactivated after loading) still gets a row, named from the stock or the sale.
+  const names = new Map<string, string>()
+  for (const r of aircraftRows) names.set(r.productId, r.productName)
+  for (const sale of sales) if (!names.has(sale.productId)) names.set(sale.productId, sale.productName)
+  for (const productId of names.keys()) {
     const product = products.find((p) => p.id === productId)
-    if (!product) continue
     const saved = report?.lines.find((l) => l.productId === productId)
     const sold = soldByProduct.get(productId) ?? 0
-    const initialClamped = Math.max(0, initial)
+    const initialClamped = Math.max(0, byProduct.get(productId) ?? 0)
     rows.push({
       productId,
-      productName: product.name,
-      category: product.category,
+      productName: product?.name ?? names.get(productId) ?? productId,
+      category: product?.category ?? 'meal',
       initial: initialClamped,
       sold,
       served: saved?.served ?? 0,
@@ -305,8 +309,10 @@ export function FlightReportPage() {
       api.flightReport.getFlightReport(selectedId),
       api.flightReport.listFlightSales(selectedId),
       aId != null
-        ? api.flightReport.getAircraftStock(aId).then((rows) => rows.map((r) => ({ productId: r.productId, quantity: r.quantity })))
-        : Promise.resolve([] as Array<{ productId: string; quantity: number }>),
+        ? api.flightReport
+            .getAircraftStock(aId)
+            .then((rows) => rows.map((r) => ({ productId: r.productId, productName: r.productName, quantity: r.quantity })))
+        : Promise.resolve([] as Array<{ productId: string; productName: string; quantity: number }>),
     ])
       .then(async ([reportData, salesData, stockData]) => {
         if (cancelled) return
@@ -334,8 +340,10 @@ export function FlightReportPage() {
       api.flightReport.getFlightReport(selectedId),
       api.flightReport.listFlightSales(selectedId),
       aircraftId != null
-        ? api.flightReport.getAircraftStock(aircraftId).then((rows) => rows.map((r) => ({ productId: r.productId, quantity: r.quantity })))
-        : Promise.resolve([] as Array<{ productId: string; quantity: number }>),
+        ? api.flightReport
+            .getAircraftStock(aircraftId)
+            .then((rows) => rows.map((r) => ({ productId: r.productId, productName: r.productName, quantity: r.quantity })))
+        : Promise.resolve([] as Array<{ productId: string; productName: string; quantity: number }>),
     ])
     setReport(reportData)
     setSales(salesData)
