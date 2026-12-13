@@ -39,6 +39,8 @@ export function rosterRules(limits: RuleLimits): RosterRuleDefinition[] {
       severity: 'law',
     },
     { code: 'LICENCE_EXPIRED', label: 'Licence valid on the flight date', severity: 'law' },
+    { code: 'NO_TYPE_RATING', label: 'Pilots rated on the aircraft type', severity: 'law' },
+    { code: 'WRONG_FLEET', label: 'Crew fly their own fleet', severity: 'law' },
     {
       code: 'NO_LOCAL_CREW',
       label: `At least ${limits.minLocalCrew} cabin crew who speak the destination language`,
@@ -50,13 +52,13 @@ export function rosterRules(limits: RuleLimits): RosterRuleDefinition[] {
 }
 
 export const ROSTER_RULES_FOOTNOTE =
-  'Rules 1 to 6 are law: a break must be fixed with a swap. Rules 7 and 8 are company rules: a break can be overridden with a ' +
+  'Rules 1 to 8 are law: a break must be fixed with a swap. Rules 9 and 10 are company rules: a break can be overridden with a ' +
   'written reason. Where a destination country has a stricter rest or duty limit, the stricter one is used.'
 
 /**
  * The six rules the "Rules used" card shows, in the order the design lists them.
  *
- * The licence and seat-count rules are not cards of their own: they are
+ * The licence, type-rating, fleet and seat-count rules are not cards of their own: they are
  * the same "every leg needs a valid crew" requirement, which `rosterRulesNote` states in one
  * sentence. `rosterRules` above stays the full list, because the break list needs every code.
  */
@@ -119,8 +121,9 @@ export function rosterRulesNoteCompact(limits: RuleLimits, aircraftType?: string
   // Rules 1-3 are consecutive, so they read as a range: `1–3 and 6`.
   const lawText = law.length === 4 ? `${law[0]}–${law[2]} and ${law[3]}` : joinNumbers(law)
   const leg = aircraftType ? `Each ${aircraftType} leg` : 'Each leg'
+  const rating = aircraftType ? `${aircraftType} type rating` : 'type rating'
   return (
-    `${leg}: 1 captain, 1 first officer, 1 cabin crew per ${limits.seatsPerCabinCrew} seats, valid licence. ` +
+    `${leg}: 1 captain, 1 first officer, 1 cabin crew per ${limits.seatsPerCabinCrew} seats, valid licence and ${rating}. ` +
     `Rules ${lawText} must be fixed by a swap; ${joinNumbers(company)} can be overridden with a reason.`
   )
 }
@@ -131,8 +134,9 @@ export function rosterRulesNote(limits: RuleLimits, aircraftType?: string): stri
   const law = rules.filter((rule) => rule.severity === 'law').map((rule) => rule.number)
   const company = rules.filter((rule) => rule.severity === 'company').map((rule) => rule.number)
   const leg = aircraftType ? `Each ${aircraftType} leg` : 'Each leg'
+  const rating = aircraftType ? `a type rating for the ${aircraftType}` : 'a type rating for the aircraft'
   return (
-    `${leg} needs 1 captain, 1 first officer and 1 cabin crew per ${limits.seatsPerCabinCrew} seats (Feature 9), all with a valid licence. ` +
+    `${leg} needs 1 captain, 1 first officer and 1 cabin crew per ${limits.seatsPerCabinCrew} seats (Feature 9), all with a valid licence; pilots need ${rating}. ` +
     `Rules ${joinNumbers(law)} are law: a break must be fixed with a swap. Rules ${joinNumbers(company)} are company rules: a break can be overridden with a written reason.`
   )
 }

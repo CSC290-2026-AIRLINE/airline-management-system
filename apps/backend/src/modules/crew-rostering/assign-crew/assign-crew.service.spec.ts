@@ -385,14 +385,19 @@ describe('AssignCrewService.evaluate police seats', () => {
 })
 
 describe('AssignCrewService aircraft type', () => {
+  const RATED = new Date('2030-01-01T00:00:00Z')
+  const onA333 = (id: string, role: string) => ({
+    ...crew(id, role),
+    fleet_aircraft_type: 'A333',
+    crew_certification: [{ aircraft_type: 'A333', expires_on: RATED }],
+  })
   const a333 = pairing([leg('1', '2026-09-15T01:00:00Z', '2026-09-15T07:00:00Z', { aircraftType: 'A333' })])
-  /** A pilot created without a type rating, as the create form now makes them. */
-  const unrated = (id: string, role: string) => ({ ...crew(id, role), crew_certification: [] })
 
-  it('crews any aircraft with anyone free, a pilot with no type rating included', () => {
+  it('ties only pilots to the aircraft type: cabin crew and police on the A320 still crew an A333', () => {
     const pool = [
-      unrated('captain-new', 'captain'),
-      unrated('fo-new', 'first_officer'),
+      crew('captain-320', 'captain'),
+      onA333('captain-333', 'captain'),
+      onA333('fo-333', 'first_officer'),
       ...['1', '2', '3', '4'].map((id) => crew(`cabin-${id}`, 'cabin_crew')),
       crew('police-1', 'police'),
       crew('police-2', 'police'),
@@ -400,36 +405,22 @@ describe('AssignCrewService aircraft type', () => {
 
     const plan = internals(service()).planPairing(a333, pool, new Map(), { random: () => 0 })
 
-    expect(plan.captain.map((member) => member.id)).toEqual(['captain-new'])
-    expect(plan.first_officer.map((member) => member.id)).toEqual(['fo-new'])
+    expect(plan.captain.map((member) => member.id)).toEqual(['captain-333'])
+    expect(plan.first_officer.map((member) => member.id)).toEqual(['fo-333'])
     expect(plan.cabin_crew).toHaveLength(4)
     expect(plan.police).toHaveLength(2)
   })
 
-  it('raises no aircraft break for anyone on another type or without a type rating', () => {
+  it('raises WRONG_FLEET for a pilot on another type, never for cabin crew', () => {
     const evaluate = (...args: unknown[]) =>
       (service() as unknown as { evaluate: (...a: unknown[]) => { rule: string; crewId: string | null }[] }).evaluate(...args)
     const context = { defaults: LIMITS, countryRules: new Map(), airportCountry: new Map(), countryLanguages: new Map(), timeZone: 'UTC' }
-    const seat = (id: string, role: string, member = crew(id, role)) => ({
-      pairing_leg_id: '1',
-      pairing_id: 'p-1',
-      crew_id: id,
-      role,
-      crew: member,
-    })
+    const seat = (id: string, role: string) => ({ pairing_leg_id: '1', pairing_id: 'p-1', crew_id: id, role, crew: crew(id, role) })
 
-    const found = evaluate(
-      [a333],
-      [
-        seat('captain-320', 'captain'),
-        seat('fo-new', 'first_officer', unrated('fo-new', 'first_officer')),
-        seat('cabin-320', 'cabin_crew'),
-      ],
-      new Map(),
-      context,
-    )
+    const found = evaluate([a333], [seat('captain-320', 'captain'), seat('cabin-320', 'cabin_crew')], new Map(), context)
+    const wrongFleet = found.filter((item) => item.rule === 'WRONG_FLEET').map((item) => item.crewId)
 
-    expect(found.filter((item) => item.rule === 'WRONG_FLEET' || item.rule === 'NO_TYPE_RATING')).toEqual([])
+    expect(wrongFleet).toEqual(['captain-320'])
   })
 })
 
@@ -681,12 +672,12 @@ describe('AssignCrewService not-crewed pairings', () => {
   const toResult = (instance: AssignCrewService) =>
     (instance as unknown as { toResult: (...args: unknown[]) => { notCrewed: unknown[] } }).toResult.bind(instance)
 
-  it('lists a pairing with nobody on it, with no aircraft reason since anyone can crew any type', () => {
-    const result = toResult(service())(run, [a320, atr], onA320, [])
-    expect(result.notCrewed).toEqual([{ pairingId: 'p-2', code: 'P-2', reason: null }])
+  it('lists a pairing with nobody on it, and says why when no crew at the base flies its aircraft', () => {
+    const result = toResult(service())(run, [a320, atr], onA320, [], new Set(['A320-200']))
+    expect(result.notCrewed).toEqual([{ pairingId: 'p-2', code: 'P-2', reason: 'Nobody at BKK flies the ATR 72-600.' }])
   })
 
   it('lists nothing while nobody is crewed at all, since the whole run is then judged', () => {
-    expect(toResult(service())(run, [a320, atr], [], []).notCrewed).toEqual([])
+    expect(toResult(service())(run, [a320, atr], [], [], new Set(['A320-200'])).notCrewed).toEqual([])
   })
 })

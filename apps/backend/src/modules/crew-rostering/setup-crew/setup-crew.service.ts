@@ -118,8 +118,8 @@ export interface CrewProfileInput {
   email: string | null
   phone: string | null
   /**
-   * Create only, pilots only, optional: when set, the profile is created with a type rating for its fleet that expires on
-   * this date. The create form no longer sends it, since crew are rostered on any aircraft. Ignored on an edit.
+   * Create only, pilots only: when set, the profile is created with a type rating for its fleet that expires on this date.
+   * A pilot cannot be rostered without one, so a new pilot is usable the moment the profile exists. Ignored on an edit.
    */
   typeRatingExpiresOn?: string | null
 }
@@ -378,7 +378,8 @@ export class SetupCrewService {
       const ratingExpiresOn = input.typeRatingExpiresOn ?? null
       if (!PILOT_ROLES.includes(input.role) || ratingExpiresOn === null) return row
 
-      // A rating sent with the profile is added in the same write, the same as Add certification would add it afterwards.
+      // A pilot is rostered only with a current type rating for the fleet, so it is added with the profile, in the same
+      // write, the same as Add certification would add it afterwards.
       const rating = await tx.crew_certification.create({
         data: { crew_id: row.id, name: 'Type rating', aircraft_type: fleet, expires_on: new Date(ratingExpiresOn) },
         select: { id: true, name: true, aircraft_type: true, expires_on: true },

@@ -1347,7 +1347,9 @@ export class FixPublishService {
     const checks: CandidateCheckRow[] = []
 
     const lastDate = scope.reduce((latest, leg) => (leg.serviceDate > latest ? leg.serviceDate : latest), '')
+    const model = scope[0]?.aircraftType ?? ''
     const role = member.role as SeatRole
+    const isPilot = role === 'captain' || role === 'first_officer'
     // A sick call leaves the seat empty with no subject, so the person who came off has to be ruled out here.
     const cameOff = scope.some((leg) => world.removed.get(`${leg.id}|${member.role}`)?.crewId === member.id)
     // The picker already filters on both, so these only bite when a swap is asked for directly: the seat is the
@@ -1361,8 +1363,17 @@ export class FixPublishService {
     } else if (cameOff) {
       eligible = `${shortName(member)} came off this seat and cannot cover it.`
     } else if (isoDate(member.licence_expires_on) < lastDate) {
-      // Crew are not tied to an aircraft type: anyone free can take the flight, so a new crew member can always fill the seat.
       eligible = `Licence expires ${isoDate(member.licence_expires_on)}, before ${lastDate}.`
+    } else if (isPilot && scope.some((leg) => leg.aircraftType !== member.fleet_aircraft_type)) {
+      // Only pilots are tied to an aircraft type; cabin crew and police work on any of them.
+      eligible = `Flies the ${member.fleet_aircraft_type}, but this flight is a ${model}.`
+    } else if (
+      isPilot &&
+      !member.crew_certification.some((cert) =>
+        scope.every((leg) => cert.aircraft_type === leg.aircraftType && isoDate(cert.expires_on) >= leg.serviceDate),
+      )
+    ) {
+      eligible = `No valid ${model} type rating on ${lastDate}.`
     }
     checks.push({ label: 'Qualified', ok: eligible === undefined, reason: eligible })
 
