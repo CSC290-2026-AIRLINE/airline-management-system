@@ -750,12 +750,31 @@ export function CateringOrdersPage() {
                 {selectedOrder && selectedOrder.status !== 'open' && selectedStatus !== 'void' && (
                   <>
                     <h3 className="text-sm font-semibold">Catering plan</h3>
+                    {selectedOrder.onboardWarnings?.map((warning, index) => (
+                      <p key={index} className="text-sm text-muted-foreground">
+                        {warning.productName} ({warning.quantity}):{' '}
+                        {
+                          {
+                            damaged: 'Damaged - remove',
+                            expired: 'Expired - remove',
+                            expires_before_arrival: 'Expires before arrival - replace',
+                            expiring_soon: 'Expiring soon after arrival',
+                          }[warning.reason]
+                        }
+                      </p>
+                    ))}
                     <Table>
                       <TableHeader>
                         <TableRow>
                           <TableHead>Item</TableHead>
                           <TableHead>Cabin</TableHead>
                           <TableHead className="text-right">Required</TableHead>
+                          {selectedStatus === 'order_ready' && (
+                            <>
+                              <TableHead className="text-right">Usable onboard</TableHead>
+                              <TableHead className="text-right">To load</TableHead>
+                            </>
+                          )}
                           <TableHead className="text-right">In warehouse</TableHead>
                           <TableHead className="text-right">Shortfall</TableHead>
                         </TableRow>
@@ -781,6 +800,14 @@ export function CateringOrdersPage() {
                                   <Badge variant="outline">{cabinLabel(line.cabin)}</Badge>
                                 </TableCell>
                                 <TableCell className="text-right tabular-nums">{formatQuantity(line.quantityRequired)}</TableCell>
+                                {selectedStatus === 'order_ready' && (
+                                  <>
+                                    <TableCell className="text-right tabular-nums">{formatQuantity(line.quantityOnboard ?? 0)}</TableCell>
+                                    <TableCell className="text-right tabular-nums">
+                                      {formatQuantity(line.quantityToLoad ?? line.quantityRequired)}
+                                    </TableCell>
+                                  </>
+                                )}
                                 <TableCell className="text-right tabular-nums">{formatQuantity(inWh)}</TableCell>
                                 <TableCell className={cn('text-right tabular-nums', short > 0 && 'font-semibold text-destructive')}>
                                   {formatQuantity(short)}

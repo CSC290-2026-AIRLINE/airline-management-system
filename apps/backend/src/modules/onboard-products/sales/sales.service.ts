@@ -1,3 +1,4 @@
+import type { Prisma } from '../../../db/generated/prisma/client'
 // SalesService: CRUD over product_sale. payment_id is opaque to F12
 // (F5 owns payments). Total amount is quantity * unit_price_amount.
 // Unit cost is filled in by the flight-report submit using the
@@ -121,10 +122,10 @@ export class SalesService {
   // using the earliest-expiring valid batch on the aircraft. Called
   // from flight-report.submit and from sales.update when the report
   // already exists.
-  async fillUnitCosts(flightId: string, aircraftId: string): Promise<void> {
-    const sales = await this.db.product_sale.findMany({ where: { flight_id: flightId } })
+  async fillUnitCosts(flightId: string, aircraftId: string, db: Prisma.TransactionClient = this.db): Promise<void> {
+    const sales = await db.product_sale.findMany({ where: { flight_id: flightId } })
     for (const sale of sales) {
-      const batch = await this.db.aircraft_stock.findFirst({
+      const batch = await db.aircraft_stock.findFirst({
         where: { aircraft_id: aircraftId, product_id: sale.product_id, quantity: { gt: 0 } },
         include: { stock_batch: true },
         orderBy: [{ stock_batch: { expires_at: 'asc' } }],
@@ -134,10 +135,10 @@ export class SalesService {
         cost = Number(batch.stock_batch.unit_cost_amount)
       }
       if (cost == null) {
-        const product = await this.db.product.findUnique({ where: { id: sale.product_id } })
+        const product = await db.product.findUnique({ where: { id: sale.product_id } })
         if (product?.purchase_cost_amount != null) cost = Number(product.purchase_cost_amount)
       }
-      await this.db.product_sale.update({ where: { id: sale.id }, data: { unit_cost_amount: cost } })
+      await db.product_sale.update({ where: { id: sale.id }, data: { unit_cost_amount: cost } })
     }
   }
 

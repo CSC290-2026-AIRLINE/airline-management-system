@@ -9049,9 +9049,10 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
     },
   })
   for (const tl of [
-    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P002, batch_id: IDS.batch.B002, qty: 20 },
-    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P011, batch_id: IDS.batch.B008, qty: 60 },
-    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P001, batch_id: IDS.batch.B001, qty: 40 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P002, batch_id: IDS.batch.B002, qty: 20, retained: 0 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P011, batch_id: IDS.batch.B008, qty: 60, retained: 55 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P001, batch_id: IDS.batch.B001, qty: 40, retained: 0 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P012, batch_id: IDS.batch.B005, qty: 2, retained: 0 },
   ]) {
     const existingLine = await prisma.stock_transfer_line.findFirst({
       where: { stock_transfer_id: tl.stock_transfer_id, product_id: tl.product_id, stock_batch_id: tl.batch_id },
@@ -9071,8 +9072,8 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
     }
     await prisma.aircraft_stock.upsert({
       where: { aircraft_id_stock_batch_id: { aircraft_id: IDS.aircraft.FYB, stock_batch_id: tl.batch_id } },
-      update: { quantity: tl.qty },
-      create: { aircraft_id: IDS.aircraft.FYB, product_id: tl.product_id, stock_batch_id: tl.batch_id, quantity: tl.qty },
+      update: { quantity: tl.retained },
+      create: { aircraft_id: IDS.aircraft.FYB, product_id: tl.product_id, stock_batch_id: tl.batch_id, quantity: tl.retained },
     })
   }
 
@@ -9153,8 +9154,13 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
     }
     await prisma.aircraft_stock.upsert({
       where: { aircraft_id_stock_batch_id: { aircraft_id: IDS.aircraft.FYB, stock_batch_id: tl.batch_id } },
-      update: { quantity: tl.qty },
-      create: { aircraft_id: IDS.aircraft.FYB, product_id: tl.product_id, stock_batch_id: tl.batch_id, quantity: tl.qty },
+      update: { quantity: tl.qty + (tl.product_id === IDS.product.P011 ? 55 : 0) },
+      create: {
+        aircraft_id: IDS.aircraft.FYB,
+        product_id: tl.product_id,
+        stock_batch_id: tl.batch_id,
+        quantity: tl.qty + (tl.product_id === IDS.product.P011 ? 55 : 0),
+      },
     })
   }
 
@@ -9173,7 +9179,8 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
   for (const rl of [
     { product_id: IDS.product.P001, initial: 40, served: 35, sold: 0, wasted: 2, damaged: 0 },
     { product_id: IDS.product.P002, initial: 20, served: 16, sold: 0, wasted: 1, damaged: 0 },
-    { product_id: IDS.product.P011, initial: 60, served: 0, sold: 0, wasted: 0, damaged: 0 },
+    { product_id: IDS.product.P011, initial: 60, served: 0, sold: 5, wasted: 0, damaged: 0 },
+    { product_id: IDS.product.P012, initial: 2, served: 0, sold: 2, wasted: 0, damaged: 0 },
   ]) {
     const remaining = rl.initial - rl.served - rl.sold - rl.wasted - rl.damaged
     const existingLine = await prisma.flight_report_line.findFirst({

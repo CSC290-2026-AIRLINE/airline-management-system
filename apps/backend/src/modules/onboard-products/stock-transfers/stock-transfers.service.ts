@@ -1,3 +1,4 @@
+import { aircraftCarryover } from '../common/aircraft-carryover'
 // StockTransfersService: FEFO pull from the warehouse into the
 // aircraft.
 //
@@ -65,50 +66,56 @@ export class StockTransfersService {
       // Already transferred: the retry has nothing to do.
       return this.listByFlight(flightId)
     }
+    if (order.status !== 'generated') throw new ApiErrorException('CATERING_CLOSED', 'Catering order is unavailable for loading.', 409)
     if (order.catering_order_line.length === 0) return []
-    const short = order.catering_order_line.find((l) => l.quantity_short > 0)
-    if (short) {
-      throw new ApiErrorException(
-        'STOCK_SHORTFALL',
-        `The order is short ${short.quantity_short} unit(s) of product ${short.product_id}.`,
-        409,
-        { product: short.product_id, short: short.quantity_short },
-      )
-    }
-
     const grouped = new Map<string, number>()
     for (const line of order.catering_order_line) {
       grouped.set(line.product_id, (grouped.get(line.product_id) ?? 0) + line.quantity_required)
     }
-    const transfer = await this.transferToAircraft({
-      flightId,
-      aircraftId: order.flight.aircraft_id,
-      warehouseId: order.warehouse_id,
-      lines: [...grouped.entries()].map(([productId, quantity]) => ({ productId, quantity })),
-      staffId,
-      occurredAt: this.clock.now(),
-    })
+    const transfer = await this.transferToAircraft(
+      {
+        flightId,
+        aircraftId: order.flight.aircraft_id,
+        warehouseId: order.warehouse_id,
+        lines: [...grouped.entries()].map(([productId, quantity]) => ({ productId, quantity })),
+        staffId,
+        occurredAt: this.clock.now(),
+      },
+      order.flight.scheduled_arr_at,
+    )
+    if (!transfer) return this.listByFlight(flightId)
     return [transfer, ...(await this.listByFlight(flightId)).filter((t) => t.id !== transfer.id)]
   }
 
   // The main path: it takes a list of (product, quantity) pairs,
   // FEFO-picks the batches, and writes the transfer + aircraft_stock +
   // stock_movements atomically.
-  async transferToAircraft(input: TransferToAircraftInput): Promise<StockTransferDto> {
-    const already = await this.transferredQuantities(input.flightId)
-    const pending = input.lines
-      .map((line) => ({ productId: line.productId, quantity: Math.max(0, line.quantity - (already.get(line.productId) ?? 0)) }))
-      .filter((line) => line.quantity > 0)
-
-    // Everything the caller asked for is already on the aircraft:
-    // the retry has nothing to move.
-    if (pending.length === 0) {
-      const existing = await this.listByFlight(input.flightId)
-      if (existing.length > 0) return existing[0]
-      throw new ApiErrorException('STOCK_SHORTFALL', 'There is nothing left to transfer for this flight.', 409)
-    }
-
+  async transferToAircraft(input: TransferToAircraftInput): Promise<StockTransferDto>
+  async transferToAircraft(input: TransferToAircraftInput, usableThrough: Date): Promise<StockTransferDto | null>
+  async transferToAircraft(input: TransferToAircraftInput, usableThrough?: Date): Promise<StockTransferDto | null> {
     return this.db.$transaction(async (tx) => {
+      if (usableThrough) await tx.$queryRaw`SELECT id FROM aircraft WHERE id = ${input.aircraftId}::uuid FOR UPDATE`
+      const through = usableThrough && usableThrough > input.occurredAt ? usableThrough : input.occurredAt
+      const already = usableThrough
+        ? (await aircraftCarryover(tx, input.aircraftId, through, input.occurredAt)).usable
+        : await this.transferredQuantities(input.flightId)
+      const pending = input.lines
+        .map((line) => ({ productId: line.productId, quantity: Math.max(0, line.quantity - (already.get(line.productId) ?? 0)) }))
+        .filter((line) => line.quantity > 0)
+
+      // Everything the caller asked for is already on the aircraft:
+      // the retry has nothing to move.
+      if (pending.length === 0) {
+        if (usableThrough) {
+          await this.releasePaidReservations(tx, input)
+          return null
+        }
+        const existing = await this.listByFlight(input.flightId)
+        if (existing.length > 0) return existing[0]
+        throw new ApiErrorException('STOCK_SHORTFALL', 'There is nothing left to transfer for this flight.', 409)
+      }
+
+      await this.releasePaidReservations(tx, input)
       const transfer = await tx.stock_transfer.create({
         data: {
           flight_id: input.flightId,
@@ -127,7 +134,7 @@ export class StockTransfersService {
           where: { warehouse_id: input.warehouseId, product_id: line.productId, quantity_remaining: { gt: 0 } },
           orderBy: [{ expires_at: 'asc' }, { received_at: 'asc' }],
         })
-        const usable = batches.filter((b) => !b.is_damaged && (b.expires_at == null || b.expires_at > input.occurredAt))
+        const usable = batches.filter((b) => !b.is_damaged && (b.expires_at == null || b.expires_at > through))
         if (usable.length === 0 && batches.length > 0) {
           const blocked = batches[0]
           throw new ApiErrorException(
@@ -147,14 +154,29 @@ export class StockTransfersService {
         for (const batch of usable) {
           if (remaining <= 0) break
           const take = Math.min(batch.quantity_remaining, remaining)
-          await tx.stock_batch.update({
-            where: { id: batch.id },
-            data: { quantity_remaining: batch.quantity_remaining - take },
-          })
-          await tx.warehouse_stock.update({
-            where: { warehouse_id_product_id: { warehouse_id: input.warehouseId, product_id: line.productId } },
-            data: { quantity_on_hand: { decrement: take } },
-          })
+          if (usableThrough) {
+            const warehouse = await tx.$executeRaw`
+              UPDATE warehouse_stock SET quantity_on_hand = quantity_on_hand - ${take}, updated_at = now()
+              WHERE warehouse_id = ${input.warehouseId}::uuid AND product_id = ${line.productId}::uuid
+                AND quantity_on_hand - quantity_reserved >= ${take}
+            `
+            const batchUpdate = await tx.stock_batch.updateMany({
+              where: { id: batch.id, quantity_remaining: { gte: take } },
+              data: { quantity_remaining: { decrement: take } },
+            })
+            if (!warehouse || !batchUpdate.count) {
+              throw new ApiErrorException('STOCK_SHORTFALL', 'Warehouse stock changed. Reload the catering plan before retrying.', 409)
+            }
+          } else {
+            await tx.stock_batch.update({
+              where: { id: batch.id },
+              data: { quantity_remaining: batch.quantity_remaining - take },
+            })
+            await tx.warehouse_stock.update({
+              where: { warehouse_id_product_id: { warehouse_id: input.warehouseId, product_id: line.productId } },
+              data: { quantity_on_hand: { decrement: take } },
+            })
+          }
           // Upsert aircraft_stock (aircraft, batch) -> +take.
           await tx.aircraft_stock.upsert({
             where: { aircraft_id_stock_batch_id: { aircraft_id: input.aircraftId, stock_batch_id: batch.id } },
@@ -208,7 +230,6 @@ export class StockTransfersService {
           )
         }
       }
-      await this.releasePaidReservations(tx, input)
       await this.audit.record(
         {
           actorType: 'staff',

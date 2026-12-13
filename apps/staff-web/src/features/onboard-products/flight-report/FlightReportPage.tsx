@@ -632,7 +632,14 @@ export function FlightReportPage() {
                       const remaining = r.initial - served - r.sold - wasted - damaged
                       const short = remaining < 0
                       // The preview follows what is typed: it is about the quantity left, not the starting one.
-                      const after = computeAfterFlight(r.category, remaining)
+                      const carriedOver =
+                        report?.status === 'submitted'
+                          ? report.lines.find((line) => line.productId === r.productId)?.carriedOver
+                          : undefined
+                      const after = computeAfterFlight(r.category, carriedOver ?? remaining)
+                      if (carriedOver !== undefined && r.category !== 'meal') {
+                        after.text = `${formatQuantity(carriedOver)} kept onboard, ${formatQuantity(remaining - carriedOver)} discarded after service`
+                      }
                       return (
                         <TableRow key={r.productId}>
                           <TableCell>

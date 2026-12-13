@@ -618,10 +618,13 @@ interface WireCateringOrderLine {
   quantityRequired: number
   quantityShort: number
   quantityInWarehouse?: number
+  quantityOnboard?: number
+  quantityToLoad?: number
   source?: string
 }
 
 interface WireCateringOrder {
+  onboardWarnings?: CateringOrder['onboardWarnings']
   id: string
   flightId: string
   flightNumber: string
@@ -650,6 +653,8 @@ export function mapCateringOrderLine(wire: WireCateringOrderLine): CateringOrder
     productName: required('GET /api/staff/flights/:flightId/catering-order', 'productName', wire.productName),
     quantityRequired: Number(wire.quantityRequired),
     quantityShort: Number(wire.quantityShort),
+    quantityOnboard: wire.quantityOnboard,
+    quantityToLoad: wire.quantityToLoad,
     quantityInWarehouse: wire.quantityInWarehouse == null ? null : Number(wire.quantityInWarehouse),
     source: ((wire.source as CateringOrderLine['source']) ?? 'order') as CateringOrderLine['source'],
   }
@@ -657,6 +662,7 @@ export function mapCateringOrderLine(wire: WireCateringOrderLine): CateringOrder
 
 export function mapCateringOrder(wire: WireCateringOrder): CateringOrder {
   return {
+    onboardWarnings: wire.onboardWarnings,
     id: required('GET /api/staff/flights/:flightId/catering-order', 'id', wire.id),
     flightId: required('GET /api/staff/flights/:flightId/catering-order', 'flightId', wire.flightId),
     flightNumber: required('GET /api/staff/flights/:flightId/catering-order', 'flightNumber', wire.flightNumber),
@@ -826,6 +832,7 @@ interface WireFlightReportLine {
   wasted: number
   damaged: number
   remaining: number
+  carriedOver?: number
 }
 
 interface WireFlightReport {
@@ -856,6 +863,7 @@ export function mapFlightReport(wire: WireFlightReport): FlightReport {
       wasted: Number(l.wasted),
       damaged: Number(l.damaged),
       remaining: Number(l.remaining),
+      carriedOver: l.carriedOver,
     })),
   }
 }

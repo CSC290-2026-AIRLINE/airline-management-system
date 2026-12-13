@@ -156,10 +156,17 @@ export interface CateringOrderLine {
   quantityShort: number
   // On hand at the order's warehouse, from the server. Null on an older server that does not send it.
   quantityInWarehouse: number | null
+  quantityOnboard?: number
+  quantityToLoad?: number
   source: 'order' | 'default'
 }
 
 export interface CateringOrder {
+  onboardWarnings?: Array<{
+    productName: string
+    quantity: number
+    reason: 'expired' | 'damaged' | 'expires_before_arrival' | 'expiring_soon'
+  }>
   id: string
   flightId: string
   flightNumber: string
@@ -363,6 +370,7 @@ export interface FlightReportLine {
   wasted: number
   damaged: number
   remaining: number
+  carriedOver?: number
 }
 
 export interface FlightReport {

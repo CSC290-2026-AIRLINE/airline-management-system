@@ -11,7 +11,6 @@ import { DbService } from '../../../db/db.service'
 import { ApiErrorException } from '../common/api-error'
 import { AuditService } from '../common/audit.service'
 import { SystemClock } from '../common/clock'
-import { applyCompletionRule, type F12ProductCategory } from '../common/mapping'
 import { SalesService } from '../sales/sales.service'
 import { CateringOrdersService } from '../catering-orders/catering-orders.service'
 
@@ -25,6 +24,7 @@ export interface FlightReportLineDto {
   wasted: number
   damaged: number
   remaining: number
+  carriedOver?: number
 }
 
 export interface FlightReportDto {
@@ -67,6 +67,12 @@ export class FlightReportService {
       },
     })
     if (!row) return null
+    const discards = await this.db.stock_movement.groupBy({
+      by: ['product_id'],
+      where: { flight_id: flightId, aircraft_id: { not: null }, type: 'discard', note: 'discarded at flight closeout' },
+      _sum: { quantity: true },
+    })
+    const discardedByProduct = new Map(discards.map((entry) => [entry.product_id, -(entry._sum.quantity ?? 0)]))
     return {
       id: row.id,
       flightId: row.flight_id,
@@ -84,6 +90,7 @@ export class FlightReportService {
         wasted: l.wasted,
         damaged: l.damaged,
         remaining: l.remaining,
+        carriedOver: l.product.category === 'meal' ? 0 : Math.max(0, l.remaining - (discardedByProduct.get(l.product_id) ?? 0)),
       })),
     }
   }
@@ -128,51 +135,62 @@ export class FlightReportService {
       include: { route: { include: { airport_route_originToairport: true, airport_route_destinationToairport: true } } },
     })
     if (!flight) throw new ApiErrorException('NOT_FOUND', 'Flight not found.', 404)
-    const aircraft_stock = await this.db.aircraft_stock.findMany({
-      where: { aircraft_id: flight.aircraft_id, quantity: { gt: 0 } },
-      include: { stock_batch: { include: { product: true } } },
-    })
-    // Group aircraft stock by product; initial = sum of quantities.
-    const initialByProduct = new Map<string, { quantity: number; product: { id: string; name: string; category: string } }>()
-    for (const row of aircraft_stock) {
-      const prev = initialByProduct.get(row.product_id)
-      if (prev) prev.quantity += row.quantity
-      else
-        initialByProduct.set(row.product_id, {
-          quantity: row.quantity,
-          product: { id: row.product_id, name: row.stock_batch.product.name, category: row.stock_batch.product.category },
-        })
-    }
-    // Compute sold totals from product_sale.
-    const sales = await this.db.product_sale.findMany({ where: { flight_id: flightId } })
-    const soldByProduct = new Map<string, number>()
-    for (const s of sales) soldByProduct.set(s.product_id, (soldByProduct.get(s.product_id) ?? 0) + s.quantity)
-    // Validate every input line.
-    for (const line of input.lines) {
-      if (!Number.isInteger(line.served) || line.served < 0) {
-        throw new ApiErrorException('REPORT_INVALID', 'served must be a non-negative integer.', 400)
-      }
-      if (!Number.isInteger(line.wasted) || line.wasted < 0) {
-        throw new ApiErrorException('REPORT_INVALID', 'wasted must be a non-negative integer.', 400)
-      }
-      if (!Number.isInteger(line.damaged) || line.damaged < 0) {
-        throw new ApiErrorException('REPORT_INVALID', 'damaged must be a non-negative integer.', 400)
-      }
-      const initial = initialByProduct.get(line.productId)?.quantity ?? 0
-      const sold = soldByProduct.get(line.productId) ?? 0
-      const remaining = initial - line.served - sold - line.wasted - line.damaged
-      if (remaining < 0) {
-        throw new ApiErrorException(
-          'REPORT_MISMATCH',
-          `${initialByProduct.get(line.productId)?.product.name ?? line.productId}: remaining would be ${remaining} (served + sold + wasted + damaged exceeds initial).`,
-          409,
-        )
-      }
-    }
-    // Apply completion rules and write everything in one transaction.
     const now = this.clock.now()
     return this.db
       .$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM aircraft WHERE id = ${flight.aircraft_id}::uuid FOR UPDATE`
+        const aircraft_stock = await tx.aircraft_stock.findMany({
+          orderBy: [{ stock_batch: { expires_at: 'asc' } }, { id: 'asc' }],
+          where: { aircraft_id: flight.aircraft_id, quantity: { gt: 0 } },
+          include: { stock_batch: { include: { product: true } } },
+        })
+        // Group aircraft stock by product; initial = sum of quantities.
+        const initialByProduct = new Map<string, { quantity: number; product: { id: string; name: string; category: string } }>()
+        for (const row of aircraft_stock) {
+          const prev = initialByProduct.get(row.product_id)
+          if (prev) prev.quantity += row.quantity
+          else
+            initialByProduct.set(row.product_id, {
+              quantity: row.quantity,
+              product: { id: row.product_id, name: row.stock_batch.product.name, category: row.stock_batch.product.category },
+            })
+        }
+        // Compute sold totals from product_sale.
+        const sales = await tx.product_sale.findMany({ where: { flight_id: flightId } })
+        const soldByProduct = new Map<string, number>()
+        for (const s of sales) soldByProduct.set(s.product_id, (soldByProduct.get(s.product_id) ?? 0) + s.quantity)
+        const reported = new Set(input.lines.map((line) => line.productId))
+        if (
+          reported.size !== input.lines.length ||
+          [...initialByProduct.keys()].some((id) => !reported.has(id)) ||
+          [...soldByProduct.keys()].some((id) => !reported.has(id))
+        ) {
+          throw new ApiErrorException('REPORT_INVALID', 'Report each onboard or sold product exactly once.', 400)
+        }
+        // Validate every input line.
+        for (const line of input.lines) {
+          if (!Number.isInteger(line.served) || line.served < 0) {
+            throw new ApiErrorException('REPORT_INVALID', 'served must be a non-negative integer.', 400)
+          }
+          if (!Number.isInteger(line.wasted) || line.wasted < 0) {
+            throw new ApiErrorException('REPORT_INVALID', 'wasted must be a non-negative integer.', 400)
+          }
+          if (!Number.isInteger(line.damaged) || line.damaged < 0) {
+            throw new ApiErrorException('REPORT_INVALID', 'damaged must be a non-negative integer.', 400)
+          }
+          const initial = initialByProduct.get(line.productId)?.quantity ?? 0
+          const sold = soldByProduct.get(line.productId) ?? 0
+          const remaining = initial - line.served - sold - line.wasted - line.damaged
+          if (remaining < 0) {
+            throw new ApiErrorException(
+              'REPORT_MISMATCH',
+              `${initialByProduct.get(line.productId)?.product.name ?? line.productId}: remaining would be ${remaining} (served + sold + wasted + damaged exceeds initial).`,
+              409,
+            )
+          }
+        }
+
+        await this.sales.fillUnitCosts(flightId, flight.aircraft_id, tx)
         const report = await tx.flight_report.create({
           data: {
             flight_id: flightId,
@@ -198,44 +216,52 @@ export class FlightReportService {
               remaining,
             },
           })
-          // Apply completion rules to aircraft stock.
-          const category = (product?.category ?? 'meal') as F12ProductCategory
-          const totalOnAircraft = initial
-          const stockRows = aircraft_stock.filter((r) => r.product_id === line.productId)
-          let hasValidBatch = false
-          let discardQty = 0
-          for (const r of stockRows) {
-            const valid = !r.stock_batch.is_damaged && (!r.stock_batch.expires_at || r.stock_batch.expires_at > now)
-            if (valid) hasValidBatch = true
-          }
-          const rule = applyCompletionRule({ category, totalOnAircraft, hasValidBatch })
-          if (rule.discardQty > 0) {
-            // For meals: discard the full quantity on the aircraft, write
-            // one discard movement per product. For snacks/bevs: only
-            // discard the rows that are not valid.
-            for (const r of stockRows) {
-              const valid = !r.stock_batch.is_damaged && (!r.stock_batch.expires_at || r.stock_batch.expires_at > now)
-              if (category === 'meal' || !valid) {
-                discardQty += r.quantity
-                await tx.aircraft_stock.update({ where: { id: r.id }, data: { quantity: 0 } })
-                await tx.stock_movement.create({
-                  data: {
-                    product_id: r.product_id,
-                    aircraft_id: r.aircraft_id,
-                    stock_batch_id: r.stock_batch_id,
-                    flight_id: flightId,
-                    type: 'discard',
-                    quantity: -r.quantity,
-                    reason: category === 'meal' ? null : r.stock_batch.is_damaged ? 'damage' : 'expired',
-                    note: `flight report submit (${rule.afterLabel})`,
-                    created_by_staff_id: staffId,
-                    occurred_at: now,
-                  },
-                })
-              }
+          const stockRows = aircraft_stock.filter((row) => row.product_id === line.productId)
+          let consumed = line.served + sold
+          let damaged = line.damaged
+          let wasted = line.wasted
+          for (const row of stockRows) {
+            const used = Math.min(consumed, row.quantity)
+            consumed -= used
+            const broken = Math.min(damaged, row.quantity - used)
+            damaged -= broken
+            const thrownAway = Math.min(wasted, row.quantity - used - broken)
+            wasted -= thrownAway
+            const leftover = row.quantity - used - broken - thrownAway
+            const batch = row.stock_batch
+            const expired = batch.expires_at != null && batch.expires_at <= now
+            const discardLeftover = product?.category === 'meal' || batch.is_damaged || expired
+            const carryover = discardLeftover ? 0 : leftover
+            if (carryover === row.quantity) continue
+            await tx.aircraft_stock.update({ where: { id: row.id }, data: { quantity: carryover } })
+            for (const movement of [
+              { quantity: used, type: 'adjust', reason: 'count_correction', note: 'served or sold on flight' },
+              { quantity: broken, type: 'discard', reason: 'damage', note: 'damaged on flight' },
+              { quantity: thrownAway, type: 'discard', reason: null, note: 'wasted on flight' },
+              {
+                quantity: leftover - carryover,
+                type: 'discard',
+                reason: batch.is_damaged ? 'damage' : expired ? 'expired' : null,
+                note: 'discarded at flight closeout',
+              },
+            ]) {
+              if (!movement.quantity) continue
+              await tx.stock_movement.create({
+                data: {
+                  product_id: row.product_id,
+                  aircraft_id: row.aircraft_id,
+                  stock_batch_id: row.stock_batch_id,
+                  flight_id: flightId,
+                  type: movement.type,
+                  quantity: -movement.quantity,
+                  reason: movement.reason,
+                  note: movement.note,
+                  created_by_staff_id: staffId,
+                  occurred_at: now,
+                },
+              })
             }
           }
-          void discardQty
         }
         await this.audit.record(
           {
@@ -253,8 +279,7 @@ export class FlightReportService {
         return report
       })
       .then(async (report) => {
-        // Fill unit costs on every sale and close the catering order.
-        await this.sales.fillUnitCosts(flightId, flight.aircraft_id)
+        // Close the catering order after the report and stock changes commit.
         try {
           await this.cateringOrders.close(flightId, staffId)
         } catch {

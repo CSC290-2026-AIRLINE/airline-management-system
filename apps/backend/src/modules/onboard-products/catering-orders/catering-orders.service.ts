@@ -1,3 +1,4 @@
+import { aircraftCarryover } from '../common/aircraft-carryover'
 // CateringOrdersService: per-flight catering order lifecycle.
 //
 // The flow the doc describes:
@@ -33,6 +34,8 @@ export interface CateringOrderLineDto {
   quantityShort: number
   // On hand at the order's warehouse right now (the doc's "in warehouse" column). Sent by the single-order view.
   quantityInWarehouse?: number
+  quantityOnboard?: number
+  quantityToLoad?: number
   source: 'order' | 'default'
 }
 
@@ -59,6 +62,7 @@ export interface CateringOrderDto {
   cutoffAt: string
   generatedAt: string
   loadedAt: string | null
+  onboardWarnings?: Awaited<ReturnType<typeof aircraftCarryover>>['warnings']
   warehouseId: string | null
   aircraftId: string
   cabin: string
@@ -264,6 +268,16 @@ export class CateringOrdersService {
       select: { product_id: true, quantity_on_hand: true },
     })
     const onHand = new Map(stock.map((s) => [s.product_id, s.quantity_on_hand]))
+    const now = this.clock.now()
+    const through = order.flight.scheduled_arr_at > now ? order.flight.scheduled_arr_at : now
+    const plan = order.status === 'generated' ? await aircraftCarryover(this.db, order.flight.aircraft_id, through, now) : null
+    const orders = plan
+      ? await this.db.product_order.findMany({
+          where: { flight_id: flightId, status: 'confirmed' },
+          include: { product_order_line: { where: { deleted_at: null } } },
+        })
+      : []
+    const available = plan ? await this.warehousePool(order.warehouse_id, orders, through) : new Map<string, number>()
     return {
       id: order.id,
       flightId: order.flight_id,
@@ -281,16 +295,25 @@ export class CateringOrdersService {
       warehouseId: order.warehouse_id,
       aircraftId: order.flight.aircraft_id,
       cabin: 'economy',
-      lines: order.catering_order_line.map((l) => ({
-        id: l.id,
-        cabin: l.cabin,
-        productId: l.product_id,
-        productName: l.product.name,
-        quantityRequired: l.quantity_required,
-        quantityShort: l.quantity_short,
-        quantityInWarehouse: onHand.get(l.product_id) ?? 0,
-        source: l.source as 'order' | 'default',
-      })),
+      onboardWarnings: plan?.warnings,
+      lines: order.catering_order_line.map((l) => {
+        const onboard = Math.min(l.quantity_required, plan?.usable.get(l.product_id) ?? 0)
+        const toLoad = l.quantity_required - onboard
+        const warehouse = available.get(l.product_id) ?? 0
+        plan?.usable.set(l.product_id, (plan.usable.get(l.product_id) ?? 0) - onboard)
+        available.set(l.product_id, Math.max(0, warehouse - toLoad))
+        return {
+          id: l.id,
+          cabin: l.cabin,
+          productId: l.product_id,
+          productName: l.product.name,
+          quantityRequired: l.quantity_required,
+          quantityShort: plan ? Math.max(0, toLoad - warehouse) : l.quantity_short,
+          ...(plan ? { quantityOnboard: onboard, quantityToLoad: toLoad } : {}),
+          quantityInWarehouse: onHand.get(l.product_id) ?? 0,
+          source: l.source as 'order' | 'default',
+        }
+      }),
       reportSubmitted: order.flight.flight_report != null,
     }
   }
@@ -346,7 +369,9 @@ export class CateringOrdersService {
     const cutoffAt = await this.cutoffFor(flightId)
     const resolved = await this.cabinSettings.resolveAllForFlight(flightId)
     const warehouse = await this.flightContext.warehouseForFlight(flightId)
-    const lines = await this.buildLines(flightId, flight.route_id, warehouse.id, resolved)
+    const nowForLoad = this.clock.now()
+    const through = flight.scheduled_arr_at > nowForLoad ? flight.scheduled_arr_at : nowForLoad
+    const lines = await this.buildLines(flightId, flight.route_id, warehouse.id, resolved, { aircraftId: flight.aircraft_id, through })
 
     const now = this.clock.now()
     await this.db.$transaction(async (tx) => {
@@ -526,6 +551,7 @@ export class CateringOrdersService {
     routeId: string,
     warehouseId: string,
     resolved: Record<F12Cabin, ResolvedCabinSetting>,
+    window?: { aircraftId: string; through: Date },
   ): Promise<LineDraft[]> {
     const orders = await this.db.product_order.findMany({
       where: { flight_id: flightId, status: 'confirmed' },
@@ -579,11 +605,32 @@ export class CateringOrdersService {
     // against them), plus what is already on the aircraft for this
     // flight (so a refresh after the transfer is not short). Lines share
     // the pool, so two lines cannot claim the same units.
-    const stockRows = await this.db.warehouse_stock.findMany({ where: { warehouse_id: warehouseId } })
-    const transferred = await this.db.stock_transfer_line.findMany({
-      where: { stock_transfer: { flight_id: flightId } },
-      select: { product_id: true, quantity: true },
+    const pool = await this.warehousePool(warehouseId, orders, window?.through)
+    if (window) {
+      const { usable } = await aircraftCarryover(this.db, window.aircraftId, window.through, this.clock.now())
+      for (const [productId, quantity] of usable) pool.set(productId, (pool.get(productId) ?? 0) + quantity)
+    } else {
+      const transferred = await this.db.stock_transfer_line.findMany({
+        where: { stock_transfer: { flight_id: flightId } },
+        select: { product_id: true, quantity: true },
+      })
+      for (const line of transferred) pool.set(line.product_id, (pool.get(line.product_id) ?? 0) + line.quantity)
+    }
+    return [...byKey.values()].map((line) => {
+      const left = pool.get(line.productId) ?? 0
+      pool.set(line.productId, Math.max(0, left - line.quantityRequired))
+      return { ...line, quantityShort: Math.max(0, line.quantityRequired - left) }
     })
+  }
+
+  // The default meal product per cabin, at the most specific level
+  // that has rows for that cabin.
+  private async warehousePool(
+    warehouseId: string,
+    orders: Array<{ id: string; product_order_line: Array<{ product_id: string; quantity: number }> }>,
+    usableThrough?: Date,
+  ): Promise<Map<string, number>> {
+    const stockRows = await this.db.warehouse_stock.findMany({ where: { warehouse_id: warehouseId } })
     const released = orders.length
       ? await this.db.stock_movement.findMany({
           where: { type: 'release', product_order_id: { in: orders.map((o) => o.id) } },
@@ -601,16 +648,26 @@ export class CateringOrdersService {
     // A held reservation cannot exceed what is physically on hand.
     const onHand = new Map(stockRows.map((s) => [s.product_id, s.quantity_on_hand]))
     for (const [productId, left] of pool) pool.set(productId, Math.min(left, onHand.get(productId) ?? 0))
-    for (const t of transferred) add(t.product_id, t.quantity)
-    return [...byKey.values()].map((line) => {
-      const left = pool.get(line.productId) ?? 0
-      pool.set(line.productId, Math.max(0, left - line.quantityRequired))
-      return { ...line, quantityShort: Math.max(0, line.quantityRequired - left) }
-    })
+    if (usableThrough) {
+      const batches = await this.db.stock_batch.groupBy({
+        by: ['product_id'],
+        where: {
+          warehouse_id: warehouseId,
+          is_damaged: false,
+          quantity_remaining: { gt: 0 },
+          OR: [{ expires_at: null }, { expires_at: { gt: usableThrough } }],
+        },
+        _sum: { quantity_remaining: true },
+      })
+      const valid = new Map(batches.map((batch) => [batch.product_id, batch._sum.quantity_remaining ?? 0]))
+      for (const row of stockRows) {
+        const reservedForOthers = row.quantity_on_hand - (pool.get(row.product_id) ?? 0)
+        pool.set(row.product_id, Math.max(0, Math.min(row.quantity_on_hand, valid.get(row.product_id) ?? 0) - reservedForOthers))
+      }
+    }
+    return pool
   }
 
-  // The default meal product per cabin, at the most specific level
-  // that has rows for that cabin.
   private async defaultOfferings(flightId: string, routeId: string): Promise<Map<F12Cabin, string>> {
     const rows = await this.db.product_offering.findMany({
       where: { deleted_at: null },

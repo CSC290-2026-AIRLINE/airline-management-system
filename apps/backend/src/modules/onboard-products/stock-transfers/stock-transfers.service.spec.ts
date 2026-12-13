@@ -23,8 +23,10 @@ const INPUT = {
 
 const paidOrder = (id: string, lines: Array<{ product_id: string; quantity: number }>) => ({ id, product_order_line: lines })
 
-function setup(opts: { paidOrders?: unknown[]; released?: unknown[]; alreadyTransferred?: unknown[] } = {}) {
+function setup(opts: { paidOrders?: unknown[]; released?: unknown[]; alreadyTransferred?: unknown[]; onboard?: unknown[] } = {}) {
   const tx = {
+    $queryRaw: jest.fn(),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     stock_transfer: {
       create: jest.fn().mockResolvedValue({
         id: 'transfer-1',
@@ -38,9 +40,10 @@ function setup(opts: { paidOrders?: unknown[]; released?: unknown[]; alreadyTran
     stock_batch: {
       findMany: jest.fn().mockResolvedValue([{ id: 'batch-1', quantity_remaining: 50, is_damaged: false, expires_at: null }]),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     warehouse_stock: { update: jest.fn() },
-    aircraft_stock: { upsert: jest.fn() },
+    aircraft_stock: { upsert: jest.fn(), findMany: jest.fn().mockResolvedValue(opts.onboard ?? []) },
     stock_transfer_line: { create: jest.fn().mockResolvedValue({ id: 'stl-1' }) },
     stock_movement: { create: jest.fn(), findMany: jest.fn().mockResolvedValue(opts.released ?? []) },
     product_order: { findMany: jest.fn().mockResolvedValue(opts.paidOrders ?? []) },
@@ -108,6 +111,22 @@ describe('StockTransfersService reservation release', () => {
     await service.transferToAircraft(INPUT)
 
     expect(reservations.release).not.toHaveBeenCalled()
+  })
+
+  it('loads only the difference after excluding onboard stock that expires before arrival', async () => {
+    const product = { name: 'Chocolate', category: 'snack' }
+    const { service, tx } = setup({
+      onboard: [
+        { product_id: 'meal-a', quantity: 55, stock_batch: { product, is_damaged: false, expires_at: null } },
+        { product_id: 'meal-a', quantity: 5, stock_batch: { product, is_damaged: false, expires_at: new Date('2026-11-23T11:00:00Z') } },
+      ],
+    })
+    const result = await service.transferToAircraft(
+      { ...INPUT, lines: [{ productId: 'meal-a', quantity: 70 }] },
+      new Date('2026-11-23T12:00:00Z'),
+    )
+    expect(result?.lines.map((line) => line.quantity)).toEqual([15])
+    expect(tx.stock_batch.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { quantity_remaining: { decrement: 15 } } }))
   })
 
   it('moves and releases nothing on a retry once everything is on the aircraft', async () => {
