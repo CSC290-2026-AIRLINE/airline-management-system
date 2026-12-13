@@ -17,15 +17,15 @@ Crew are operational records; `staff_id` optionally links shared staff identity 
 
 F8 owns crew and roster data. It reuses other features' records and integrates with their services rather than duplicating their tables. Some dependencies are SQL foreign keys; others are application contracts that have not been implemented yet.
 
-| Direction          | Feature            | Shared data / responsibility                                      | Current evidence                                                                                       |
-| ------------------ | ------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Supports F8        | F1 identity        | Staff acting in Ops and approving overrides                       | SQL FKs to staff; no separate crew login                                                               |
-| Supports F8        | F2 scheduling      | Dated flights, routes, airports, country codes and flight changes | Airport/flight FKs exist; event-driven roster rechecks remain application work                         |
-| Supports F8        | F9 aircraft        | Assigned aircraft type, model and seat layout                     | F2 flight points to aircraft; F8 fleet/rating TEXT matches aircraft_type.model; no separate type table |
-| Supports F8        | F15 audit          | Shared action history and actor contract                          | Audit table exists; F8 audit writer remains application work                                           |
-| Shared integration | F3 / F6            | Police passenger seats and boarding                               | Booking/boarding contract remains to be implemented outside F8's crew tables                           |
-| F8 supplies        | F5 finance/payroll | Derived duty-hour totals for overtime                             | Output contract remains to be implemented; payment logic belongs to F5                                 |
-| F8 supplies        | F13 notifications  | Published-roster and assignment-change notifications              | Notification contract and delivery remain to be implemented                                            |
+| Direction          | Feature            | Shared data / responsibility                                      | Current evidence                                                                                                                 |
+| ------------------ | ------------------ | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Supports F8        | F1 identity        | Staff acting in Ops and approving overrides                       | SQL FKs to staff; no separate crew login                                                                                         |
+| Supports F8        | F2 scheduling      | Dated flights, routes, airports, country codes and flight changes | Airport/flight FKs exist; event-driven roster rechecks remain application work                                                   |
+| Supports F8        | F9 aircraft        | Assigned aircraft type, model and seat layout                     | F2 flight points to aircraft; F8 fleet/rating TEXT matches aircraft_type.model; no separate type table                           |
+| Supports F8        | F15 audit          | Shared action history and actor contract                          | Audit table exists; F8 audit writer remains application work                                                                     |
+| Shared integration | F3 / F6            | Police passenger seats and boarding                               | F6 boarding reads police assignments (`pairing_leg_assignment.role = 'police'`) until F3 marks police seats                      |
+| F8 supplies        | F5 finance/payroll | Pairings, crew roles and duty hours for pay                       | F5 `payroll_line` references crew and pairing and prices base, overtime and per diem per pairing; `crew_pay_rate` is per F8 role |
+| F8 supplies        | F13 notifications  | Published-roster and assignment-change notifications              | Notification contract and delivery remain to be implemented                                                                      |
 
 Cross-feature dependencies do not by themselves mean the F8 schema is incomplete. For example, aircraft types already belong to F9, and F8 uses that existing data. The dictionary below describes the current schema; replacing model strings with UUID references would be a separate coordinated schema decision.
 
@@ -110,7 +110,7 @@ Operational crew, optionally linked to shared staff sign-in. Crew are soft-delet
 | `date_of_birth`       | `DATE`        | nullable                                                                                                     | Date of birth.                                                                                            |
 | `email`               | `TEXT`        | nullable                                                                                                     | Email.                                                                                                    |
 | `phone`               | `TEXT`        | nullable                                                                                                     | Phone.                                                                                                    |
-| `base_airport`        | `TEXT`        | required; `NOT NULL`; cross-FK → `airport(iata_code)`                                                        | IATA airport code; FK to airport.iata_code in Part 9.                                                     |
+| `base_airport`        | `TEXT`        | required; `NOT NULL`; cross-FK → `airport(iata_code)`                                                        | IATA airport code; FK to airport.iata_code in Part 18.                                                    |
 | `fleet_aircraft_type` | `TEXT`        | required; `NOT NULL`                                                                                         | F9 aircraft_type.model, e.g. A320, shared by layout versions; active-type validation is application-side. |
 | `languages`           | `TEXT[]`      | required; `NOT NULL DEFAULT '{}' CHECK (array_to_string(languages, ',', '?') ~ '^([a-z]{2}(,[a-z]{2})*)?$')` | Lowercase two-letter language codes; empty array allowed. SQL validates array contents.                   |
 | `licence_number`      | `TEXT`        | required; `NOT NULL`                                                                                         | Credential number unique among non-deleted crew; required for every crew role.                            |
@@ -154,7 +154,7 @@ A chain of dated flights. Leg order, duty periods, validity and totals are deriv
 | -------------- | ------------- | ----------------------------------------------------- | -------------------------------------------------------------- |
 | `id`           | `UUID`        | required; `PRIMARY KEY DEFAULT gen_random_uuid()`     | Generated UUID identifying this row.                           |
 | `code`         | `TEXT`        | required; `NOT NULL UNIQUE DEFAULT 'P-'               |                                                                | nextval('pairing_code_seq')` | Sequence-generated public pairing code, e.g. P-101; omit on insert. |
-| `base_airport` | `TEXT`        | required; `NOT NULL`; cross-FK → `airport(iata_code)` | IATA airport code; FK to airport.iata_code in Part 9.          |
+| `base_airport` | `TEXT`        | required; `NOT NULL`; cross-FK → `airport(iata_code)` | IATA airport code; FK to airport.iata_code in Part 18.         |
 | `created_at`   | `TIMESTAMPTZ` | required; `NOT NULL DEFAULT now()`                    | Real database creation time.                                   |
 | `updated_at`   | `TIMESTAMPTZ` | required; `NOT NULL DEFAULT now()`                    | Real last-update time; application-maintained after insertion. |
 
@@ -193,7 +193,7 @@ Draft or published roster for a base and date range. Publication and deletion po
 | Column         | SQL type      | Constraints / linkage                                                         | Meaning                                                                |
 | -------------- | ------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `id`           | `UUID`        | required; `PRIMARY KEY DEFAULT gen_random_uuid()`                             | Generated UUID identifying this row.                                   |
-| `base_airport` | `TEXT`        | required; `NOT NULL`; cross-FK → `airport(iata_code)`                         | IATA airport code; FK to airport.iata_code in Part 9.                  |
+| `base_airport` | `TEXT`        | required; `NOT NULL`; cross-FK → `airport(iata_code)`                         | IATA airport code; FK to airport.iata_code in Part 18.                 |
 | `date_from`    | `DATE`        | required; `NOT NULL`                                                          | First calendar date covered by the run.                                |
 | `date_to`      | `DATE`        | required; `NOT NULL`                                                          | Last calendar date covered; cannot precede date_from.                  |
 | `status`       | `TEXT`        | required; `NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published'))` | Current allowed lifecycle state; see SQL checks.                       |
@@ -306,7 +306,7 @@ Roster violations, resolutions and permitted company-rule overrides, linked to t
 - Pairing closure, derived duty boundaries, 28-day hours, licences/ratings, staffing counts, country-language coverage, assignment role matching and cross-flight overlap still require a backend. SQL comments prescribe locking the crew row (`SELECT ... FOR UPDATE`) during assignment validation.
 - The schema checks roster date order and published timestamp consistency. It does not enforce one run per base/range or the publish gate requiring zero open breaks. The comments describe publishing once, then making changes in place with history and notifications; no roster revision column is defined.
 - Business timestamps (`assigned_at`, `unassigned_at`, `published_at`, `resolved_at`) require application simulation time. Audit/storage timestamps use real time.
-- F3/F6 police seat/boarding integration, F5 overtime and F13 notifications remain contracts to implement. F15 audit writing must map override `staff.id` through `staff.user_id`, use an existing audit action, set `source_feature='8'` and mask sensitive fields. No F8 audit writer is present.
+- F3 police seat marking and F13 roster notifications remain contracts to implement; F6 boarding reads police assignments meanwhile, and F5 crew pay tables are committed (Part 15). F15 audit writing must map override `staff.id` through `staff.user_id`, use an existing audit action, set `source_feature='8'` and mask sensitive fields. No F8 audit writer is present.
 
 ## 5. Review fixes and integration status
 
@@ -314,26 +314,26 @@ This section tracks the former proposal's section 5 review against the committed
 
 ### Earlier section 5 fixes: current disposition
 
-| Earlier review issue                        | Current SQL / repository evidence                                                                              | Remaining work                                                              |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Invalid airport(code) references            | Resolved: all three F8 base-airport FKs target airport.iata_code                                               | Verify deployed constraints separately                                      |
-| Assignment ownership across roster runs     | Resolved by unique roster_run_pairing.pairing_id and assignment/run-link plus leg/pairing FKs                  | Implement transactional draft cleanup and published history policy          |
-| Text fleet/type-rating references           | Current source uses F9 aircraft_type.model strings shared across layout versions                               | Validate against active F9 models in application code; no SQL FK exists     |
-| Missing cabin staffing source               | crew_setting.seats_per_cabin_crew defaults to 50; comments define ceil(layout seats / divisor)                 | Implement calculation; no dedicated F9 count column exists                  |
-| Country normalization                       | airport.country and F8 country columns have lowercase two-letter format CHECKs                                 | Normalize existing data before migration; populate agreed language mappings |
-| Multiple nullable default legality rules    | Superseded: defaults are crew_setting keys; country_legality_rule has a non-NULL country PK                    | Implement stricter-country rule merging                                     |
-| NULL-unsafe override metadata               | Resolved: NULL-safe actor/reason checks, resolution timestamp consistency and company-only override whitelist  | Implement permission checks and F15 audit writer                            |
-| Missing duty boundaries                     | report_minutes=60 and release_minutes=0 inserted; duty intervals derive from flight times                      | Implement per-duty grouping, rest and rolling-hour calculations             |
-| Cascading deletes / published history       | Only pairing→leg cascades; run membership and assignment/break FKs block referenced deletes                    | Backend must protect published runs and perform ordered draft deletion      |
-| Revisions and post-publication changes      | Current design publishes once and changes assignments in place with unassigned_at/reason                       | Notifications and audit trail remain unimplemented; no revision column      |
-| Duplicate assignments / overlap             | Active crew/leg and pilot-role partial unique indexes exist                                                    | Cross-flight overlap and concurrent checks need crew-row locking            |
-| Police booking/boarding                     | No F3/F6 booking/seat integration in this schema                                                               | Agree seat allocation and boarding contract                                 |
-| Licence policy / expiry warning             | Soft-delete-aware licence uniqueness and expiry_warning_days=30 exist; licence remains mandatory for all roles | Confirm credentials for police role and implement expiry checks             |
-| Stored pairing validity / copied leg status | Proposed validity, duty aggregates and leg-status copies were removed                                          | Derive validity and status from current flights in application code         |
-| Range and numeric checks                    | Roster date ordering and positive country rest/duty values are checked                                         | Text settings still need numeric validation; duty_day column was removed    |
-| Audit actor identity                        | Override FK is staff.id; audit_log actor_id represents user.id by contract                                     | Map staff.user_id and use supported F15 actions                             |
-| Simulation time                             | F8 business timestamps have no now() defaults                                                                  | Supply simulation time from application; verify at runtime                  |
-| Missing F8 seeds                            | Eleven defaults inserted; no crew/certification/country-language fixtures                                      | Agree and add fixtures through a separate seed change                       |
+| Earlier review issue                        | Current SQL / repository evidence                                                                                                    | Remaining work                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| Invalid airport(code) references            | Resolved: all three F8 base-airport FKs target airport.iata_code                                                                     | Verify deployed constraints separately                                      |
+| Assignment ownership across roster runs     | Resolved by unique roster_run_pairing.pairing_id and assignment/run-link plus leg/pairing FKs                                        | Implement transactional draft cleanup and published history policy          |
+| Text fleet/type-rating references           | Current source uses F9 aircraft_type.model strings shared across layout versions                                                     | Validate against active F9 models in application code; no SQL FK exists     |
+| Missing cabin staffing source               | crew_setting.seats_per_cabin_crew defaults to 50; comments define ceil(layout seats / divisor)                                       | Implement calculation; no dedicated F9 count column exists                  |
+| Country normalization                       | airport.country and F8 country columns have lowercase two-letter format CHECKs                                                       | Normalize existing data before migration; populate agreed language mappings |
+| Multiple nullable default legality rules    | Superseded: defaults are crew_setting keys; country_legality_rule has a non-NULL country PK                                          | Implement stricter-country rule merging                                     |
+| NULL-unsafe override metadata               | Resolved: NULL-safe actor/reason checks, resolution timestamp consistency and company-only override whitelist                        | Implement permission checks and F15 audit writer                            |
+| Missing duty boundaries                     | report_minutes=60 and release_minutes=0 inserted; duty intervals derive from flight times                                            | Implement per-duty grouping, rest and rolling-hour calculations             |
+| Cascading deletes / published history       | Only pairing→leg cascades; run membership and assignment/break FKs block referenced deletes                                          | Backend must protect published runs and perform ordered draft deletion      |
+| Revisions and post-publication changes      | Current design publishes once and changes assignments in place with unassigned_at/reason                                             | Notifications and audit trail remain unimplemented; no revision column      |
+| Duplicate assignments / overlap             | Active crew/leg and pilot-role partial unique indexes exist                                                                          | Cross-flight overlap and concurrent checks need crew-row locking            |
+| Police booking/boarding                     | F6 gate list reads F8 police assignments; F3 has no police-seat marker yet                                                           | Agree F3 seat allocation for police                                         |
+| Licence policy / expiry warning             | Soft-delete-aware licence uniqueness and expiry_warning_days=30 exist; licence remains mandatory for all roles                       | Confirm credentials for police role and implement expiry checks             |
+| Stored pairing validity / copied leg status | Proposed validity, duty aggregates and leg-status copies were removed                                                                | Derive validity and status from current flights in application code         |
+| Range and numeric checks                    | Roster date ordering and positive country rest/duty values are checked                                                               | Text settings still need numeric validation; duty_day column was removed    |
+| Audit actor identity                        | Override FK is staff.id; audit_log actor_id represents user.id by contract                                                           | Map staff.user_id and use supported F15 actions                             |
+| Simulation time                             | F8 business timestamps have no now() defaults                                                                                        | Supply simulation time from application; verify at runtime                  |
+| Missing F8 seeds                            | Resolved for development: seed.ts now seeds country languages, legality rules, crew, certifications, pairings and a draft roster run | Demo fixtures only; confirm production reference data with owners           |
 
 ### DBML follow-up — source needed
 
@@ -341,11 +341,11 @@ The supplied message says the DBML is missing “these 4”, but does not identi
 
 ## Seeds and verification
 
-The F8 migration inserts the 11 settings above. Neither it nor `seed.ts` inserts crew, certifications, country-language mappings, country overrides, pairings, rosters, assignments or breaks. Before runtime approval, verify migration deployment and test FK failures, NULL-safe overrides, duplicate active pilot assignments, cross-flight concurrent allocation, published history preservation and publication with unresolved breaks. Those runtime checks were not executed for this documentation update.
+The F8 migration inserts the 11 settings above; it inserts no crew data. For development and CI, `seed.ts` now seeds country languages and legality rules, crew with certifications, pairings, a draft roster run with an open rule break and a crew sign-in link (partly through `seedCrewRosteringDemo` in the F8 module). These are demo fixtures, not production records; confirm production reference data with the F8 owner. Before runtime approval, verify migration deployment and test FK failures, NULL-safe overrides, duplicate active pilot assignments, cross-flight concurrent allocation, published history preservation and publication with unresolved breaks. Those runtime checks were not executed for this documentation update.
 
 ## Sources
 
-- `schema.sql`, Part 8 (F8) and Part 9 (cross-feature FKs).
+- `schema.sql`, Part 8 (F8) and Part 18 (cross-feature FKs).
 - `prisma/schema.prisma` and `prisma/migrations/20261024120000_feature8_crew_rostering/migration.sql` at the commit in the header.
 - [Relationships & migrations](./relationships-and-migrations.md), [Seeds](./seed-data.md), [Decisions & maintenance](./decisions-and-maintenance.md).
 

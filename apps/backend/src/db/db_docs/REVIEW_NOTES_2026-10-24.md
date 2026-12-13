@@ -1,6 +1,6 @@
 # Database documentation verification — 24 Oct 2026
 
-> **Historical snapshot:** This review describes 24 Oct, before F7 Iteration-03. See [28 Oct verification](./REVIEW_NOTES_2026-10-28.md) for the current 84-table / 772-column schema.
+> **Historical snapshot:** This review describes 24 Oct, before F7 Iteration-03. See [28 Oct verification](./REVIEW_NOTES_2026-10-28.md) for the next 84-table / 772-column snapshot and [13 Dec verification](./REVIEW_NOTES_2026-12-13.md) for the current schema.
 
 > **Status: COMMITTED SCHEMA — verified 24 Oct 2026 against `dev` commit `a97740c646b2a6e82448243db4817a7a5822e14b`.** The current SQL and Prisma schema contain **84 tables / 758 columns**, including F2 Iteration-03 and F8 crew/rostering. Committed migrations do not prove deployment or completed application behavior.
 
