@@ -1,6 +1,7 @@
-import { Body, Controller, HttpCode, Param, Post, UseGuards, ValidationPipe } from '@nestjs/common'
+import { Body, Controller, HttpCode, Param, Post, UseFilters, UseGuards, ValidationPipe } from '@nestjs/common'
 import { Public } from '@backend/auth/decorators/public.decorator'
 import { AddQuestionDto } from './dto/robot-session.dto'
+import { IntegrationErrorFilter } from './integration-error.filter'
 import { ApiKeyGuard } from './guards/api-key.guard'
 import { RateLimitGuard } from './guards/rate-limit.guard'
 import { RobotSessionsService } from './robot-sessions.service'
@@ -10,6 +11,7 @@ import { RobotSessionsService } from './robot-sessions.service'
  * protection as the lookups: the rate limit, then the `X-API-Key` header, and `@Public()` only steps past the JWT guard.
  */
 @Public()
+@UseFilters(IntegrationErrorFilter)
 @UseGuards(RateLimitGuard, ApiKeyGuard)
 @Controller('integrations/sessions')
 export class RobotSessionsController {

@@ -25,7 +25,7 @@ Each client address may make **60 requests per minute** across all routes. Past 
 
 - All times are UTC, ISO 8601 (`2026-12-13T03:00:00.000Z`). Bangkok is UTC+7, so that example is 10:00 in Bangkok. Convert on the device.
 - Airports are 3-letter IATA codes.
-- Errors are JSON: `{ "statusCode": 404, "message": "boarding pass not found", "error": "Not Found" }`.
+- Errors are JSON: `{ "error": { "code": "NOT_FOUND", "message": "boarding pass not found" } }`. Branch on `code` (`BAD_REQUEST`, `UNAUTHORIZED`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`), not on the wording of `message`. A `400` for several bad fields also lists them in `error.details.problems`.
 
 ---
 
@@ -163,7 +163,7 @@ Body of step 2:
 
 - `question` is required, at most 500 characters. Spaces at the ends are dropped.
 - `answer` is optional, at most 2000 characters. Leave it out, or send `null` or blank, when the robot had no answer: staff see that question as **unanswered**.
-- A session that is never ended shows as "In progress" until it is. End it when the passenger walks away; if the robot loses power first, the session stays open.
+- End the session when the passenger walks away. A session that is never ended (a power cut, a dropped connection) is closed by the backend within a minute of being **20 minutes old**, and its end time is set to 20 minutes after it started. That is a cap on the whole session, not on silence: a conversation still going after 20 minutes is cut, the next question answers `409`, and the robot should start a new session.
 - Send the questions one after another. Two at the same moment can answer `409`; send that one again.
 - Nothing here can read, change or delete a saved question.
 

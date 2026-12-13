@@ -1,4 +1,4 @@
-import type { INestApplication } from '@nestjs/common'
+import { ConflictException, NotFoundException, type INestApplication } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { Test } from '@nestjs/testing'
 import request from 'supertest'
@@ -81,5 +81,21 @@ describe('POST /integrations/sessions', () => {
 
     expect(response.body).toEqual({ id: ID, ended_at: 'x' })
     expect(service.end).toHaveBeenCalledWith(ID)
+  })
+
+  it('answers errors in the project-wide shape', async () => {
+    const bad = await post(`/integrations/sessions/${ID}/questions`).send({}).expect(400)
+    expect(bad.body.error.code).toBe('BAD_REQUEST')
+    expect(bad.body.error.details.problems.length).toBeGreaterThan(0)
+
+    service.end.mockRejectedValueOnce(new NotFoundException('Session not found'))
+    expect((await post(`/integrations/sessions/${ID}/end`).expect(404)).body).toEqual({
+      error: { code: 'NOT_FOUND', message: 'Session not found' },
+    })
+
+    service.addQuestion.mockRejectedValueOnce(new ConflictException('This session has ended; start a new one'))
+    expect((await post(`/integrations/sessions/${ID}/questions`).send({ question: 'Hi' }).expect(409)).body).toEqual({
+      error: { code: 'CONFLICT', message: 'This session has ended; start a new one' },
+    })
   })
 })

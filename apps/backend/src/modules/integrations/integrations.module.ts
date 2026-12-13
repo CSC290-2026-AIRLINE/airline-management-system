@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common'
 import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { IntegrationsController } from './integrations.controller'
 import { IntegrationsService } from './integrations.service'
+import { RobotSessionSweeper } from './robot-session-sweeper'
 import { RobotSessionsController } from './robot-sessions.controller'
 import { RobotSessionsService } from './robot-sessions.service'
 import { ApiKeyGuard } from './guards/api-key.guard'
@@ -11,6 +12,6 @@ import { RateLimitGuard } from './guards/rate-limit.guard'
 @Module({
   imports: [AuditModule],
   controllers: [IntegrationsController, RobotSessionsController],
-  providers: [IntegrationsService, RobotSessionsService, ApiKeyGuard, RateLimitGuard],
+  providers: [IntegrationsService, RobotSessionsService, RobotSessionSweeper, ApiKeyGuard, RateLimitGuard],
 })
 export class IntegrationsModule {}

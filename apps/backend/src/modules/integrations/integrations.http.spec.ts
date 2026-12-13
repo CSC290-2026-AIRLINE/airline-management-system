@@ -177,3 +177,35 @@ describe('rate limiting', () => {
     expect(Number(res.headers['retry-after'])).toBeGreaterThan(0)
   })
 })
+
+describe('error bodies', () => {
+  const get = (path: string, key: string | null = KEY) => {
+    const req = request(app.getHttpServer()).get(path)
+    return key ? req.set('X-API-Key', key) : req
+  }
+
+  it('use the project-wide shape { error: { code, message } }', async () => {
+    expect((await get('/integrations/flights?flight_number=FY101', null).expect(401)).body).toEqual({
+      error: { code: 'UNAUTHORIZED', message: expect.any(String) },
+    })
+    expect((await get('/integrations/boarding-passes/ZZZZZZZZ').expect(404)).body).toEqual({
+      error: { code: 'NOT_FOUND', message: 'boarding pass not found' },
+    })
+  })
+
+  it('list every validation problem in details, and join them in message', async () => {
+    const res = await get('/integrations/flights?origin=BANGKOK&destination=XX').expect(400)
+
+    expect(res.body.error.code).toBe('BAD_REQUEST')
+    expect(res.body.error.details.problems).toHaveLength(2)
+    expect(res.body.error.message).toBe(res.body.error.details.problems.join('. '))
+  })
+
+  it('keep Retry-After on a 429', async () => {
+    for (let i = 0; i < RATE_LIMIT_MAX; i++) await get('/integrations/flights?flight_number=FY101')
+    const res = await get('/integrations/flights?flight_number=FY101').expect(429)
+
+    expect(res.body).toEqual({ error: { code: 'RATE_LIMITED', message: expect.any(String) } })
+    expect(Number(res.headers['retry-after'])).toBeGreaterThan(0)
+  })
+})

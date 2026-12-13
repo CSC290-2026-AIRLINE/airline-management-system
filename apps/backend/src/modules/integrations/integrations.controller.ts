@@ -1,6 +1,7 @@
-import { Controller, Get, Param, Query, UseGuards, ValidationPipe } from '@nestjs/common'
+import { Controller, Get, Param, Query, UseFilters, UseGuards, ValidationPipe } from '@nestjs/common'
 import { Public } from '@backend/auth/decorators/public.decorator'
 import { FlightsQueryDto } from './dto/flights-query.dto'
+import { IntegrationErrorFilter } from './integration-error.filter'
 import { ApiKeyGuard } from './guards/api-key.guard'
 import { RateLimitGuard } from './guards/rate-limit.guard'
 import { IntegrationsService } from './integrations.service'
@@ -10,6 +11,7 @@ import { IntegrationsService } from './integrations.service'
  * guarded by the rate limit and then the `X-API-Key` header instead, and nothing else in the app uses that key.
  */
 @Public()
+@UseFilters(IntegrationErrorFilter)
 @UseGuards(RateLimitGuard, ApiKeyGuard)
 @Controller('integrations')
 export class IntegrationsController {
