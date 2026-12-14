@@ -166,6 +166,20 @@ describe('StockTransfersService reservation release', () => {
     expect(tx.stock_batch.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { quantity_remaining: { decrement: 15 } } }))
   })
 
+  it('tops up a transferred order that now needs more', async () => {
+    const product = { name: 'Meal A', category: 'meal' }
+    const { service, tx } = setup({
+      onboard: [{ product_id: 'meal-a', quantity: 5, stock_batch: { product, is_damaged: false, expires_at: null } }],
+    })
+    // The flight already has a transfer: the order was not marked loaded, and a refresh then raised it from 5 to 8.
+    tx.stock_transfer.findMany.mockResolvedValue([{ id: 'transfer-0', stock_transfer_line: [] }])
+    const result = await service.transferToAircraft(
+      { ...INPUT, lines: [{ productId: 'meal-a', quantity: 8 }] },
+      new Date('2026-11-23T12:00:00Z'),
+    )
+    expect(result?.lines.map((line) => line.quantity)).toEqual([3])
+  })
+
   it('marks the order loaded within the aircraft transaction when carryover covers everything', async () => {
     const { service, tx } = setup({
       onboard: [

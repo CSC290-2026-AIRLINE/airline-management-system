@@ -110,8 +110,6 @@ export class StockTransfersService {
         if (order?.status !== 'generated') {
           throw new ApiErrorException('CATERING_CLOSED', 'Catering order is unavailable for loading.', 409)
         }
-        const existing = await this.listByFlight(input.flightId, tx)
-        if (existing.length > 0) return existing[0]
         if (
           flight.aircraft_id !== input.aircraftId ||
           flight.dep_at <= input.occurredAt ||
@@ -330,8 +328,8 @@ export class StockTransfersService {
     })
   }
 
-  async listByFlight(flightId: string, db: Prisma.TransactionClient = this.db): Promise<StockTransferDto[]> {
-    const rows = await db.stock_transfer.findMany({
+  async listByFlight(flightId: string): Promise<StockTransferDto[]> {
+    const rows = await this.db.stock_transfer.findMany({
       where: { flight_id: flightId },
       include: { stock_transfer_line: true },
       orderBy: { transferred_at: 'desc' },
