@@ -243,6 +243,22 @@ const HIDDEN_PREFERENCE_TYPES = [
   'crew_pairing_cancelled',
 ] as const
 
+/**
+ * A new or reopened case waits for the supervisor, and the history says so. One millisecond after the step that caused it,
+ * because the history is ordered by time.
+ */
+async function routeToSupervisor(tx: Prisma.TransactionClient, caseId: string, now: Date): Promise<void> {
+  await tx.case_event.create({
+    data: {
+      case_id: caseId,
+      event_type: 'routed_to_supervisor',
+      actor_type: 'system',
+      to_value: 'with_supervisor',
+      occurred_at: new Date(now.getTime() + 1),
+    },
+  })
+}
+
 /** The status as the customer reads it in an update message, for example `with_supervisor` -> `With supervisor`. */
 function statusLabel(status: string): string {
   const words = status.replace(/_/g, ' ')
@@ -357,6 +373,7 @@ export class CustomerServiceService {
       const event = await tx.case_event.create({
         data: { case_id: row.id, event_type: 'created', actor_type: 'complainant', occurred_at: now },
       })
+      await routeToSupervisor(tx, row.id, now)
       return { caseNumber: case_number, caseId: row.id, eventId: event?.id, passengerName: passenger_name, contactEmail: email }
     })
 
@@ -457,6 +474,7 @@ export class CustomerServiceService {
           data: { case_id: row.id, event_type: 'created', actor_type: 'system', occurred_at: now },
           select: { id: true },
         })
+        await routeToSupervisor(tx, row.id, now)
         return { caseId: row.id, caseNumber: case_number, eventId: event.id }
       })
     } catch (e: any) {
@@ -557,6 +575,7 @@ export class CustomerServiceService {
         },
       })
       reopenEventId = event?.id
+      await routeToSupervisor(tx, row.id, now)
     })
 
     if (this.notificationService && reopenEventId) {

@@ -159,6 +159,15 @@ describe('CustomerServiceService', () => {
       expect(tx.case_event.create).toHaveBeenCalledWith({
         data: { case_id: CASE_ID, event_type: 'created', actor_type: 'complainant', occurred_at: NOW },
       })
+      expect(tx.case_event.create).toHaveBeenLastCalledWith({
+        data: {
+          case_id: CASE_ID,
+          event_type: 'routed_to_supervisor',
+          actor_type: 'system',
+          to_value: 'with_supervisor',
+          occurred_at: new Date(NOW.getTime() + 1),
+        },
+      })
       expect(view.caseNumber).toBe('CS-2026-000042')
     })
 
@@ -356,6 +365,15 @@ describe('CustomerServiceService', () => {
       })
       expect(tx.case_event.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ event_type: 'reopened', actor_type: 'complainant' }),
+      })
+      expect(tx.case_event.create).toHaveBeenLastCalledWith({
+        data: {
+          case_id: CASE_ID,
+          event_type: 'routed_to_supervisor',
+          actor_type: 'system',
+          to_value: 'with_supervisor',
+          occurred_at: new Date(NOW.getTime() + 1),
+        },
       })
     })
 
@@ -1270,6 +1288,9 @@ describe('CustomerServiceService', () => {
       expect(tx.case_event.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ actor_type: 'system' }) }),
       )
+      expect(tx.case_event.create).toHaveBeenLastCalledWith({
+        data: expect.objectContaining({ event_type: 'routed_to_supervisor', to_value: 'with_supervisor' }),
+      })
       expect(notifications.handleEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           eventType: 'complaint_received',
