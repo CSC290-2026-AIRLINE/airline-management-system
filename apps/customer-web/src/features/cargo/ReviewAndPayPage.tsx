@@ -8,6 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@customer-web/componen
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@customer-web/components/ui/dialog'
 import { Separator } from '@customer-web/components/ui/separator'
 import { Skeleton } from '@customer-web/components/ui/skeleton'
+import { useRefundsApi } from '@customer-web/features/payments-refunds/api/refunds'
+import type { MyVoucherDto } from '@customer-web/features/payments-refunds/types'
 import { useCustomerCargoApi, CargoApiError, type BookingDetail, type CargoSettings } from './cargo-api'
 import CargoPage from './CargoPage'
 import { Stepper } from '@customer-web/components/ui/stepper'
@@ -215,7 +217,12 @@ export default function ReviewAndPayPage() {
   const [error, setError] = useState('')
   const [paying, setPaying] = useState(false)
   const [payError, setPayError] = useState('')
-  const idempotencyKey = useRef(crypto.randomUUID())
+  // One key per order of this checkout, so a double click is the same payment. A changed order (a voucher picked or dropped)
+  // needs a new key: the old one would answer with the payment it replaced.
+  const checkoutKeys = useRef(new Map<string, string>())
+  const refundsApi = useRefundsApi()
+  const [vouchers, setVouchers] = useState<MyVoucherDto[]>([])
+  const [voucherCode, setVoucherCode] = useState<string | null>(null)
   const [showCancel, setShowCancel] = useState(false)
   const [showExpired, setShowExpired] = useState(false)
 
@@ -247,12 +254,40 @@ export default function ReviewAndPayPage() {
     void load()
   }, [load])
 
+  /* Feature 5b's vouchers. Without them the page simply shows no voucher card. */
+  const currency = detail?.quote.currency
+  useEffect(() => {
+    if (!currency) return
+    let cancelled = false
+    refundsApi
+      .listMyVouchers()
+      .then((list) => {
+        if (!cancelled) setVouchers(list.items.filter((voucher) => voucher.status === 'active' && voucher.currency === currency))
+      })
+      .catch(() => {
+        if (!cancelled) setVouchers([])
+      })
+    return () => {
+      cancelled = true
+    }
+    // The api object is recreated on every render; the list depends only on the booking's currency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currency])
+
+  function checkoutKeyFor(order: string): string {
+    const known = checkoutKeys.current.get(order)
+    if (known) return known
+    const created = crypto.randomUUID()
+    checkoutKeys.current.set(order, created)
+    return created
+  }
+
   async function handlePay() {
     if (!detail) return
     setPaying(true)
     setPayError('')
     try {
-      const result = await api.checkout(detail.id, idempotencyKey.current)
+      const result = await api.checkout(detail.id, checkoutKeyFor(voucherCode ?? ''), voucherCode ?? undefined)
       if (result.checkout_url) {
         window.location.assign(result.checkout_url)
         return
@@ -313,6 +348,9 @@ export default function ReviewAndPayPage() {
         settings={settings}
         paying={paying}
         payError={payError}
+        vouchers={vouchers}
+        voucherCode={voucherCode}
+        onVoucherChange={setVoucherCode}
         onPay={handlePay}
         onCancel={() => setShowCancel(true)}
         onExpired={() => setShowExpired(true)}
@@ -338,6 +376,9 @@ function PayPageContent({
   settings,
   paying,
   payError,
+  vouchers,
+  voucherCode,
+  onVoucherChange,
   onPay,
   onCancel,
   onExpired,
@@ -346,6 +387,9 @@ function PayPageContent({
   settings: CargoSettings | null
   paying: boolean
   payError: string
+  vouchers: MyVoucherDto[]
+  voucherCode: string | null
+  onVoucherChange: (code: string | null) => void
   onPay: () => void
   onCancel: () => void
   onExpired: () => void
@@ -355,6 +399,10 @@ function PayPageContent({
   const q = d.quote
   const g = d.goods
   const countdown = useCountdown(d.holdExpiresAt)
+  // A voucher is used whole: it covers at most the freight, and the rest of its value is forfeited.
+  const voucher = vouchers.find((candidate) => candidate.code === voucherCode) ?? null
+  const voucherAmount = voucher ? Math.min(voucher.amount, q.charge) : 0
+  const cashDue = Math.round((q.charge - voucherAmount) * 100) / 100
 
   useEffect(() => {
     if (countdown.expired) onExpired()
@@ -477,15 +525,23 @@ function PayPageContent({
                   <span className="text-muted-foreground">Freight</span>
                   <span>{fmtMoney(q.currency, q.charge)}</span>
                 </div>
+                {voucher && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Voucher {voucher.code}</span>
+                    <span>−{fmtMoney(q.currency, voucherAmount)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="font-medium">Total to pay</span>
-                  <span className="font-bold">{fmtMoney(q.currency, q.charge)}</span>
+                  <span className="font-bold">{fmtMoney(q.currency, cashDue)}</span>
                 </div>
               </div>
 
+              <VoucherPicker vouchers={vouchers} selected={voucherCode} onChange={onVoucherChange} disabled={paying} />
+
               <Button className="mb-2 h-11 w-full" disabled={paying} onClick={onPay}>
                 {paying && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Pay {fmtMoney(q.currency, q.charge)}
+                Pay {fmtMoney(q.currency, cashDue)}
               </Button>
 
               <Button variant="outline" className="mb-3 w-full" onClick={onCancel}>
@@ -513,6 +569,60 @@ function PayPageContent({
 }
 
 /* ── Small components ───────────────────────────────────────────── */
+
+/**
+ * Compensation vouchers (feature 5b) the shipper can spend on this payment. One can be used, whole; checkout checks it again
+ * and says so if it can no longer be used. A customer with no usable voucher does not see it.
+ */
+function VoucherPicker({
+  vouchers,
+  selected,
+  onChange,
+  disabled,
+}: {
+  vouchers: MyVoucherDto[]
+  selected: string | null
+  onChange: (code: string | null) => void
+  disabled: boolean
+}) {
+  if (vouchers.length === 0) return null
+
+  return (
+    <fieldset className="mb-4 space-y-2 text-sm" disabled={disabled}>
+      <legend className="mb-1 font-medium">Voucher</legend>
+      <label className="flex cursor-pointer items-start gap-2">
+        <input
+          type="radio"
+          name="voucher"
+          className="mt-0.5 size-4 accent-primary"
+          checked={selected === null}
+          onChange={() => onChange(null)}
+        />
+        <span>Don&apos;t use a voucher</span>
+      </label>
+      {vouchers.map((voucher) => (
+        <label key={voucher.id} className="flex cursor-pointer items-start gap-2">
+          <input
+            type="radio"
+            name="voucher"
+            className="mt-0.5 size-4 accent-primary"
+            checked={selected === voucher.code}
+            onChange={() => onChange(voucher.code)}
+          />
+          <span>
+            <span className="font-mono">{voucher.code}</span> · {fmtMoney(voucher.currency, voucher.amount)}
+            <small className="block text-xs text-muted-foreground">
+              {voucher.description} Valid until {fmtDate(voucher.expires_at)}.
+            </small>
+          </span>
+        </label>
+      ))}
+      <p className="text-xs text-muted-foreground">
+        A voucher is used once, in full. If it is worth more than the freight, the excess is forfeited.
+      </p>
+    </fieldset>
+  )
+}
 
 function LabelValue({ label, value }: { label: string; value: string }) {
   return (
