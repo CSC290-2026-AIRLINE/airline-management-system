@@ -1,5 +1,6 @@
 import type { Prisma } from '@backend/db/generated/prisma/client'
 import type { NotificationService } from '@backend/modules/customer-service/notification.service'
+import type { FlightStatusEvent } from '@backend/modules/flight-scheduling/operations/flight-event-bus'
 import { CrewNotifier, type CrewNotice } from './crew-notifier'
 
 // The services only need these for types; the real modules are ESM.
@@ -109,6 +110,84 @@ describe('CrewNotifier.collect', () => {
     ])
 
     expect(await new CrewNotifier().collect(client, 'crew_duty_removed', {})).toEqual([])
+  })
+})
+
+describe('CrewNotifier.collectFlightChange', () => {
+  const change = (type: string, extra: Partial<FlightStatusEvent> = {}) =>
+    ({
+      event_id: 'event-9',
+      type,
+      flight_id: 'flight-1',
+      flight_number: 'FX701',
+      service_date: '2026-12-14',
+      new_dep_at: '2026-12-14T02:30:00.000Z',
+      new_destination: null,
+      ...extra,
+    }) as FlightStatusEvent
+
+  function clientFor(rows: ReturnType<typeof row>[], flightDepAt = '2026-12-14T00:30:00Z') {
+    const findMany = jest.fn().mockResolvedValue(rows)
+    const findUnique = jest.fn().mockResolvedValue({
+      dep_at: new Date(flightDepAt),
+      route: { origin: 'BKK', airport_route_originToairport: { timezone: BKK } },
+    })
+    const client = { pairing_leg_assignment: { findMany }, flight: { findUnique } } as unknown as Prisma.TransactionClient
+    return { client, findMany, findUnique }
+  }
+
+  it('emails the crew on the flight of a published roster with the new time in local time, keyed by the event', async () => {
+    const { client, findMany } = clientFor([row('a-1', { dep: '2026-12-14T02:30:00Z' })])
+
+    const [notice] = await new CrewNotifier().collectFlightChange(client, change('flight.delayed'))
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          pairing_leg: { flight_id: 'flight-1' },
+          roster_run_pairing: { roster_run: { status: 'published' } },
+          unassigned_at: null,
+        },
+      }),
+    )
+    expect(notice).toMatchObject({
+      type: 'flight_delayed',
+      sourceEventId: 'flight_delayed:event-9:a-1',
+      email: 'crew-1@flython.test',
+      // 02:30 UTC is 09:30 in Bangkok.
+      payload: { flight_number: 'FX701', service_date: '2026-12-14', new_departure: '14 Dec 2026 09:30 BKK time', diverted_to: '' },
+    })
+  })
+
+  it("states the time the event announced, not the flight's time now, so a replayed event stays true", async () => {
+    const { client } = clientFor([row('a-1', { dep: '2026-12-14T05:00:00Z' })], '2026-12-14T05:00:00Z')
+
+    const [notice] = await new CrewNotifier().collectFlightChange(client, change('flight.rescheduled'))
+
+    expect(notice.type).toBe('flight_rescheduled')
+    expect(notice.payload.new_departure).toBe('14 Dec 2026 09:30 BKK time')
+  })
+
+  it('names the airport a diverted flight goes to, and falls back to the flight time when the event has none', async () => {
+    const { client } = clientFor([row('a-1', { dep: '2026-12-14T00:30:00Z' })])
+
+    const [notice] = await new CrewNotifier().collectFlightChange(
+      client,
+      change('flight.diverted', { new_dep_at: null, new_destination: 'CNX' }),
+    )
+
+    expect(notice.type).toBe('flight_diverted')
+    expect(notice.payload).toMatchObject({ diverted_to: 'CNX', new_departure: '14 Dec 2026 07:30 BKK time' })
+  })
+
+  it('reads nothing for a change crew are not emailed about here', async () => {
+    const { client, findMany, findUnique } = clientFor([row('a-1', { dep: '2026-12-14T00:30:00Z' })])
+
+    for (const type of ['flight.cancelled', 'flight.aircraft_changed', 'flight.holding']) {
+      expect(await new CrewNotifier().collectFlightChange(client, change(type))).toEqual([])
+    }
+    expect(findUnique).not.toHaveBeenCalled()
+    expect(findMany).not.toHaveBeenCalled()
   })
 })
 
