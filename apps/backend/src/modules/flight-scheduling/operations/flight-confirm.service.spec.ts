@@ -41,7 +41,16 @@ describe('FlightConfirmService.confirm', () => {
   const writer = { append: jest.fn() }
   const publisher = { publishCommitted: jest.fn(() => order.push('publish')) }
   const approvals = { consume: jest.fn(), markConsumed: jest.fn() }
-  const service = new FlightConfirmService(db as never, feasibility as never, writer as never, publisher as never, approvals)
+  const requests = { consume: jest.fn() }
+  const service = new FlightConfirmService(
+    db as never,
+    feasibility as never,
+    writer as never,
+    publisher as never,
+    approvals,
+    requests as never,
+    { now: () => new Date('2026-01-01T00:00:00Z') },
+  )
 
   beforeEach(() => {
     jest.clearAllMocks()
@@ -84,6 +93,8 @@ describe('FlightConfirmService.confirm', () => {
       { congestion: true },
     )
     expect(approvals.consume).toHaveBeenCalledWith(tx, expect.objectContaining({ approvalId: APPROVAL, purpose: 'new_flight' }))
+    // closed_at comes from the flight clock, not the machine clock.
+    expect(requests.consume).toHaveBeenCalledWith({ id: 'f-new' }, STAFF, new Date('2026-01-01T00:00:00Z'), tx)
     expect(tx.flight.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ status: 'scheduled', aircraft_id: AIRCRAFT, dep_at: input().scheduled_dep_at, pattern_id: null }),
     })
@@ -195,7 +206,7 @@ describe('FlightConfirmService.confirm', () => {
 })
 
 describe('FlightConfirmService.confirmBatch', () => {
-  const service = new FlightConfirmService({} as never, {} as never, {} as never, {} as never, {} as never)
+  const service = new FlightConfirmService({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never)
   const confirm = jest.spyOn(service, 'confirm')
   const flight = (number: string, dep: string) =>
     input({ approval_id: `approval-${number}`, flight_number: number, scheduled_dep_at: new Date(dep) })

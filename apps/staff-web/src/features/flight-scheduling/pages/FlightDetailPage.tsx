@@ -17,6 +17,9 @@ import { STATUS_LABEL } from '../approval-labels'
 import { availabilityChecks } from '../availability'
 import { CONNECTED } from '../connected'
 import { flightActions } from '../flight-actions'
+import { aircraftGateReasons } from '../aircraft-requests'
+import { RequestAircraft } from '../components/RequestAircraft'
+import { useRequestLookup } from '../hooks/useRequestLookup'
 import { usePartners } from '../hooks/usePartners'
 import { capitalize, formatDateTime, localParts, localToIso, WEEKDAYS } from '../format'
 import { useAircraft } from '../hooks/useAircraft'
@@ -53,6 +56,8 @@ function eventText(e: FlightEventRow) {
     .filter(Boolean)
     .join(' · ')
 }
+
+type GateError = { error?: { details?: { violations?: { kind?: string; detail: string }[] } } }
 
 export function FlightDetailPage({ flightId }: { flightId: string }) {
   const { reasons } = useDisruptionReasons()
@@ -93,6 +98,13 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
   const [partner, setPartner] = useState('')
   const [note, setNote] = useState('')
   const [aircraft, setAircraft] = useState('')
+  const [requestReasons, setRequestReasons] = useState<string[]>([]) // aircraft gates the last change failed
+  const openRequests = useRequestLookup(
+    fetchWithAuth,
+    flight.data && requestReasons.length > 0
+      ? [`${new URLSearchParams({ flight_number: flight.data.flight_number, service_date: flight.data.service_date.slice(0, 10) })}`]
+      : null,
+  )
   const [proposed, setProposed] = useState('') // YYYY-MM-DDTHH:mm, local at the origin; either part can still be empty
   const proposedComplete = /^\d{4}-\d{2}-\d{2}T/.test(proposed) && TIME_RE.test(proposed.slice(11))
   const [checks, setChecks] = useState<RescheduleCheck[] | null>(null)
@@ -108,6 +120,15 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...(note.trim() && { note: note.trim() }), ...body }),
       })
+      if (path === 'aircraft') {
+        const failed = res.ok
+          ? null
+          : ((await res
+              .clone()
+              .json()
+              .catch(() => null)) as GateError | null)
+        setRequestReasons(aircraftGateReasons(failed?.error?.details?.violations))
+      }
       setWarn(!res.ok)
       say(res.ok ? success : await errorMessage(res))
       if (res.ok) {
@@ -486,6 +507,16 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                         >
                           Change aircraft
                         </Button>
+                        {CONNECTED.aircraftRequests && requestReasons.length > 0 && (
+                          <RequestAircraft
+                            title={flight.data.flight_number}
+                            flightNumber={flight.data.flight_number}
+                            serviceDate={flight.data.service_date}
+                            body={{ flight_id: flightId }}
+                            reasons={requestReasons}
+                            requests={openRequests}
+                          />
+                        )}
                       </Card>
                     )}
 

@@ -2,9 +2,11 @@ import { ConflictException, HttpException, Inject, Injectable, UnprocessableEnti
 import { DbService } from '@backend/db/db.service'
 import { batchSummary, type BatchConfirmInput, type ConfirmInput } from '../dto/operations.dto'
 import { assertFlightNumber } from '../flight-number'
+import { FLIGHT_CLOCK, type FlightClock } from './flight-clock'
 import { formatLocal } from '../local-time'
 import { prismaCode } from '../pagination'
 import { AircraftFeasibilityService, assertGatesPass } from './aircraft-feasibility.service'
+import { AIRCRAFT_REQUESTS, type AircraftRequestStore } from './aircraft-requests'
 import { FlightEventPublisher } from './flight-event-bus'
 import { FlightEventWriter, lockAircraft } from './flight-event-writer'
 import { buildFlightEvent } from './flight-events'
@@ -24,6 +26,8 @@ export class FlightConfirmService {
     private readonly writer: FlightEventWriter,
     private readonly publisher: FlightEventPublisher,
     @Inject(SCHEDULE_APPROVALS) private readonly approvals: ScheduleApprovals,
+    @Inject(AIRCRAFT_REQUESTS) private readonly requests: AircraftRequestStore,
+    @Inject(FLIGHT_CLOCK) private readonly clock: FlightClock,
   ) {}
 
   /**
@@ -128,6 +132,7 @@ export class FlightConfirmService {
           },
         })
         await this.approvals.markConsumed(tx, input.approval_id, flight.id)
+        await this.requests.consume(flight, actorId, this.clock.now(), tx)
         const event = buildFlightEvent({
           type: 'created',
           depAt: input.scheduled_dep_at,

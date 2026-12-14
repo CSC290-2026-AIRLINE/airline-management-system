@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { Callout } from '../components/Callout'
 import { FormField } from '../components/FormField'
@@ -30,9 +30,12 @@ import {
 } from '../generate-flights'
 import { useAircraft } from '../hooks/useAircraft'
 import { useNotice } from '../hooks/useNotice'
+import { listRequests, useRequestLookup } from '../hooks/useRequestLookup'
 import { useResource } from '../hooks/useResource'
 import { BASE, errorMessage, usePagedList } from '../hooks/usePagedList'
 import { CONNECTED } from '../connected'
+import { type AircraftRequestRow, aircraftGateReasons, fillable, previewOfRequest } from '../aircraft-requests'
+import { RequestAircraft } from '../components/RequestAircraft'
 import type { AirportRow, Approval, ApprovalRow, RouteRow, TimetableRow } from '../types'
 import '../flight-scheduling.css'
 import { Button } from '@staff-web/components/ui/button'
@@ -84,6 +87,7 @@ interface Row {
   approvalId: string | null
   check: 'none' | 'passed' | 'failed'
   checkText: string
+  requestReasons?: string[] // failed aircraft gates; with any, "Request aircraft" is offered
   approval: Approval
   answer: string
   slots: Slot[] // departures the approver offered
@@ -101,7 +105,7 @@ const APPROVAL_PILL: Record<Approval, { status: string; label: string }> = {
   rejected: { status: 'cancelled', label: 'Rejected' },
 }
 
-export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
+export function GenerateFlightsPage({ pattern, request }: { pattern?: string; request?: string }) {
   const { fetchWithAuth } = useAppAuth()
   // ponytail: first 100 of each; page through them when there are more.
   const timetables = usePagedList<TimetableRow>('/patterns?limit=100', fetchWithAuth)
@@ -119,6 +123,11 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
   const [error, setError] = useState<string | null>(null)
   const [previews, setPreviews] = useState<Preview[] | null>(null)
   const [rows, setRows] = useState<Row[]>([])
+  // The rows as they are now, for work that finishes after the user has had a chance to change them.
+  const rowsRef = useRef(rows)
+  useEffect(() => {
+    rowsRef.current = rows
+  }, [rows])
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [assigning, setAssigning] = useState(false)
   const [assignTo, setAssignTo] = useState('')
@@ -138,6 +147,13 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
     return { complete, error: f !== '' && !prefixOk ? hint : undefined }
   }
   const [notice, say] = useNotice()
+  // One lookup for every "Request aircraft" button, and only once a row needs one.
+  const openRequests = useRequestLookup(
+    fetchWithAuth,
+    CONNECTED.aircraftRequests && rows.some((r) => r.check === 'failed' && r.requestReasons?.length)
+      ? ['status=pending', 'status=offered', 'status=accepted&purpose=new_flight']
+      : null,
+  )
 
   function toggle(id: string) {
     const next = new Set(selected)
@@ -163,35 +179,35 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
       setPreviews(result)
       setPicked(new Set())
       setConfirmed(null)
-      setRows(
-        result
-          .flatMap((p) =>
-            p.flights.map<Row>((f) => ({
-              key: `${f.flight_number}-${f.service_date}`,
-              flight: f.flight_number,
-              date: f.service_date,
-              origin: p.route.origin,
-              destination: p.route.destination,
-              departs: time(f.departure_local),
-              arrives: time(f.arrival_local),
-              overnight: f.overnight,
-              skipped: f.already_exists,
-              note: f.warnings.join('; '),
-              aircraft: '',
-              routeId: p.route.id,
-              patternId: p.timetable_id,
-              depAt: f.scheduled_dep_at,
-              arrAt: f.scheduled_arr_at,
-              approvalId: null,
-              check: 'none',
-              checkText: '',
-              approval: 'none',
-              answer: '',
-              slots: [],
-            })),
-          )
-          .sort((a, b) => a.date.localeCompare(b.date) || a.departs.localeCompare(b.departs)),
-      )
+      const generated = result
+        .flatMap((p) =>
+          p.flights.map<Row>((f) => ({
+            key: `${f.flight_number}-${f.service_date}`,
+            flight: f.flight_number,
+            date: f.service_date,
+            origin: p.route.origin,
+            destination: p.route.destination,
+            departs: time(f.departure_local),
+            arrives: time(f.arrival_local),
+            overnight: f.overnight,
+            skipped: f.already_exists,
+            note: f.warnings.join('; '),
+            aircraft: '',
+            routeId: p.route.id,
+            patternId: p.timetable_id,
+            depAt: f.scheduled_dep_at,
+            arrAt: f.scheduled_arr_at,
+            approvalId: null,
+            check: 'none',
+            checkText: '',
+            approval: 'none',
+            answer: '',
+            slots: [],
+          })),
+        )
+        .sort((a, b) => a.date.localeCompare(b.date) || a.departs.localeCompare(b.departs))
+      setRows(generated)
+      await fillAccepted(generated)
     } catch (e) {
       setPreviews(null)
       setError(e instanceof Error ? e.message : String(e))
@@ -232,23 +248,47 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
     return (await res.json()) as T
   }
 
+  // An accepted request outlives the preview: put its aircraft on the same flight again and rerun the gates.
+  async function fillAccepted(previewed: Row[]) {
+    if (!CONNECTED.aircraftRequests) return
+    let data: AircraftRequestRow[]
+    // A failure here is only reported: it must not throw away the preview.
+    try {
+      data = await listRequests(fetchWithAuth, 'status=accepted&purpose=new_flight')
+    } catch (e) {
+      return say(e instanceof Error ? e.message : String(e))
+    }
+    const filled = fillable(previewed, rowsRef.current, data)
+    if (filled.length === 0) return
+    const byKey = new Map(filled.map((r) => [r.key, r.aircraft]))
+    update(new Set(byKey.keys()), (r) => (r.aircraft ? {} : { aircraft: byKey.get(r.key)! }))
+    await checkGates(filled)
+  }
+
   // The gates of each flight with an aircraft, in calls of at most 50. The answer names the exact rule a flight breaks.
-  async function checkGates() {
-    const without = chosen.filter((r) => !r.aircraft)
+  async function checkGates(targets: Row[] = chosen) {
+    const without = targets.filter((r) => !r.aircraft)
     update(new Set(without.map((r) => r.key)), () => ({ check: 'none', checkText: 'Assign an aircraft first' }))
     try {
-      for (const group of chunks(chosen.filter((r) => r.aircraft))) {
+      for (const group of chunks(targets.filter((r) => r.aircraft))) {
         const { results } = await post<{ results: GateCheckResult[] }>('/flights/check', gateCheckBody(group.map(planOf)))
         for (const result of results) {
           const outcome = checkOutcome(result)
-          update(new Set([group[result.index].key]), () => ({
-            check: outcome.check,
-            checkText: outcome.text,
-            approval: outcome.check === 'passed' ? 'not_requested' : 'none',
-            approvalId: null,
-            answer: '',
-            slots: [],
-          }))
+          const checked = group[result.index]
+          // Staff may have picked another aircraft while the check ran; this answer is not about that one.
+          update(new Set([checked.key]), (r) =>
+            r.aircraft !== checked.aircraft
+              ? {}
+              : {
+                  check: outcome.check,
+                  checkText: outcome.text,
+                  requestReasons: aircraftGateReasons(result.violations),
+                  approval: outcome.check === 'passed' ? 'not_requested' : 'none',
+                  approvalId: null,
+                  answer: '',
+                  slots: [],
+                },
+          )
         }
       }
       say('Gates checked.')
@@ -389,10 +429,63 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
       answer: '',
       slots: [],
     }
-    setRows((all) => [...all.filter((r) => r.key !== row.key), row])
-    setPreviews((p) => p ?? [])
+    addRow(row)
     setOneOff(null)
   }
+
+  function addRow(row: Row) {
+    setRows((all) => [...all.filter((r) => r.key !== row.key), row])
+    void fillAccepted([row])
+    setPreviews((p) => p ?? [])
+  }
+
+  const requested = useResource<AircraftRequestRow>(
+    request && CONNECTED.aircraftRequests ? `/aircraft-requests/${request}` : null,
+    fetchWithAuth,
+  )
+  const continued = useRef(false)
+  // A list that failed to load says nothing about the request's route, so it is reported on its own and nothing is marked handled.
+  const listError = timetables.error ?? routes.error ?? airports.error
+  const continueError = requested.data && listError ? `Cannot continue ${requested.data.flight_number}: ${listError}` : null
+  // Once the request and the lists it needs have loaded, put its flight in the preview. Only once: the user may discard it.
+  useEffect(() => {
+    const r = requested.data
+    if (continued.current || !r || timetables.loading || routes.loading || airports.loading) return
+    if (listError) return
+    continued.current = true
+    const route = routeById.get(r.route_id)
+    const from = airports.rows.find((a) => a.iata_code === route?.origin)
+    const to = airports.rows.find((a) => a.iata_code === route?.destination)
+    // ponytail: the page lists the first 100 active routes and airports; load these by id when the network grows past that.
+    if (!route || !from || !to)
+      return say(`Cannot continue ${r.flight_number}: its route or airports are not available. The route may be deactivated.`)
+    if (r.status !== 'accepted') return say(`This aircraft request is ${r.status}, so there is nothing to continue.`)
+    const flight = previewOfRequest(r, from.timezone, to.timezone)
+    addRow({
+      ...flight,
+      key: `${flight.flight}-${flight.date}`,
+      origin: route.origin,
+      destination: route.destination,
+      // Two seasons can share a route and number, so the pattern's period has to cover the date.
+      patternId:
+        timetables.rows.find(
+          (t) =>
+            t.route_id === r.route_id &&
+            t.flight_number === r.flight_number &&
+            t.valid_from.slice(0, 10) <= flight.date &&
+            flight.date <= t.valid_to.slice(0, 10),
+        )?.id ?? null,
+      skipped: false,
+      note: 'from an aircraft request',
+      aircraft: '',
+      approvalId: null,
+      check: 'none',
+      checkText: '',
+      approval: 'none',
+      answer: '',
+      slots: [],
+    })
+  })
 
   const names = (previews ?? []).map((p) => p.flight_number).join(' and ')
   const periodFrom = (previews ?? []).map((p) => p.period.from).sort()[0]
@@ -509,6 +602,16 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
               {busy ? 'Generating…' : 'Generate'}
             </Button>
           </div>
+          {requested.error && (
+            <p className="fs-error" role="alert">
+              {requested.error}
+            </p>
+          )}
+          {continueError && (
+            <p className="fs-error" role="alert">
+              {continueError} Reload the page to try again.
+            </p>
+          )}
           {error && (
             <p className="fs-error" role="alert">
               {error}
@@ -751,6 +854,24 @@ export function GenerateFlightsPage({ pattern }: { pattern?: string }) {
                                   label={r.check === 'passed' ? 'Passed' : 'Failed'}
                                 />
                                 {r.check === 'failed' && <div className="fs-sub fs-sub-crit">{r.checkText}</div>}
+                                {CONNECTED.aircraftRequests && r.check === 'failed' && !!r.requestReasons?.length && (
+                                  <RequestAircraft
+                                    key={`${r.key}-${r.aircraft}`}
+                                    title={`${r.flight} · ${r.origin} to ${r.destination}`}
+                                    flightNumber={r.flight}
+                                    serviceDate={r.date}
+                                    body={{
+                                      route_id: r.routeId,
+                                      flight_number: r.flight,
+                                      service_date: r.date,
+                                      dep_at: r.depAt,
+                                      arr_at: r.arrAt,
+                                      pattern_id: r.patternId,
+                                    }}
+                                    reasons={r.requestReasons}
+                                    requests={openRequests}
+                                  />
+                                )}
                               </>
                             )}
                           </TableCell>
