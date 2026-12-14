@@ -148,7 +148,7 @@ export class CheckinBoardingModule implements OnModuleInit {
       module: CheckinBoardingModule,
       imports: db
         ? [DbModule, AuditModule, ScreeningModule, AdminConsoleModule, CustomerServiceModule, PaymentsCheckoutModule, FlightCrewModule]
-        : [DbModule],
+        : [DbModule, AuditModule],
       controllers: [CheckInController, StaffController],
       providers: [
         ...(db ? DB_PROVIDERS : MEMORY_PROVIDERS),

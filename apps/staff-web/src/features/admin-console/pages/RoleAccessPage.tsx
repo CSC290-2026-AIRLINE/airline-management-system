@@ -100,7 +100,8 @@ export function RoleAccessPage() {
   const [panel, setPanel] = useState<Panel>({ kind: 'idle' })
 
   const registry = useRoleAccess(roleId, listScreens, roleApi.list, roleApi.screens)
-  const groups = useMemo(() => buildGroups(registry.screens), [registry.screens])
+  /* The matrix mirrors the sidebar: its groups are the menu's groups and its rows are its pages. */
+  const groups = useMemo(() => buildGroups(registry.screens.flatMap((g) => g.screens)), [registry.screens])
   const visibleGroups = useMemo(() => filterGroups(groups, search), [groups, search])
   /** The role list is A–Z by name; the API answers with the admin roles first. */
   const roles = useMemo(() => [...registry.roles].sort((a, b) => a.name.localeCompare(b.name)), [registry.roles])
@@ -371,7 +372,7 @@ export function RoleAccessPage() {
             {/* Screens -------------------------------------------------- */}
             <div className="flex min-w-0 flex-1 flex-col gap-3">
               <div>
-                <h3 className="m-0 text-xl font-bold text-foreground">Screens for {currentRole?.name ?? '—'}</h3>
+                <h3 className="m-0 text-xl font-bold text-foreground">Pages for {currentRole?.name ?? '—'}</h3>
                 <p className="mt-1 mb-0 text-sm text-muted-foreground tabular-nums" aria-live="polite">
                   {currentRole?.staff_count ?? 0} staff who can sign in have this role
                   {changeCount > 0 && (

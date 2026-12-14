@@ -4,10 +4,12 @@
 // resolved cabin settings to decide which products are visible.
 
 import { Module } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { OfferingsController } from './offerings.controller'
 import { OfferingsService } from './offerings.service'
 
 @Module({
+  imports: [AuditModule],
   controllers: [OfferingsController],
   providers: [OfferingsService],
   exports: [OfferingsService],

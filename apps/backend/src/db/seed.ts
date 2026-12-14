@@ -4,6 +4,7 @@ import { faker } from '@faker-js/faker'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { SELF_REGISTER_SCREENS } from '@backend/modules/admin-console/self-register'
 import { F10_SCREENS } from '@backend/modules/baggage/baggage.screens'
+import { F14_SCREENS } from '@backend/modules/bi-dashboards/bi-staff.guard'
 import { F06_SCREENS } from '@backend/modules/checkin-boarding/checkin-boarding.screens'
 import { F08_SCREENS } from '@backend/modules/crew-rostering/crew-rostering.screens'
 import { seedCrewRosteringDemo } from '@backend/modules/crew-rostering/seed/crew-rostering-demo.seed'
@@ -698,6 +699,7 @@ async function seedAdminConsole(
     ...F10_SCREENS,
     ...F11_SCREENS,
     ...F13_SCREENS,
+    ...F14_SCREENS,
   ]
   const screenByCode = new Map<string, { id: string; kind: string }>()
   for (const s of allScreens) {
@@ -744,6 +746,7 @@ async function seedAdminConsole(
         'f12.catering_orders',
         'f12.stock',
         'f12.flight_report',
+        'f14.operations',
       ],
     },
     { role: 'baggage', screens: ['f10.baggage'] },
@@ -762,6 +765,7 @@ async function seedAdminConsole(
         'f5.compensation_vouchers',
         'f5.pay_runs',
         'f5.my_pay',
+        'f14.finance',
       ],
     },
   ]
@@ -777,6 +781,23 @@ async function seedAdminConsole(
         create: { role_id: roleId, screen_id: screen.id, screen_kind: 'assignable' },
       })
     }
+  }
+
+  /**
+   * The seed is the truth for the roles it manages: a grant the list no longer names is removed, so re-seeding takes the
+   * database back to the state above. Without this a screen that was dropped from a role's list stayed granted forever —
+   * the `upsert` above only ever adds — and the database drifted away from the seed.
+   */
+  for (const g of grants) {
+    const roleId = roleByCode.get(g.role)
+    if (!roleId) continue
+    const wanted = g.screens
+      .map((code) => screenByCode.get(code))
+      .filter((screen): screen is { id: string; kind: string } => !!screen && screen.kind === 'assignable')
+      .map((screen) => screen.id)
+    await prisma.role_screen.deleteMany({
+      where: wanted.length > 0 ? { role_id: roleId, screen_id: { notIn: wanted } } : { role_id: roleId },
+    })
   }
 
   const admin = staffByRole.get('admin')!

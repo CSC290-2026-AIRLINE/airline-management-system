@@ -1,5 +1,6 @@
 import { F7ExceptionFilter, F7ValidationPipe } from '@backend/modules/passenger-profiles/f7-exception.filter'
 import { UseFilters, Body, Controller, Get, Param, ParseUUIDPipe, Put, Post, Query, UsePipes } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { CreateWatchlistEntryDto, UpdateWatchlistEntryDto } from './dto/watchlist-entry.dto'
@@ -8,6 +9,7 @@ import { WatchlistService } from './watchlist.service'
 
 @UseFilters(F7ExceptionFilter)
 @Controller('security/watchlist')
+@RequireScreen('f07.security_screening')
 @UsePipes(
   new F7ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true, validationError: { target: false, value: false } }),
 )

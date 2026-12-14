@@ -8,9 +8,10 @@ import { ScreenRows } from './ScreenRows'
 /**
  * The screen matrix — the wide part of the Role access card.
  *
- * One column, one group after another. The lock rules live in `ScreenRows`, shared with the Create role dialog so the
- * two cannot drift apart. The search box filters by screen name, by feature number (`F4`) and by feature label
- * (`Pricing`) — see `filterGroups` for the exact rules.
+ * One column, one group after another. The groups are the sidebar's own groups and the rows are its pages, so the
+ * matrix reads like the menu it grants access to. The lock rules live in `ScreenRows`, shared with the Create role
+ * dialog so the two cannot drift apart. The search box filters by page name, by screen name and by feature number
+ * (`F4`) — see `filterGroups` for the exact rules.
  */
 export function ScreenMatrix({
   groups,
@@ -49,9 +50,11 @@ export function ScreenMatrix({
   const unsavedIds = new Set<string>()
   if (pending !== null) {
     for (const g of groups) {
-      for (const s of g.screens) {
-        if (s.kind !== 'assignable') continue
-        if (shown.has(s.id) !== granted.has(s.id)) unsavedIds.add(s.id)
+      for (const row of g.rows) {
+        for (const s of row.screens) {
+          if (s.kind !== 'assignable') continue
+          if (shown.has(s.id) !== granted.has(s.id)) unsavedIds.add(s.id)
+        }
       }
     }
   }
@@ -66,7 +69,7 @@ export function ScreenMatrix({
           type="search"
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Search feature or screen — e.g. F4, Pricing, Refunds"
+          placeholder="Search page or feature — e.g. F4, Refunds, Customer Management"
           aria-label="Search screens"
           className="pr-9 pl-9 [&::-webkit-search-cancel-button]:appearance-none"
         />
@@ -87,7 +90,7 @@ export function ScreenMatrix({
       {/* Groups ---------------------------------------------------------- */}
       {groups.length === 0 ? (
         <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
-          {search.trim() === '' ? 'No screens registered yet.' : `No screens match “${search.trim()}”.`}
+          {search.trim() === '' ? 'No screens registered yet.' : `No pages match “${search.trim()}”.`}
         </p>
       ) : (
         <div className="flex flex-col gap-4">
@@ -98,7 +101,7 @@ export function ScreenMatrix({
                 {group.locked && group.key !== 'core' && ' · Admin only — locked'}
               </header>
               <ScreenRows
-                screens={group.screens}
+                rows={group.rows}
                 isChecked={isChecked}
                 unsavedIds={unsavedIds}
                 isAdminRole={isAdminRole}

@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Put, Query, ValidationPipe } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { IsIn, IsOptional, IsString, IsUUID } from 'class-validator'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
@@ -32,6 +33,7 @@ const validation = new ValidationPipe({
 })
 
 @Controller('staff/service-requests')
+@RequireScreen('f07.assistance_queue')
 export class StaffAssistanceController {
   constructor(private readonly assistance: StaffAssistanceService) {}
 

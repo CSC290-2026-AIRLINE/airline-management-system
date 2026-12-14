@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Post, Query } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { ApiErrorException } from '../common/api-error'
 import { StaffAuth } from '../common/staff-auth.decorator'
 import { CurrentStaff } from '../common/staff.decorator'
@@ -29,6 +30,7 @@ function parseInput(body: unknown): AdjustStockInput {
 }
 
 @Controller('staff/stock-movements')
+@RequireScreen('f12.stock')
 @StaffAuth()
 export class StockMovementsController {
   constructor(private readonly movements: StockMovementsService) {}

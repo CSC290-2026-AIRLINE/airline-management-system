@@ -78,6 +78,24 @@ function codePrefix(code: string): string {
 }
 
 /**
+ * Orders two feature numbers the way a person reads them: 2 before 10.
+ *
+ * `screen.feature_no` is text, so a plain string sort puts F10, F11 … F17 before F2 and pushes half the features to the
+ * bottom of the Role access matrix. The number is compared numerically, and a letter suffix (`'3b'`) breaks the tie, so
+ * F3 still comes before F3b.
+ */
+function compareFeatureNo(a: string, b: string): number {
+  const parse = (value: string): { number: number; suffix: string } => {
+    const match = value.match(/^(\d+)(.*)$/)
+    return match ? { number: Number(match[1]), suffix: match[2] } : { number: Number.MAX_SAFE_INTEGER, suffix: value }
+  }
+  const left = parse(a)
+  const right = parse(b)
+  if (left.number !== right.number) return left.number - right.number
+  return left.suffix.localeCompare(right.suffix)
+}
+
+/**
  * Fallback `feature_no` for a screen registered without one. The code convention is `f<feature_no>.<snake_name>`; the
  * prefix is used, or `'1'` (platform) when there is none.
  *
@@ -389,7 +407,7 @@ export class AdminConsoleService {
       groupsByFeature.set(row.feature_no, list)
     }
     return Array.from(groupsByFeature.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => compareFeatureNo(a, b))
       .map(([feature_no, screens]) => ({
         feature_no,
         // Sort within each group so the UI render is DB-order-independent. Prisma's orderBy covers the cross-group

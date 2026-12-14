@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { CustomerServiceService } from './customer-service.service'
 import { CreateComplaintDto } from './dto/create-complaint.dto'
 import { UpdateNotificationPreferencesDto } from './dto/preferences.dto'
@@ -60,6 +61,7 @@ export class CustomerComplaintsController {
 
 /** The staff complaints inbox. Protected by CustomerServiceStaffGuard. */
 @Controller('staff/complaints')
+@RequireScreen('f13.service_compensation')
 @UseGuards(CustomerServiceStaffGuard)
 @UsePipes(validation)
 export class StaffComplaintsController {

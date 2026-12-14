@@ -5,6 +5,8 @@ import { Test } from '@nestjs/testing'
 import request from 'supertest'
 import { JwtAuthGuard } from '@backend/auth/guards/jwt-auth.guard'
 import { DbService } from '@backend/db/db.service'
+import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
+import { screenAccessAudit } from '@backend/modules/admin-console/testing/screen-access-providers'
 import { BookingErrorFilter } from '../common/booking-error.filter'
 import { BOOKING_CLOCK, BOOKING_EVENT_BUS, BOOKING_READ_PORT, SEAT_MAP_PORT } from '../contracts'
 import { AssistanceQueueService } from './assistance-queue.service'
@@ -35,9 +37,14 @@ describe('Staff assistance flow', () => {
   const db = {
     staff: {
       findFirst: jest.fn(({ where }: { where: { user_id: string } }) =>
-        Promise.resolve(where.user_id === 'staff-user' ? { id: 'staff' } : null),
+        Promise.resolve(
+          where.user_id === 'staff-user' ? { id: 'staff', role_id: 'role-1', role: { code: 'cs-agent', is_admin: false } } : null,
+        ),
       ),
     },
+    // Feature 15's screen guard reads the caller's screen and the role's grant for it.
+    screen: { findUnique: jest.fn(() => Promise.resolve({ id: 'screen-1', kind: 'assignable', is_active: true })) },
+    role_screen: { findUnique: jest.fn(() => Promise.resolve({ screen_id: 'screen-1' })) },
     booking_service_request: {
       findMany: jest.fn(() => Promise.resolve([record()])),
       findUnique: jest.fn(() => Promise.resolve(record())),
@@ -65,6 +72,7 @@ describe('Staff assistance flow', () => {
         AssistanceQueueService,
         AssistanceService,
         { provide: DbService, useValue: db },
+        { provide: AuditService, useValue: screenAccessAudit('cs-agent') },
         { provide: BOOKING_CLOCK, useValue: { now: () => now } },
         { provide: BOOKING_EVENT_BUS, useValue: events },
         { provide: BOOKING_READ_PORT, useValue: { getBookingForPassenger: jest.fn().mockResolvedValue(booking) } },

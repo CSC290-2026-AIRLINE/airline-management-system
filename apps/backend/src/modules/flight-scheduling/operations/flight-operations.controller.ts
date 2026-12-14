@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Query, UseFilters } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import {
@@ -27,6 +28,7 @@ import { FlightErrorFilter } from '../flight-error.filter'
 // Operations writes always need a staff member, because every event and resolution records who made it.
 @UseFilters(FlightErrorFilter)
 @Controller('flight-scheduling')
+@RequireScreen('f02.schedule_flight')
 export class FlightOperationsController {
   constructor(
     private readonly operations: FlightOperationsService,
@@ -83,6 +85,7 @@ export class FlightOperationsController {
   }
 
   @Get('partner-airlines')
+  @RequireScreen('f02.routes', 'f02.schedule_flight')
   listPartnerAirlines() {
     return this.operations.listPartnerAirlines()
   }

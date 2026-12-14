@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards, UsePipes, ValidationPipe, UseFilters } from '@nestjs/common'
+import { Body, Controller, Get, HttpCode, Param, Post, Query, UsePipes, ValidationPipe, UseFilters } from '@nestjs/common'
 import { PaymentsErrorFilter } from '@backend/modules/payments-checkout/payments-error.filter'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
@@ -7,24 +7,22 @@ import { PaymentExceptionsQueryDto } from './dto/payment-exceptions-query.dto'
 import { StaffPaymentActionDto } from './dto/staff-payment-action.dto'
 import { StaffPaymentQueryDto } from './dto/staff-payment-query.dto'
 import type { PaymentProblemListDto, StaffPaymentDetailDto, StaffPaymentListDto } from './dto/payments-checkout.types'
-import { RequireScreen } from './guards/require-screen.decorator'
-import { ScreenAccessGuard } from './guards/screen-access.guard'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 /**
  * `/api/staff/payments` and `/api/staff/payment-exceptions` — the staff payment lookup and exception list.
  *
- * `ScreenAccessGuard` is the only thing between a signed-in caller and a payment record. The access token carries no
- * user type, so the guard cannot tell a staff member from a customer by reading it — it asks the admin console
- * instead. Feature 15 owns the Role access matrix: an admin grants `f5.payment_lookup` / `f5.payment_exceptions` to a
- * role on the Role access tab, and `getMyScreens` answers with the codes the caller may open. A caller with no staff
- * account holds no grants, so a customer's token is refused here too.
+ * Feature 15's screen guard is the only thing between a signed-in caller and a payment record. The access token carries no
+ * user type, so the guard cannot tell a staff member from a customer by reading it — it asks the admin console instead.
+ * Feature 15 owns the Role access matrix: an admin grants `f5.payment_lookup` / `f5.payment_exceptions` to a role on the
+ * Role access tab, and the guard answers with the codes the caller may open. A caller with no staff account holds no
+ * grants, so a customer's token is refused here too.
  *
  * The lookup is read only. The frames say so on the page — "staff cannot edit a state by hand" — so the only write
  * routes here are the two actions the exception list offers.
  */
 @Controller('staff')
 @UseFilters(PaymentsErrorFilter)
-@UseGuards(ScreenAccessGuard)
 @UsePipes(
   new ValidationPipe({
     whitelist: true,

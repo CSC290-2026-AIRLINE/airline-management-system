@@ -4,6 +4,9 @@ import { Reflector } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
 import type { NextFunction, Request, Response } from 'express'
 import request from 'supertest'
+import { DbService } from '@backend/db/db.service'
+import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
+import { screenAccessAudit, screenAccessDb } from '@backend/modules/admin-console/testing/screen-access-providers'
 import { CheckInController } from './checkin.controller'
 import { CheckinBoardingModule } from './checkin-boarding.module'
 import { SPECIMEN_LINE1, buildSpecimenLine2 } from './domain/mrz'
@@ -33,6 +36,11 @@ async function startApp(resolve: (user: { id: string }) => StaffLookup | Promise
   const moduleRef = await Test.createTestingModule({ imports: [CheckinBoardingModule.register('memory')] })
     .overrideProvider(STAFF_IDENTITY)
     .useValue({ resolve })
+    // Feature 15's screen guard reads the caller's staff row and the screen's grant; the spec is about check-in, not access.
+    .overrideProvider(DbService)
+    .useValue(screenAccessDb('check-in'))
+    .overrideProvider(AuditService)
+    .useValue(screenAccessAudit('check-in'))
     .compile()
   const app = moduleRef.createNestApplication()
   app.use((req: TestRequest, _res: Response, next: NextFunction) => {

@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { ApiErrorException } from '../common/api-error'
 import { StaffAuth } from '../common/staff-auth.decorator'
 import { WarehousesService, type WarehouseInput } from './warehouses.service'
@@ -36,11 +37,14 @@ function parsePatch(body: unknown): Partial<WarehouseInput> {
 }
 
 @Controller('staff/warehouses')
+@RequireScreen('f12.stock')
 @StaffAuth()
 export class WarehousesController {
   constructor(private readonly warehouses: WarehousesService) {}
 
+  // The catering orders page reads the warehouses too, to show where a flight's stock comes from.
   @Get()
+  @RequireScreen('f12.stock', 'f12.catering_orders')
   async list() {
     return this.warehouses.list()
   }

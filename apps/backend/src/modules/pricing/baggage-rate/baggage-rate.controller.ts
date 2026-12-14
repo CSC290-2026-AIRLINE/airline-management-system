@@ -8,8 +8,10 @@ import { ListBaggageRatesDto } from './dto/list-baggage-rates.dto'
 import { UpdateBaggageRateDto } from './dto/update-baggage-rate.dto'
 import { BaggageRateService } from './baggage-rate.service'
 import { pricingValidationPipe } from '../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/overweight-baggage-rates')
+@RequireScreen('f04.taxes_promos')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class BaggageRateController {

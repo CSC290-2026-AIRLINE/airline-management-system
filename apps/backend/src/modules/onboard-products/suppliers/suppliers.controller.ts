@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { ApiErrorException } from '../common/api-error'
 import { StaffAuth } from '../common/staff-auth.decorator'
 import { SuppliersService, type SupplierInput } from './suppliers.service'
@@ -40,6 +41,7 @@ function parsePatch(body: unknown): Partial<SupplierInput> {
 }
 
 @Controller('staff/suppliers')
+@RequireScreen('f12.stock')
 @StaffAuth()
 export class SuppliersController {
   constructor(private readonly suppliers: SuppliersService) {}

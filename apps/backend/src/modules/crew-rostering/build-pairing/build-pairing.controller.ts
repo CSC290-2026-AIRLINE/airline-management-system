@@ -15,6 +15,7 @@ import {
   type PairingListResult,
   type SaveLegsResult,
 } from './build-pairing.service'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 /**
  * Feature 8 · Step 2 — build pairings.
@@ -23,6 +24,7 @@ import {
  * and every handler gets the same `YYYY-MM-DD` and IATA validation.
  */
 @Controller('crew-rostering/build-pairing')
+@RequireScreen('f08.roster_runs')
 @UseGuards(StaffOnlyGuard)
 @UseFilters(RosteringExceptionFilter)
 @UsePipes(rosteringValidationPipe)
@@ -34,6 +36,8 @@ export class BuildPairingController {
 
   /** The simulation clock's now, which the page opens its date range on. It is the real time until the clock is shifted. */
   @Get('clock')
+  // The simulation clock sits in the crew layout, so every crew page reads it.
+  @RequireScreen('f08.roster_runs', 'f08.crew', 'f08.rules')
   getClock(): { now: string } {
     return { now: this.clock.now().toISOString() }
   }

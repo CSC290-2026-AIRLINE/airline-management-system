@@ -73,7 +73,8 @@ export function AirportsPage() {
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState(false)
 
-  // Every staff member may read the gate counts today: the call only fails when it breaks, and then the column stays a dash.
+  // The gate counts need the gate screen or the airports screen (this page); without either the call is refused and the
+  // column stays a dash.
   useEffect(() => {
     let stale = false
     fetchWithAuth('/api/staff/gates/counts')

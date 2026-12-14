@@ -6,10 +6,12 @@
 // on the Airport list dialog.
 
 import { Module } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { WarehousesController } from './warehouses.controller'
 import { WarehousesService } from './warehouses.service'
 
 @Module({
+  imports: [AuditModule],
   controllers: [WarehousesController],
   providers: [WarehousesService],
   exports: [WarehousesService],

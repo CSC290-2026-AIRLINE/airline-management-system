@@ -50,4 +50,15 @@ describe('screen codes the staff sidebar uses', () => {
     expect(codes.length).toBeGreaterThan(0)
     expect(codes.filter((code) => !registered.has(code))).toEqual([])
   })
+
+  /**
+   * The other half of the same rule: a screen that no sidebar item opens is a screen an admin can grant but nobody can
+   * reach — the Role access matrix would list it and the app would have no page for it. The core screens are the
+   * exception: Home and My profile are on every account, not in the sidebar.
+   */
+  it('every registered screen has a sidebar item that opens it', () => {
+    const named = new Set(FRONTEND_FILES.flatMap((file) => codesIn(readFileSync(join(FRONTEND, file), 'utf8'))))
+    const orphans = [...registered].filter((code) => !named.has(code) && !code.startsWith('core.')).sort()
+    expect(orphans).toEqual([])
+  })
 })

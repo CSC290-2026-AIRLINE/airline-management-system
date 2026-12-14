@@ -160,7 +160,7 @@ export function buildNavEntries(): NavEntry[] {
       label: i.label,
       icon: i.icon,
       to: i.to,
-      screens: [i.code],
+      screens: i.screens,
       isActive: (p: string) => isUnder(p, i.to),
     })),
     ...CATERING_ITEMS.map((i) => ({

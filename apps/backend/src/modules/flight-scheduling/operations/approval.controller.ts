@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseFilters } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { parseApprovalRequestBody, parseRespondBody, parseReviseBody } from '../dto/approval.dto'
@@ -9,6 +10,7 @@ import { FlightErrorFilter } from '../flight-error.filter'
 // Approval writes always need a staff member, because every request and answer records who made it.
 @UseFilters(FlightErrorFilter)
 @Controller('flight-scheduling/approvals')
+@RequireScreen('f02.schedule_flight')
 export class ApprovalController {
   constructor(
     private readonly approvals: ApprovalService,
