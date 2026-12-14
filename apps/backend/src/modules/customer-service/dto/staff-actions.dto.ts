@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer'
-import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateIf } from 'class-validator'
+import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator'
 import { CASE_STATUSES, type CaseStatus } from '../customer-service.constants'
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value)
@@ -64,6 +64,13 @@ export class StaffComplaintListQueryDto {
   @IsString()
   @MaxLength(200)
   search?: string
+}
+
+export class ChartsQueryDto {
+  /** `2026-11`: only complaints opened in that month, Bangkok time. Without it the charts cover all time. */
+  @IsOptional()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  month?: string
 }
 
 /** `GET /staff/complaints/delivery-log` filters. Applied in the database, so the row cap applies after filtering. */

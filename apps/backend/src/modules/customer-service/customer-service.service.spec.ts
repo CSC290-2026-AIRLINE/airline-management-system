@@ -1070,6 +1070,21 @@ describe('CustomerServiceService', () => {
       expect(db.complaint_case.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { duplicate_of_case_id: null } }))
     })
 
+    it('covers only the chosen Bangkok month, and ends the weekly bars with it', async () => {
+      const opened = (iso: string) => ({ status: 'with_supervisor', type: 'employee', opened_at: new Date(iso), case_compensation: [] })
+      db.complaint_case.findMany.mockResolvedValue([
+        opened('2026-09-30T17:30:00Z'), // already 1 October in Bangkok
+        opened('2026-10-15T03:00:00Z'),
+        opened('2026-11-05T03:00:00Z'),
+      ])
+
+      const charts = await service.getChartsForStaff(USER_ID, '2026-10')
+
+      expect(charts).toMatchObject({ month: '2026-10', months: ['2026-11', '2026-10'], totalComplaints: 2, openNow: 2 })
+      // The week of 26 October runs into November, so its bar is the last one.
+      expect(charts.weeklyData.at(-1)).toMatchObject({ week: expect.stringContaining('26') })
+    })
+
     it('counts cases into Monday-start weeks by opened_at and labels flights by their own date', async () => {
       // NOW is Thursday 12 Nov 2026, so this week starts Monday 9 Nov 00:00 Bangkok time (8 Nov 17:00 UTC).
       const flight = {

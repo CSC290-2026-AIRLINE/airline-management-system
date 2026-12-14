@@ -135,6 +135,17 @@ function dayMonthLabel(d: Date): string {
 /** Bangkok is UTC+7 all year (no daylight saving). */
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000
 
+/** `2026-11`: d's month in Bangkok. */
+function bangkokMonth(d: Date): string {
+  return new Date(d.getTime() + BANGKOK_OFFSET_MS).toISOString().slice(0, 7)
+}
+
+/** The last instant of a `2026-11` month in Bangkok. */
+function endOfBangkokMonth(month: string): Date {
+  const [year, monthNumber] = month.split('-').map(Number)
+  return new Date(Date.UTC(year, monthNumber, 1) - BANGKOK_OFFSET_MS - 1) // monthNumber is 1-based, so this is the next month
+}
+
 /** 00:00 Bangkok time on the Monday of d's week in Bangkok, like every other F13 label. */
 function startOfBangkokWeek(d: Date): Date {
   const local = new Date(d.getTime() + BANGKOK_OFFSET_MS) // its UTC fields read as Bangkok wall-clock time
@@ -144,6 +155,10 @@ function startOfBangkokWeek(d: Date): Date {
 }
 
 export interface StaffChartsResponse {
+  /** The month the numbers cover (`2026-11`), or null for all time. */
+  month: string | null
+  /** The months with complaints, newest first, for the month picker. */
+  months: string[]
   totalComplaints: number
   openNow: number
   withSupervisorCount: number
@@ -1229,10 +1244,10 @@ export class CustomerServiceService {
 
   // ── Analytics, Delivery Log, Templates ─────────────────────────────────────
 
-  async getChartsForStaff(userId: string): Promise<StaffChartsResponse> {
+  async getChartsForStaff(userId: string, month?: string): Promise<StaffChartsResponse> {
     await this.staffIdFor(userId)
     // A case resolved as a duplicate of another is not counted again.
-    const cases = await this.db.complaint_case.findMany({
+    const everyCase = await this.db.complaint_case.findMany({
       where: { duplicate_of_case_id: null },
       include: {
         case_compensation: true,
@@ -1241,6 +1256,10 @@ export class CustomerServiceService {
         employee_complaint: true,
       },
     })
+
+    // With a month chosen, every number is about the complaints opened in it; the weekly bars end with that month.
+    const cases = month ? everyCase.filter((c) => bangkokMonth(c.opened_at) === month) : everyCase
+    const months = [...new Set(everyCase.map((c) => bangkokMonth(c.opened_at)))].sort().reverse()
 
     const withSupervisorCount = cases.filter((c) => c.status === 'with_supervisor').length
     const assignedCount = cases.filter((c) => c.status === 'assigned').length
@@ -1311,16 +1330,21 @@ export class CustomerServiceService {
       .sort((a, b) => b.cases - a.cases)
       .slice(0, 5)
 
-    // The last WEEKS_IN_CHART weeks (Monday to Sunday, Bangkok time) up to the current one, counted by opened_at.
-    const thisWeekStart = startOfBangkokWeek(this.clock.now())
+    // WEEKS_IN_CHART weeks (Monday to Sunday, Bangkok time) up to the current one, or to the chosen month's last, by opened_at.
+    const now = this.clock.now()
+    const lastDay = month ? new Date(Math.min(now.getTime(), endOfBangkokMonth(month).getTime())) : now
+    const thisWeekStart = startOfBangkokWeek(lastDay)
     const weeklyData = Array.from({ length: WEEKS_IN_CHART }, (_, i) => {
       const start = new Date(thisWeekStart.getTime() - (WEEKS_IN_CHART - 1 - i) * WEEK_MS)
       const end = start.getTime() + WEEK_MS
-      const count = cases.filter((c) => c.opened_at.getTime() >= start.getTime() && c.opened_at.getTime() < end).length
+      // From every case: the first weeks can fall before the chosen month.
+      const count = everyCase.filter((c) => c.opened_at.getTime() >= start.getTime() && c.opened_at.getTime() < end).length
       return { week: dayMonth(start), count, latest: i === WEEKS_IN_CHART - 1 }
     })
 
     return {
+      month: month ?? null,
+      months,
       totalComplaints,
       openNow,
       withSupervisorCount,

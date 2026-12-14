@@ -50,7 +50,8 @@ export function useComplaintsApi() {
       request<Complaint>(`/${id}/compensation`, { method: 'POST', body: JSON.stringify(comp) }),
     /** Sends a decision still waiting for payment to the payments team again. Never pays twice. */
     retryCompensation: (id: string) => request<Complaint>(`/${id}/compensation/retry`, { method: 'POST' }),
-    getCharts: () => request<StaffChartsResponse>('/charts'),
+    /** `month` is `2026-11`; without it the numbers cover all time. */
+    getCharts: (month?: string) => request<StaffChartsResponse>(month ? `/charts?${new URLSearchParams({ month })}` : '/charts'),
     getDeliveryLog: (filters: DeliveryLogFilters = {}) => {
       const params = new URLSearchParams()
       for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)

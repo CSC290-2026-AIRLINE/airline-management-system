@@ -92,6 +92,10 @@ export interface StaffComplaintCounts {
 }
 
 export interface StaffChartsResponse {
+  /** The month the numbers cover (`2026-11`), or null for all time. */
+  month: string | null
+  /** The months with complaints, newest first. */
+  months: string[]
   totalComplaints: number
   openNow: number
   withSupervisorCount: number

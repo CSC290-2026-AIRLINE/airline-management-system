@@ -21,6 +21,7 @@ import { UpdateNotificationPreferencesDto } from './dto/preferences.dto'
 import {
   AddCaseNoteDto,
   AssignCaseOwnerDto,
+  ChartsQueryDto,
   DecideCompensationDto,
   DeliveryLogQueryDto,
   LinkStaffDto,
@@ -97,8 +98,8 @@ export class StaffComplaintsController {
   }
 
   @Get('charts')
-  getCharts(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.getChartsForStaff(user.id)
+  getCharts(@CurrentUser() user: AuthenticatedUser, @Query() query: ChartsQueryDto) {
+    return this.service.getChartsForStaff(user.id, query.month)
   }
 
   @Get('delivery-log')
