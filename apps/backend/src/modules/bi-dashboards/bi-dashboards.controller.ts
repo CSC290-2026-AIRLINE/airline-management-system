@@ -21,17 +21,27 @@ import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { BiFinanceService, type BiFinanceMonth, type BiScheduledPayment } from './bi-finance.service'
 import { computeKpis, sumMetrics } from './bi-rates'
 import { BiEtlService } from './bi-etl.service'
-import { BiQueryService } from './bi-query.service'
+import { BiQueryService, type BiBookingRouteRow, type BiPage } from './bi-query.service'
 import { BiPanelsService, type BiPanelRange } from './bi-panels.service'
 import { AircraftService } from '@backend/modules/aircraft-management/aircraft.service'
 import { CreateBiMaintenanceDto } from './dto/bi-maintenance.dto'
 import { toFlightDto, type FlightDto } from './bi-flight-rows'
 import { periodOf, seriesByPeriod } from './bi-period'
 import { aircraftUseCsv, extraRevenueCsv, metricsCsv, noShowsCsv, toCsv } from './bi-csv'
-import { BiFilterDto, BiFinanceQueryDto } from './dto/bi-filter.dto'
+import { BI_DEFAULT_PAGE_SIZE, BiFilterDto, BiFinanceQueryDto, BiPageQueryDto } from './dto/bi-filter.dto'
 import type { BiDailyMetric, BiKpis, BiRouteMetric, BiRunSummary } from './dto/bi-dashboards.types'
 import { CABIN_KEYS } from './dto/bi-options'
 import { BI_FINANCE_SCREEN, BI_OPERATIONS_SCREEN, BiScreens, BiStaffGuard } from './bi-staff.guard'
+
+/** A page of a drill-down list with the number of rows the filters match, so the screen can draw its pager. */
+export interface BiPageBody<T> {
+  rows: T[]
+  total: number
+}
+
+function pageOf(limit: number | undefined, offset: number | undefined): BiPage {
+  return { limit: limit ?? BI_DEFAULT_PAGE_SIZE, offset: offset ?? 0 }
+}
 
 const CABIN_LABELS: Record<(typeof CABIN_KEYS)[number], string> = {
   economy: 'Economy',
@@ -118,10 +128,14 @@ export class BiDashboardsController {
     return this.bookingsSeriesRows(filter)
   }
 
-  /** Bookings and cancellations per route and booking date, for the bookings drill-down. */
+  /** One page of bookings and cancellations per route and booking date, for the bookings drill-down. */
   @Get('bookings')
-  bookings(@Query() filter: BiFilterDto) {
-    return this.query.bookingsByRoute(filter)
+  async bookings(@Query() { limit, offset, ...filter }: BiPageQueryDto): Promise<BiPageBody<BiBookingRouteRow>> {
+    const [rows, total] = await Promise.all([
+      this.query.bookingsByRoute(filter, pageOf(limit, offset)),
+      this.query.bookingsByRouteCount(filter),
+    ])
+    return { rows, total }
   }
 
   /** Booking-date totals matching the bookings drill-down, including the selected route. */
@@ -159,10 +173,11 @@ export class BiDashboardsController {
     return this.query.delayCauses(filter)
   }
 
-  /** The flights behind a figure: drill-down lists for the period, cabin, cause and revenue views. */
+  /** One page of the flights behind a figure: drill-down lists for the period, cabin, cause and revenue views. Longest delay first. */
   @Get('flights')
-  flights(@Query() filter: BiFilterDto): Promise<FlightDto[]> {
-    return this.query.flights(filter).then((rows) => rows.map(toFlightDto(filter.revenue_mode ?? 'after_refunds', filter.cabin)))
+  async flights(@Query() { limit, offset, ...filter }: BiPageQueryDto): Promise<BiPageBody<FlightDto>> {
+    const [rows, total] = await Promise.all([this.query.flights(filter, pageOf(limit, offset)), this.query.flightCount(filter)])
+    return { rows: rows.map(toFlightDto(filter.revenue_mode ?? 'after_refunds', filter.cabin)), total }
   }
 
   /** The flights list as CSV, with the same filters as `/bi/flights`. */
