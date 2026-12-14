@@ -32,7 +32,10 @@ export function BiPager({ page, pageSize, total, onPage, mode, onMode, itemName,
   const last = Math.min(total, (page + 1) * pageSize)
   const capped = allCap !== undefined && total > allCap
   return (
-    <nav aria-label={`${itemName} pages`} className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs print:hidden">
+    <nav
+      aria-label={`${itemName} pages`}
+      className="mt-3 grid items-center gap-x-3 gap-y-2 text-xs sm:grid-cols-[1fr_auto_1fr] print:hidden"
+    >
       <p className="m-0 text-muted-foreground" aria-live="polite">
         {mode === 'pages'
           ? `${formatCount(first)}–${formatCount(last)} of ${formatCount(total)} ${itemName}`
@@ -40,31 +43,17 @@ export function BiPager({ page, pageSize, total, onPage, mode, onMode, itemName,
             ? `First ${formatCount(allCap)} of ${formatCount(total)} ${itemName}. Export CSV for all of them.`
             : `All ${formatCount(total)} ${itemName}`}
       </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          aria-label={`Show ${itemName} by`}
-          value={mode}
-          onValueChange={(next) => next && onMode(next as ListMode)}
-        >
-          <ToggleGroupItem value="pages" className="px-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
-            Pages
-          </ToggleGroupItem>
-          <ToggleGroupItem value="all" className="px-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
-            Show all
-          </ToggleGroupItem>
-        </ToggleGroup>
+      {/* The page controls sit in the middle; in Show all there are none, so the column is empty. */}
+      <div className="flex items-center justify-center gap-2 sm:col-start-2">
         {mode === 'pages' && (
           <>
-            <span className="text-muted-foreground">
-              Page {formatCount(page + 1)} of {formatCount(pageCount)}
-            </span>
             <Button type="button" variant="outline" size="sm" disabled={busy || page === 0} onClick={() => onPage(page - 1)}>
               <ChevronLeft aria-hidden="true" />
               Previous
             </Button>
+            <span className="text-muted-foreground">
+              Page {formatCount(page + 1)} of {formatCount(pageCount)}
+            </span>
             <Button type="button" variant="outline" size="sm" disabled={busy || page >= pageCount - 1} onClick={() => onPage(page + 1)}>
               Next
               <ChevronRight aria-hidden="true" />
@@ -72,6 +61,22 @@ export function BiPager({ page, pageSize, total, onPage, mode, onMode, itemName,
           </>
         )}
       </div>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        className="sm:col-start-3 sm:justify-self-end"
+        aria-label={`Show ${itemName} by`}
+        value={mode}
+        onValueChange={(next) => next && onMode(next as ListMode)}
+      >
+        <ToggleGroupItem value="pages" className="px-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
+          Pages
+        </ToggleGroupItem>
+        <ToggleGroupItem value="all" className="px-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">
+          Show all
+        </ToggleGroupItem>
+      </ToggleGroup>
     </nav>
   )
 }
