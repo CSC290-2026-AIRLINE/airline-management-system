@@ -79,7 +79,7 @@ the flight departs from with `VALIDATION`. A cancelled or departed flight never 
 with 409 `INVALID_STATE` and nothing is written.
 
 The notifications carry feature 13's type codes: `check_in_completed` and `boarding_pass_issued` when the pass is
-issued, `gate_changed` when a flight moves to another gate, `boarding_call` when the gate closes.
+issued, `gate_changed` when a flight moves to another gate, `boarding_call` when the first passenger boards.
 
 ### The screens in the admin console
 

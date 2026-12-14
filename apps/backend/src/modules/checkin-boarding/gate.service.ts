@@ -375,6 +375,9 @@ export class GateService {
         entityId: pass.id,
         summary: `${passengerName} boarded ${scanned.flightNumber}`,
       })
+      // The first passenger through the gate is when boarding has started. Every boarding scan raises the call and F13
+      // sends it once per flight. Not awaited: writing a full flight's messages must not hold up the next scan.
+      void this.notify.send('boarding_call', { flightId: input.flightId, gate: await this.gateCodeOf(gateId) })
       return {
         event: 'boarded',
         reason: null,
@@ -545,12 +548,6 @@ export class GateService {
       throw error
     }
 
-    await this.notify.send('boarding_call', {
-      flightId,
-      gate: await this.gateCodeOf(boarding.gate_id),
-      boarded,
-      noShow,
-    })
     await this.audit.record({
       actorType: 'staff',
       actorId: actor.userId,

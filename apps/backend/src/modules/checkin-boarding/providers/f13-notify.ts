@@ -39,10 +39,7 @@ export class F13Notify implements NotifyProvider {
         case 'gate_changed':
           return await this.sendGateChanged(textOf(payload.flightId) ?? '', textOf(payload.from), textOf(payload.to) ?? '')
         case 'boarding_call':
-          // F6 sends this when the gate closes, but F13's template says the flight "is now boarding at gate X": wrong
-          // at that moment, so it is not forwarded until F6 has a real boarding-started event.
-          this.logger.debug(`notify ${event} not forwarded to F13 for flight ${textOf(payload.flightId)}`)
-          return
+          return await this.sendBoardingCall(textOf(payload.flightId) ?? '', textOf(payload.gate) ?? '')
         case 'check_in_cancelled':
           // F13 has no event type or template for a cancelled check-in.
           this.logger.debug(`notify ${event} not forwarded to F13 for check-in ${textOf(payload.checkInId)}`)
@@ -114,6 +111,23 @@ export class F13Notify implements NotifyProvider {
       eventType: event,
       seat: row.boarding_pass.seat_code,
       boardingTime: toUtcTime(boardingAt),
+    })
+  }
+
+  /** No passenger fields, as for a gate change. The id is the flight's, so only its first call is sent. */
+  private async sendBoardingCall(flightId: string, gate: string): Promise<void> {
+    const flight = await this.db.flight.findUnique({ where: { id: flightId }, select: { flight_number: true } })
+    if (!flight) {
+      this.logger.debug(`notify boarding_call skipped: flight ${flightId} not found`)
+      return
+    }
+    await this.notifications.publish({
+      source: '6',
+      sourceEventId: `boarding_call:${flightId}`,
+      eventType: 'boarding_call',
+      flightId,
+      flightNumber: flight.flight_number,
+      gate,
     })
   }
 
