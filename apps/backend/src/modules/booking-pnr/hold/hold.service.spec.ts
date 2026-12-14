@@ -56,7 +56,7 @@ function fixture() {
     ),
   }
   const seats = { holdForBooking: jest.fn(() => Promise.resolve()) }
-  const loyalty = { redeem: jest.fn(() => Promise.resolve()) }
+  const loyalty = { redeem: jest.fn(() => Promise.resolve(12000)) }
   const requests = { createForHold: jest.fn(() => Promise.resolve()) }
   const layouts = {
     getSeatMap: jest.fn(() =>
@@ -199,6 +199,7 @@ describe('HoldService', () => {
     paymentType: 'miles',
     segments: [{ flightId: 'flight', cabin: 'economy', fareClassId: null }],
     expectedTotal: 25,
+    expectedMiles: 12000,
   }
 
   it('holds award seats for taxes only and spends the miles in the same transaction', async () => {
@@ -220,7 +221,32 @@ describe('HoldService', () => {
     await expect(service.createForUser('user', 'miles-key', miles)).rejects.toThrow('not enough miles')
   })
 
+  it('fails with PRICE_CHANGED and rolls back when the miles spent differ from the miles shown', async () => {
+    const { service, loyalty, seats } = fixture()
+    loyalty.redeem.mockResolvedValueOnce(15000)
+    await expect(service.createForUser('user', 'miles-key', miles)).rejects.toMatchObject({
+      code: 'PRICE_CHANGED',
+      status: 409,
+      details: { previousMiles: 12000, newMiles: 15000, previousTotal: 25, newTotal: 25, currency: 'THB' },
+    })
+    // The error is thrown inside the transaction, so the redemption and the hold are rolled back with it.
+    expect(seats.holdForBooking).not.toHaveBeenCalled()
+  })
+
+  it('refuses a lap infant on a miles booking before writing anything', async () => {
+    const { service, tx, inventory, loyalty } = fixture()
+    tx.passenger.findMany.mockResolvedValueOnce([...adults, { id: 'baby', date_of_birth: new Date('2026-01-01') }] as passenger[])
+    const withInfant = {
+      ...miles,
+      passengers: [...miles.passengers, { passengerId: 'baby', passengerType: 'infant' as const, lapOfPassengerId: 'adult' }],
+    }
+    await expect(service.createForUser('user', 'key', withInfant)).rejects.toMatchObject({ code: 'INVALID_BOOKING_STATE' })
+    expect(inventory.hold).not.toHaveBeenCalled()
+    expect(loyalty.redeem).not.toHaveBeenCalled()
+  })
+
   it.each([
+    ['no expected miles', { expectedMiles: undefined }],
     ['a fare class', { segments: [{ flightId: 'flight', cabin: 'economy' as const, fareClassId: 'fare' }] }],
     ['a promo code', { promoCode: 'SAVE' }],
     ['a seat choice', { seats: [{ passengerId: 'adult', flightId: 'flight', seatCode: '8A' }] }],

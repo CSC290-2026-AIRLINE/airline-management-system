@@ -107,6 +107,8 @@ export class HoldService {
       if (request.segments.some((segment) => segment.fareClassId || segment.fareQuoteId)) invalidHold('A miles booking has no fare class')
       if (request.promoCode) invalidHold('Promo codes do not apply to miles bookings')
       if (request.seats?.length) invalidHold('Seats for a miles booking are chosen after the taxes are paid')
+      if (request.expectedMiles === undefined || request.expectedMiles === null)
+        invalidHold('A miles booking needs the miles shown to the member')
     } else if (request.segments.some((segment) => !segment.fareClassId)) invalidHold('Cash bookings require a fare class on every segment')
     // Keep the assigned aircraft stable while pricing its seats and writing their holds. Scheduling can change it
     // after commit; the aircraft-change receipt then releases any seats invalid on the replacement aircraft.
@@ -126,6 +128,8 @@ export class HoldService {
       },
     })
     const types = validateHoldPassengers(request, passengerRows, flights)
+    // Award seats are priced per seated passenger, so a lap infant cannot be added to a miles booking.
+    if (award && [...types.values()].includes('infant')) invalidHold('Lap infants cannot travel on a miles booking')
     const fareClasses = award
       ? []
       : await tx.fare_class.findMany({
@@ -262,7 +266,19 @@ export class HoldService {
     )
     await tx.booking_coupon.createMany({ data: coupons })
     // The miles are spent with the hold; too few miles or award seats rolls the whole booking back.
-    if (award) await this.loyalty.redeem(tx, booking.id)
+    if (award) {
+      const milesSpent = await this.loyalty.redeem(tx, booking.id)
+      // The member must not spend more (or fewer) miles than the search showed. Throwing here rolls the redemption back.
+      if (milesSpent !== request.expectedMiles) {
+        throw new BookingError('PRICE_CHANGED', 'The miles price has changed', 409, {
+          previousTotal: request.expectedTotal,
+          newTotal: total,
+          currency,
+          previousMiles: request.expectedMiles,
+          newMiles: milesSpent,
+        })
+      }
+    }
     // Assistance is created before seats so C can enforce exit-row restrictions against it.
     await this.requests.createForHold(
       tx,

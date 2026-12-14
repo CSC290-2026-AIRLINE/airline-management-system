@@ -6,8 +6,8 @@ import type { BookingTransaction, LoyaltyPort } from '../contracts'
 export class LoyaltyAdapter implements LoyaltyPort {
   constructor(private readonly awards: LoyaltyAwardService) {}
 
-  async redeem(tx: BookingTransaction, bookingId: string): Promise<void> {
-    await this.awards.redeem(tx, bookingId, { seatsAlreadyHeld: true })
+  async redeem(tx: BookingTransaction, bookingId: string): Promise<number> {
+    return (await this.awards.redeem(tx, bookingId, { seatsAlreadyHeld: true })).milesSpent
   }
 
   async reverse(tx: BookingTransaction, couponIds: string[]): Promise<number> {

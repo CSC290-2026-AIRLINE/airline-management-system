@@ -168,8 +168,8 @@ export interface AwardTaxes {
 
 // Feature 11 owns the miles; booking calls it inside its own transaction.
 export interface LoyaltyPort {
-  // Spends the miles for a miles booking whose seats are already held, or refuses with 409.
-  redeem: (tx: BookingTransaction, bookingId: string) => Promise<void>
+  // Spends the miles for a miles booking whose seats are already held, or refuses with 409. Returns the miles spent.
+  redeem: (tx: BookingTransaction, bookingId: string) => Promise<number>
   // Gives back the miles of coupons that are now expired or cancelled. Live coupons are skipped. Returns the miles.
   reverse: (tx: BookingTransaction, couponIds: string[]) => Promise<number>
   // The miles spent on these coupons and not yet given back.

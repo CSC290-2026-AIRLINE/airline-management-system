@@ -12,6 +12,7 @@ type Status = 'held' | 'confirmed' | 'cancelled' | 'expired'
 interface FakeBooking {
   id: string
   status: Status
+  payment_type: 'cash' | 'miles'
 }
 
 interface FakeCoupon {
@@ -27,6 +28,7 @@ interface FakeCoupon {
 
 interface StatusFilter {
   in?: string[]
+  notIn?: string[]
   not?: string
 }
 
@@ -41,8 +43,8 @@ interface UpdateArgs {
   data: Record<string, unknown>
 }
 
-function makeBooking(id: string, status: Status = 'confirmed'): FakeBooking {
-  return { id, status }
+function makeBooking(id: string, status: Status = 'confirmed', paymentType: 'cash' | 'miles' = 'cash'): FakeBooking {
+  return { id, status, payment_type: paymentType }
 }
 
 function makeCoupon(id: string, bookingId: string, status: Status = 'confirmed', flightId: string = FLIGHT_ID): FakeCoupon {
@@ -82,6 +84,9 @@ function statusMatches(status: string, filter: string | StatusFilter | undefined
   }
   if (filter.in) {
     return filter.in.includes(status)
+  }
+  if (filter.notIn) {
+    return !filter.notIn.includes(status)
   }
   if (filter.not) {
     return status !== filter.not
@@ -126,7 +131,7 @@ function makeHarness(bookings: FakeBooking[], coupons: FakeCoupon[]) {
           ),
         )
         .sort((a, b) => a.id.localeCompare(b.id))
-      return Promise.resolve(locked.map((booking) => ({ id: booking.id, status: booking.status })))
+      return Promise.resolve(locked.map((booking) => ({ id: booking.id, status: booking.status, payment_type: booking.payment_type })))
     }),
     booking: {
       update: jest.fn((args: UpdateArgs) => {
@@ -192,6 +197,31 @@ function makeHarness(bookings: FakeBooking[], coupons: FakeCoupon[]) {
 }
 
 describe('CancelForFlightService.cancelBookingsForFlight', () => {
+  it('returns miles only for the closed coupons of miles bookings', async () => {
+    const h = makeHarness(
+      [makeBooking('cash-1'), makeBooking('miles-1', 'confirmed', 'miles')],
+      [
+        makeCoupon('cash-coupon', 'cash-1'),
+        makeCoupon('miles-coupon', 'miles-1'),
+        makeCoupon('miles-live', 'miles-1', 'confirmed', OTHER_FLIGHT_ID),
+      ],
+    )
+
+    await h.service.cancelBookingsForFlight(h.tx as unknown as BookingTransaction, FLIGHT_ID, makeEvent())
+
+    // The cash booking is not sent, and the coupon still live on the other flight keeps its miles.
+    expect(h.loyalty.reverse).toHaveBeenCalledTimes(1)
+    expect(h.loyalty.reverse).toHaveBeenCalledWith(h.tx, ['miles-coupon'])
+  })
+
+  it('does not call Feature 11 when only cash bookings are affected', async () => {
+    const h = makeHarness([makeBooking('booking-1')], [makeCoupon('coupon-1', 'booking-1')])
+
+    await h.service.cancelBookingsForFlight(h.tx as unknown as BookingTransaction, FLIGHT_ID, makeEvent())
+
+    expect(h.loyalty.reverse).not.toHaveBeenCalled()
+  })
+
   it('cancels every confirmed coupon on the flight and the booking when none of its coupons remain', async () => {
     const h = makeHarness([makeBooking('booking-1')], [makeCoupon('coupon-1', 'booking-1'), makeCoupon('coupon-2', 'booking-1')])
 
@@ -237,7 +267,7 @@ describe('CancelForFlightService.cancelBookingsForFlight', () => {
 
   it('expires a held booking whole and issues a ticket for the held coupon it cancels', async () => {
     const h = makeHarness(
-      [makeBooking('booking-1', 'held')],
+      [makeBooking('booking-1', 'held', 'miles')],
       [makeCoupon('coupon-1', 'booking-1', 'held'), makeCoupon('coupon-2', 'booking-1', 'held', OTHER_FLIGHT_ID)],
     )
 

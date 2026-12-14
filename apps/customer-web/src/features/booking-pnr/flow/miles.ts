@@ -1,5 +1,6 @@
 import type { SearchItinerary } from '../../booking-search/pages/FlightSearchPage'
 import type { Cabin } from '../../booking-search/api/types'
+import type { AwardSearchParams } from '../../loyalty/award-search'
 
 /** The cash still due on one seat paid with miles. */
 export interface AwardTaxes {
@@ -22,6 +23,19 @@ export interface MilesLeg {
   cabin: Cabin
   /** Miles for the whole party on this flight. */
   miles: number
+}
+
+/** The loyalty search that found this itinerary, so going back to it does not ask for the route and dates again. */
+export function awardSearchFor(itinerary: SearchItinerary): AwardSearchParams {
+  const [out, back] = itinerary.request.legs
+  return {
+    from: out?.origin,
+    to: out?.destination,
+    date: out?.date,
+    back: back?.date,
+    adults: itinerary.request.adults,
+    children: itinerary.request.children,
+  }
 }
 
 /** The booking flow's itinerary for award seats: no fare class, and only the taxes to pay in cash. */

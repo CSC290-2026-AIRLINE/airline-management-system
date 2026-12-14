@@ -25,6 +25,7 @@ import { priceChangedDetails, validateSeatChoices, type FlowComponents, type Sea
 import type { AssistanceValue } from '../components/contracts'
 import type { PriceChangedDetails } from '../api/types'
 import { formatMoney } from '../lib/format'
+import { awardSearchFor } from './miles'
 import controls from '../styles/controls'
 import '../styles/tokens.css'
 
@@ -129,7 +130,7 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
   /** The flights of a miles booking are picked on the loyalty search, not on the cash one. */
   function backToFlights() {
     setError(null)
-    if (miles) void navigate({ to: '/loyalty/flights' })
+    if (miles && itinerary) void navigate({ to: '/loyalty/flights', search: awardSearchFor(itinerary) })
     else setStep(1)
   }
   /** The route bar sends the customer back to a step they have finished. */
@@ -187,6 +188,7 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
         contactPhone: contact.phone.trim() || undefined,
         promoCode: miles ? undefined : contact.promoCode.trim() || undefined,
         expectedTotal: expectedTotal ?? itinerary.expectedTotal,
+        ...(miles ? { expectedMiles: itinerary.miles ?? 0 } : {}),
         seats,
         serviceRequests: travellers.flatMap((person) => {
           const value = assistance[person.key]
@@ -211,8 +213,15 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
         setError('Your booking was held. Use the reference below to continue.')
       }
     } catch (cause) {
-      if (cause instanceof ApiError && cause.code === 'PRICE_CHANGED') {
-        setPriceChange(priceChangedDetails(cause.details))
+      const changed = cause instanceof ApiError && cause.code === 'PRICE_CHANGED' ? priceChangedDetails(cause.details) : null
+      if (changed?.newMiles !== undefined && changed.newMiles !== changed.previousMiles) {
+        // The award price changed: no miles were spent and nothing is held. The member checks the new price on the search.
+        setPriceChange(null)
+        setError(
+          `The miles price has changed from ${(changed.previousMiles ?? 0).toLocaleString('en-US')} to ${changed.newMiles.toLocaleString('en-US')} miles. No miles were spent and no seats have been held. Return to flights to check the latest price.`,
+        )
+      } else if (cause instanceof ApiError && cause.code === 'PRICE_CHANGED') {
+        setPriceChange(changed)
         setError('The price has changed. Return to flights to check the latest price. No seats have been held.')
       } else if (cause instanceof ApiError && cause.code === 'SEAT_UNAVAILABLE') {
         setSeatConflict(true)

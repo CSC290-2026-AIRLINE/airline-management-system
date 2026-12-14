@@ -5,6 +5,7 @@ import {
   IsArray,
   IsEmail,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -112,6 +113,13 @@ export class HoldBookingDto {
   @Min(0)
   @Max(9999999999.99)
   expectedTotal!: number
+
+  // Miles bookings only: the miles the member saw for the whole party. The hold fails with PRICE_CHANGED if they differ.
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(99999999)
+  expectedMiles?: number
 
   @IsOptional()
   @IsArray()
