@@ -16,6 +16,7 @@ import { usePager } from '../hooks/usePager'
 import { RankBars } from '../components/RankBars'
 import { MarkForMaintenance } from '../components/MarkForMaintenance'
 import { useBiLoad } from '../hooks/useBiLoad'
+import { printBi } from '../hooks/usePrinting'
 import { useBiRefresh } from '../hooks/useBiRefresh'
 import { useSimulationDefaults } from '../hooks/useSimulationDefaults'
 import { defaultFilters } from '../lib-comparison'
@@ -128,7 +129,7 @@ function BiFiltersRouted({
       routes={routes.data ?? routes.previousData ?? []}
       onChange={onChange}
       onExportCsv={onExportCsv}
-      onPrint={() => window.print()}
+      onPrint={() => void printBi()}
       onApply={onApply}
       exportDisabled={exportDisabled}
       showRoute={!fleetWide}
@@ -498,7 +499,9 @@ export function AircraftUseView() {
               xLabel={groupLabel(filters.group)}
             />
             <ChartFrame title="Days out of service" subtitle={range}>
-              <div className={downtimePager.mode === 'all' ? 'max-h-96 overflow-y-auto' : undefined}>
+              <div
+                className={downtimePager.mode === 'all' ? 'max-h-96 overflow-y-auto print:max-h-none print:overflow-visible' : undefined}
+              >
                 <Table>
                   <TableHeader>
                     <TableRow>

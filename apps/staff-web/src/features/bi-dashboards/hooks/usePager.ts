@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { usePrinting } from './usePrinting'
 
 /** A long list shows one page at a time, or all of its rows. */
 export type ListMode = 'pages' | 'all'
@@ -18,6 +19,9 @@ export function usePager<T>(items: T[], pageSize: number) {
   const [mode, setMode] = useState<ListMode>('pages')
   const pageCount = Math.max(1, Math.ceil(items.length / pageSize))
   const page = Math.min(requested, pageCount - 1)
-  const rows = mode === 'all' ? items : items.slice(page * pageSize, (page + 1) * pageSize)
-  return { page, setPage, mode, setMode, start: mode === 'all' ? 0 : page * pageSize, rows, total: items.length }
+  // A printout has every row, whatever page or mode the screen is in.
+  const printing = usePrinting()
+  const everything = mode === 'all' || printing
+  const rows = everything ? items : items.slice(page * pageSize, (page + 1) * pageSize)
+  return { page, setPage, mode, setMode, start: everything ? 0 : page * pageSize, rows, total: items.length }
 }

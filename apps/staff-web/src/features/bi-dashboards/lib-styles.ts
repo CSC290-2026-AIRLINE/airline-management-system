@@ -1,7 +1,8 @@
 /** Tailwind classes shared by the BI views, so their cards, grids and tooltips look the same on every page. */
 
 /** The BI page column inside the staff shell, shared by the views and their loading skeleton. */
-export const WORKSPACE = 'flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 pt-6 pb-10 font-sans sm:px-6 min-[1100px]:px-[63px] print:p-0'
+export const WORKSPACE =
+  'flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 pt-6 pb-10 font-sans sm:px-6 min-[1100px]:px-[63px] print:px-1 print:py-0'
 
 /** The four headline figures: one column on a phone, two on a tablet, four on a laptop. */
 export const KPI_GRID = 'grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 print:grid-cols-4 print:break-inside-avoid'

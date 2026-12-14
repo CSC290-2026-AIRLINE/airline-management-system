@@ -16,6 +16,7 @@ import { CabinChart, ChartHeading, OnTimeChart, PeriodBarChart } from '../compon
 import { BiErrorBoundary } from '../components/BiErrorBoundary'
 import { useBiDashboard } from '../hooks/useBiDashboard'
 import { useBiLoad } from '../hooks/useBiLoad'
+import { printBi } from '../hooks/usePrinting'
 import { useSimulationDefaults } from '../hooks/useSimulationDefaults'
 import { periodEnd } from '../lib-period'
 import { comparison, defaultFilters, previousFilters, relativeChange } from '../lib-comparison'
@@ -153,7 +154,7 @@ export function OperationsView() {
           onChange={setDraft}
           onApply={() => changeFilters(draft)}
           onExportCsv={() => void exportCsv()}
-          onPrint={() => window.print()}
+          onPrint={() => void printBi()}
           exportDisabled={badDates || empty}
         />
       }

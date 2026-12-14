@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Alert, AlertDescription } from '@staff-web/components/ui/alert'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@staff-web/components/ui/card'
@@ -7,9 +8,13 @@ import { CARD, EMPTY_TEXT } from '../lib-styles'
 import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import { BiPager } from './BiPager'
+import { PRINT_TABLE } from './DrillPanel'
+import { PrintNote } from './PrintNote'
 import { ALL_ROWS_LIMIT, type ListMode } from '../hooks/usePager'
 import { filterQuery, useBiApi, type BiFilters } from '../api/bi'
 import { useBiLoad } from '../hooks/useBiLoad'
+import { registerPrintLoader, useAfterPrint } from '../hooks/usePrinting'
+import type { BiBookingRouteRow, BiPageBody } from '../api/bi'
 import { formatCount } from '../lib-format'
 
 const PAGE_SIZE = 10
@@ -39,7 +44,21 @@ export function BookingDrillPanel({
     setMode(next)
   }
   // Kept up while the next page loads, so the table does not collapse to a skeleton between pages.
-  const body = rows.data ?? rows.previousData
+  const pageBody = rows.data ?? rows.previousData
+
+  // Print wants every row: the Export menu's Print loads them all before the browser prints (see DrillPanel).
+  const [printBody, setPrintBody] = useState<BiPageBody<BiBookingRouteRow> | null>(null)
+  useEffect(
+    () =>
+      registerPrintLoader(async () => {
+        if (all) return
+        const everything = await api.getBookingsByRoute(filters, 0, ALL_ROWS_LIMIT)
+        flushSync(() => setPrintBody(everything))
+      }),
+    [api, filters, all],
+  )
+  useAfterPrint(useCallback(() => setPrintBody(null), []))
+  const body = printBody ?? pageBody
   const [exportError, setExportError] = useState<string | null>(null)
   useEffect(() => {
     panelRef.current?.focus({ preventScroll: true })
@@ -55,7 +74,7 @@ export function BookingDrillPanel({
   }
 
   return (
-    <Card ref={panelRef} className={cn(CARD, 'scroll-mt-5 gap-3.5')} role="region" aria-label={title} tabIndex={-1}>
+    <Card ref={panelRef} className={cn(CARD, 'scroll-mt-5 gap-3.5 print:break-inside-auto')} role="region" aria-label={title} tabIndex={-1}>
       <CardHeader className="px-0">
         <CardTitle className="text-base font-bold">{title}</CardTitle>
         <CardDescription className="text-xs">{description}</CardDescription>
@@ -68,7 +87,7 @@ export function BookingDrillPanel({
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent className={cn('overflow-x-auto px-0 [&_table]:text-xs', all && 'max-h-[30rem] overflow-y-auto')}>
+      <CardContent className={cn(PRINT_TABLE, 'overflow-x-auto px-0 [&_table]:text-xs', all && 'max-h-[30rem] overflow-y-auto')}>
         {exportError && (
           <Alert variant="destructive">
             <AlertDescription>{exportError}</AlertDescription>
@@ -129,6 +148,7 @@ export function BookingDrillPanel({
           allCap={ALL_ROWS_LIMIT}
         />
       )}
+      <PrintNote shown={body?.rows.length ?? 0} total={body?.total ?? 0} itemName="rows" />
     </Card>
   )
 }

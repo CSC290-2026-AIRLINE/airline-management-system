@@ -47,7 +47,12 @@ export function RankBars({
   const max = Math.max(0, ...rows.map((r) => r.value ?? 0))
   return (
     <ChartFrame title={title} subtitle={subtitle} legend={legend}>
-      <ol className={cn('m-0 grid list-none gap-3 p-0', pager.mode === 'all' && 'max-h-[32rem] overflow-y-auto pr-2')}>
+      <ol
+        className={cn(
+          'm-0 grid list-none gap-3 p-0',
+          pager.mode === 'all' && 'max-h-[32rem] overflow-y-auto pr-2 print:max-h-none print:overflow-visible',
+        )}
+      >
         {pager.rows.map((row, i) => (
           <Tooltip key={row.key}>
             <TooltipTrigger asChild>
