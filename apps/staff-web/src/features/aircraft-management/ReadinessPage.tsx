@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Link } from '@tanstack/react-router'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardContent, CardTitle, CardDescription } from '@staff-web/components/ui/card'
 import { Input } from '@staff-web/components/ui/input'
@@ -195,6 +196,22 @@ export function ReadinessPage() {
                 </Button>
               </form>
               {ratioError && <ErrorMessage message={ratioError} />}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="flex flex-col gap-4">
+              <CardTitle>Aircraft requests</CardTitle>
+              <CardDescription>
+                When Flight Scheduling has no aircraft for a flight, it sends a request here to offer an aircraft or reject it.
+              </CardDescription>
+              <div>
+                <Button asChild variant="outline">
+                  <Link to="/schedule-board" search={{ tab: 'aircraft-requests' }}>
+                    View aircraft requests
+                  </Link>
+                </Button>
+              </div>
             </CardContent>
           </Card>
         </div>
