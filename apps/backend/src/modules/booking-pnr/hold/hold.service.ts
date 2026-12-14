@@ -7,6 +7,7 @@ import { insertWithBookingReference, isUniqueConstraintError } from '../common/b
 import {
   BOOKING_CLOCK,
   INVENTORY_PORT,
+  LOYALTY_PORT,
   PRICING_PORT,
   SEAT_PORT,
   SEAT_MAP_PORT,
@@ -14,6 +15,7 @@ import {
   type BookingClock,
   type BookingTransaction,
   type InventoryPort,
+  type LoyaltyPort,
   type PricingPort,
   type SeatPort,
   type ServiceRequestPort,
@@ -33,6 +35,7 @@ export class HoldService {
     @Inject(SERVICE_REQUEST_PORT) private readonly requests: ServiceRequestPort,
     @Inject(BOOKING_CLOCK) private readonly clock: BookingClock,
     @Inject(SEAT_MAP_PORT) private readonly layouts: SeatMapPort,
+    @Inject(LOYALTY_PORT) private readonly loyalty: LoyaltyPort,
   ) {}
 
   private requireKey(key: string | undefined): string {
@@ -98,8 +101,15 @@ export class HoldService {
       const totals = await tx.booking_coupon.aggregate({ where: { booking_id: existing.id }, _sum: { price_total: true } })
       return this.response(existing, Number(totals._sum.price_total ?? 0))
     }
-    if (request.paymentType !== 'cash') invalidHold('Miles bookings are not enabled yet')
-    if (request.segments.some((segment) => !segment.fareClassId)) invalidHold('Cash bookings require a fare class on every segment')
+    const award = request.paymentType === 'miles'
+    if (award) {
+      if (staffId) invalidHold('Miles bookings are made by the member')
+      if (request.segments.some((segment) => segment.fareClassId || segment.fareQuoteId)) invalidHold('A miles booking has no fare class')
+      if (request.promoCode) invalidHold('Promo codes do not apply to miles bookings')
+      if (request.seats?.length) invalidHold('Seats for a miles booking are chosen after the taxes are paid')
+      if (request.expectedMiles === undefined || request.expectedMiles === null)
+        invalidHold('A miles booking needs the miles shown to the member')
+    } else if (request.segments.some((segment) => !segment.fareClassId)) invalidHold('Cash bookings require a fare class on every segment')
     // Keep the assigned aircraft stable while pricing its seats and writing their holds. Scheduling can change it
     // after commit; the aircraft-change receipt then releases any seats invalid on the replacement aircraft.
     await tx.$executeRaw`SELECT id FROM flight WHERE id = ANY(${request.segments.map((segment) => segment.flightId)}::uuid[]) ORDER BY id FOR SHARE`
@@ -118,10 +128,14 @@ export class HoldService {
       },
     })
     const types = validateHoldPassengers(request, passengerRows, flights)
-    const fareClasses = await tx.fare_class.findMany({
-      where: { id: { in: request.segments.map((segment) => segment.fareClassId!) }, deleted_at: null, is_active: true },
-    })
-    for (const segment of request.segments) {
+    // Award seats are priced per seated passenger, so a lap infant cannot be added to a miles booking.
+    if (award && [...types.values()].includes('infant')) invalidHold('Lap infants cannot travel on a miles booking')
+    const fareClasses = award
+      ? []
+      : await tx.fare_class.findMany({
+          where: { id: { in: request.segments.map((segment) => segment.fareClassId!) }, deleted_at: null, is_active: true },
+        })
+    for (const segment of award ? [] : request.segments) {
       if (!fareClasses.some((fare) => fare.id === segment.fareClassId && fare.cabin === segment.cabin))
         invalidHold('Fare class does not match the selected cabin')
     }
@@ -142,11 +156,16 @@ export class HoldService {
     // Price each passenger's actual seat. Reuse identical quotes within this hold, but keep different seat types on
     // distinct coupon quotes so discounts, taxes and cancellation rules come from the pricing owner.
     const quoteCache = new Map<string, Promise<FareQuote>>()
+    const taxes = award ? await this.pricing.awardTaxes() : null
     const priced = await Promise.all(
       request.passengers
         .filter((person) => types.get(person.passengerId) !== 'infant')
         .flatMap((person) =>
           request.segments.map(async (segment) => {
+            if (taxes) {
+              const quote = { fareQuoteId: null, currency: taxes.currency, pricePerPassenger: taxes.amount }
+              return { key: `${person.passengerId}:${segment.flightId}`, quote }
+            }
             const choice = request.seats?.find((seat) => seat.passengerId === person.passengerId && seat.flightId === segment.flightId)
             const seat = choice
               ? layoutByFlight
@@ -189,7 +208,7 @@ export class HoldService {
     }
     const keys = request.segments.map((segment) => ({ flightId: segment.flightId, cabin: segment.cabin }))
     await this.inventory.lock(tx, keys)
-    await this.inventory.hold(tx, keys, passengerCount)
+    await this.inventory.hold(tx, keys, passengerCount, award)
     const bookedAt = this.clock.now()
     validateHoldFlights(request, flights, bookedAt)
     const expiresAt = new Date(bookedAt.getTime() + 15 * 60000)
@@ -200,7 +219,7 @@ export class HoldService {
         booked_by_staff_id: staffId,
         trip_type: request.tripType,
         status: 'held',
-        payment_type: 'cash',
+        payment_type: request.paymentType,
         currency,
         contact_email: request.contactEmail,
         contact_phone: request.contactPhone ?? null,
@@ -226,7 +245,7 @@ export class HoldService {
       flight_id: segment.flightId,
       segment_order: index + 1,
       cabin: segment.cabin,
-      fare_class_id: segment.fareClassId,
+      fare_class_id: award ? null : segment.fareClassId,
     }))
     await tx.booking_segment.createMany({ data: segments })
     const coupons = request.passengers.flatMap((person) =>
@@ -246,6 +265,23 @@ export class HoldService {
       })),
     )
     await tx.booking_coupon.createMany({ data: coupons })
+    // The miles are spent with the hold; too few miles or award seats rolls the whole booking back.
+    if (award) {
+      const milesChanged = (newMiles: number) =>
+        new BookingError('PRICE_CHANGED', 'The miles price has changed', 409, {
+          previousTotal: request.expectedTotal,
+          newTotal: total,
+          currency,
+          previousMiles: request.expectedMiles,
+          newMiles,
+        })
+      // Price the miles before spending them, so a raised price is reported as a price change, not as too few miles.
+      const quoted = await this.loyalty.milesCost(tx, booking.id)
+      if (quoted !== null && quoted !== request.expectedMiles) throw milesChanged(quoted)
+      const milesSpent = await this.loyalty.redeem(tx, booking.id)
+      // The price can still move between the two reads. Throwing here rolls the redemption and the hold back.
+      if (milesSpent !== request.expectedMiles) throw milesChanged(milesSpent)
+    }
     // Assistance is created before seats so C can enforce exit-row restrictions against it.
     await this.requests.createForHold(
       tx,

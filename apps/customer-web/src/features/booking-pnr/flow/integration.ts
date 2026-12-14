@@ -44,7 +44,9 @@ export function priceChangedDetails(value: unknown): PriceChangedDetails | null 
     !Number.isFinite(details.newTotal) ||
     details.newTotal < 0 ||
     typeof details.currency !== 'string' ||
-    !/^[A-Z]{3}$/.test(details.currency)
+    !/^[A-Z]{3}$/.test(details.currency) ||
+    (details.newMiles !== undefined && (!Number.isInteger(details.newMiles) || details.newMiles < 0)) ||
+    (details.previousMiles !== undefined && (!Number.isInteger(details.previousMiles) || details.previousMiles < 0))
   )
     return null
   return details as PriceChangedDetails

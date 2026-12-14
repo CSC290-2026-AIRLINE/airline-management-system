@@ -7,6 +7,7 @@ import { SettingService } from '@backend/modules/pricing/setting/setting.service
 import { BookingError, type BookingErrorCode } from '../common/booking-error'
 import {
   BOOKING_CLOCK,
+  type AwardTaxes,
   type BookingClock,
   type CancelQuote,
   type CancelQuoteRequest,
@@ -74,6 +75,14 @@ export class PricingAdapter implements PricingPort {
 
   async baseCurrency(): Promise<string> {
     return this.settings.getBaseCurrency()
+  }
+
+  async awardTaxes(): Promise<AwardTaxes> {
+    try {
+      return await this.fareQuotes.awardTaxes()
+    } catch (error) {
+      throw this.translate(error)
+    }
   }
 
   // Feature 4 prices one passenger for one flight, cabin and fare class, so its total is the price per passenger.
@@ -148,8 +157,14 @@ export class PricingAdapter implements PricingPort {
       }
       const [coupons, booking] = await Promise.all([
         this.db.booking_coupon.findMany({ where, select: { price_total: true, fare_quote_id: true } }),
-        this.db.booking.findUnique({ where: { id: request.bookingId }, select: { currency: true } }),
+        this.db.booking.findUnique({ where: { id: request.bookingId }, select: { currency: true, payment_type: true } }),
       ])
+
+      // A miles booking paid only taxes in cash, and they all come back; Feature 11 returns the miles.
+      if (booking?.payment_type === 'miles') {
+        const taxes = coupons.reduce((sum, coupon) => sum + Math.round(Number(coupon.price_total) * 100), 0) / 100
+        return { currency: booking.currency, fee: 0, refund: taxes }
+      }
 
       // One fee per quote: two coupons sold under the same quote ask Feature 4 once. A quote that is gone cannot be
       // refunded, so it is read as no fee at all and the coupon's whole price becomes the fee.

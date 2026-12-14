@@ -1,3 +1,4 @@
+import type { AwardTaxes } from '../flow/miles'
 import { useAppAuth } from '@customer-web/auth/AuthProvider'
 import type {
   ApiErrorBody,
@@ -59,6 +60,14 @@ export function useBookingPnrApi() {
       throw await readError(response)
     }
     return (await response.json()) as HoldBookingResponse
+  }
+
+  async function getAwardTaxes(): Promise<AwardTaxes> {
+    const response = await fetchWithAuth('/api/bookings/quotes/award-taxes')
+    if (!response.ok) {
+      throw await readError(response)
+    }
+    return (await response.json()) as AwardTaxes
   }
 
   async function devConfirmBooking(reference: string, options: { addInsurance?: boolean } = {}): Promise<ConfirmBookingResult> {
@@ -172,6 +181,7 @@ export function useBookingPnrApi() {
   return {
     getBooking,
     holdBooking,
+    getAwardTaxes,
     devConfirmBooking,
     checkoutBooking,
     getInsuranceOffer,

@@ -149,6 +149,15 @@ describe('FareQuoteService', () => {
 
   afterEach(() => jest.useRealTimers())
 
+  describe('awardTaxes', () => {
+    it('charges flat taxes in full and percentage taxes on a fare of zero', async () => {
+      taxFees.findAll.mockResolvedValue([VAT, { id: 'fee-1', name: 'Airport fee', kind: 'fee', calc_type: 'flat', value: '700.00' }])
+
+      await expect(service.awardTaxes()).resolves.toEqual({ currency: 'USD', amount: 700 })
+      expect(db.$transaction).not.toHaveBeenCalled()
+    })
+  })
+
   describe('the worked example', () => {
     it('gives exactly 121.82, line by line, through the real rule engine', async () => {
       const quote = await service.create({ ...dto, promo_code: 'SAVE10' })

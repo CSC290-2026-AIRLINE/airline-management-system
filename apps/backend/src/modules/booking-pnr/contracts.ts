@@ -154,25 +154,28 @@ export interface PricingPort {
   price: (request: FareQuoteRequest) => Promise<FareQuote>
   cancelQuote: (request: CancelQuoteRequest) => Promise<CancelQuote>
   seatFee: (request: SeatFeeRequest) => Promise<number>
+  // Feature 4's taxes and fees for one seat paid with miles.
+  awardTaxes: () => Promise<AwardTaxes>
   // Counts the promo use once per quote at confirm (B1). Feature 4's `PromoCodeService.redeem`.
   redeem: (promoCode: string, fareQuoteId: string, bookingRef: string) => Promise<void>
 }
 
-// An award seat has no fare class (booking_segment.fare_class_id is null for miles).
-export interface AwardQuoteRequest {
-  flightId: string
-  cabin: Cabin
-  passengerCount: number
+// The cash due on one seat paid with miles. An award seat has no fare class (booking_segment.fare_class_id is null).
+export interface AwardTaxes {
+  currency: string
+  amount: number
 }
 
-export interface MilesQuote {
-  miles: number
-  taxes: FareQuote
-}
-
+// Feature 11 owns the miles; booking calls it inside its own transaction.
 export interface LoyaltyPort {
-  isEnabled: () => boolean
-  quoteAward: (request: AwardQuoteRequest) => Promise<MilesQuote | null>
+  // Spends the miles for a miles booking whose seats are already held, or refuses with 409. Returns the miles spent.
+  redeem: (tx: BookingTransaction, bookingId: string) => Promise<number>
+  // The miles the booking would cost now, without spending them; null when a cabin has no award release.
+  milesCost: (tx: BookingTransaction, bookingId: string) => Promise<number | null>
+  // Gives back the miles of coupons that are now expired or cancelled. Live coupons are skipped. Returns the miles.
+  reverse: (tx: BookingTransaction, couponIds: string[]) => Promise<number>
+  // The miles spent on these coupons and not yet given back.
+  spentMiles: (couponIds: string[]) => Promise<number>
 }
 
 export interface ChargeRequest {

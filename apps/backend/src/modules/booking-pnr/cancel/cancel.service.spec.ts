@@ -190,6 +190,7 @@ function makeHarness() {
   }
   const refunds = { record: jest.fn().mockResolvedValue(undefined) }
   const events = { publish: jest.fn().mockResolvedValue(undefined) }
+  const loyalty = { reverse: jest.fn().mockResolvedValue(8000), spentMiles: jest.fn().mockResolvedValue(8000) }
   const clock = { now: () => NOW }
   const insurance = { offer: jest.fn(), issue: jest.fn(), cancel: jest.fn().mockResolvedValue(null) }
 
@@ -205,6 +206,7 @@ function makeHarness() {
     pricing as never,
     refunds,
     events as never,
+    loyalty as never,
     insurance,
   )
 
@@ -221,6 +223,7 @@ function makeHarness() {
     refunds,
     events,
     insurance,
+    loyalty,
     setDetail: (next: BookingDetail | null) => {
       detail = next
     },
@@ -259,6 +262,15 @@ describe('CancelService.getPreview', () => {
     )
     expect(h.pricing.cancelQuote).toHaveBeenCalledWith({ bookingId: BOOKING_ID, couponIds: COUPON_IDS })
     expect(result).toEqual({ fee: 100, refund: 20, currency: 'USD', milesReturned: null })
+  })
+
+  it('shows the miles that come back for a miles booking', async () => {
+    const h = makeHarness()
+    h.setDetail(makeDetail({ paymentType: 'miles' }))
+
+    await expect(h.service.getPreview(REFERENCE, 'user-1')).resolves.toMatchObject({ milesReturned: 8000 })
+    expect(h.loyalty.spentMiles).toHaveBeenCalledWith(COUPON_IDS)
+    expect(h.loyalty.reverse).not.toHaveBeenCalled()
   })
 
   it('shows a zero fee and refund for a held booking', async () => {
@@ -377,7 +389,7 @@ describe('CancelService.cancelBooking', () => {
     })
   })
 
-  it('passes the award flag to inventory for a miles booking', async () => {
+  it('returns award seats and gives the miles back for a miles booking', async () => {
     const h = makeHarness()
     h.setDetail(makeDetail({ paymentType: 'miles' }))
     h.setStoredPaymentType('miles')
@@ -394,7 +406,8 @@ describe('CancelService.cancelBooking', () => {
       true,
     )
     expect(h.refunds.record).toHaveBeenCalledWith(expect.objectContaining({ amount: 20 }))
-    expect(result.milesReturned).toBeNull()
+    expect(h.loyalty.reverse).toHaveBeenCalledWith(h.tx, COUPON_IDS)
+    expect(result.milesReturned).toBe(8000)
   })
 
   it('refuses cancellation before touching inventory when a passenger already checked in', async () => {
