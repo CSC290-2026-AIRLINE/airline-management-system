@@ -366,17 +366,6 @@ export class LoyaltyAwardService {
   // --- Feature 3b: redeem and reverse ------------------------------------------------------------------------
 
   /**
-   * Writes one `redeem` row per award coupon of a miles booking, inside feature 3b's hold transaction `tx`, for that
-   * cabin's `miles_cost`. A lap infant takes no seat and has no row. Refuses with 409 (and writes nothing) when a
-   * flight is past the cutoff or not for sale, a cabin has no release or too few award seats,
-   * or the balance is short. Safe to repeat: coupons that already have a redeem row are skipped.
-   *
-   * Call it after `InventoryPort.lock` and either before 3b raises `award_held_count` (the default: the seats are checked
-   * here) or after, with `seatsAlreadyHeld: true` (the seats were then checked by seat_inventory's own CHECK). The
-   * balance is checked here and again by `miles_balance >= 0` under the member's row lock, so two bookings by one member
-   * queue and the second is refused if the balance is short.
-   */
-  /**
    * The miles a miles booking will cost at today's `miles_cost`, without spending anything: one cabin price per seated
    * passenger on each live award coupon. Null when a cabin has no release, so `redeem` gives its own refusal.
    */
@@ -407,6 +396,17 @@ export class LoyaltyAwardService {
     return total
   }
 
+  /**
+   * Writes one `redeem` row per award coupon of a miles booking, inside feature 3b's hold transaction `tx`, for that
+   * cabin's `miles_cost`. A lap infant takes no seat and has no row. Refuses with 409 (and writes nothing) when a
+   * flight is past the cutoff or not for sale, a cabin has no release or too few award seats,
+   * or the balance is short. Safe to repeat: coupons that already have a redeem row are skipped.
+   *
+   * Call it after `InventoryPort.lock` and either before 3b raises `award_held_count` (the default: the seats are checked
+   * here) or after, with `seatsAlreadyHeld: true` (the seats were then checked by seat_inventory's own CHECK). The
+   * balance is checked here and again by `miles_balance >= 0` under the member's row lock, so two bookings by one member
+   * queue and the second is refused if the balance is short.
+   */
   async redeem(tx: Tx, bookingId: string, opts: { seatsAlreadyHeld?: boolean } = {}): Promise<RedeemResultDto> {
     const now = this.clock.now()
     const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { customer_id: true, payment_type: true } })
