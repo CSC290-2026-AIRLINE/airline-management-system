@@ -155,7 +155,7 @@ export interface DeliveryLogRowView {
   feature: string
   recipient: string
   channel: 'Email' | 'SMS' | 'Push'
-  status: 'Sent' | 'Sent on retry' | 'Failed · retrying' | 'Queued'
+  status: 'Sent' | 'Sent on retry' | 'Failed' | 'Queued'
   linkedTo: string
   linkedIsCase: boolean
   tries: number

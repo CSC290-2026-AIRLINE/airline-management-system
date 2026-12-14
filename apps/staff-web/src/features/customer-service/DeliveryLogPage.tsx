@@ -51,7 +51,7 @@ function statusTone(status: DeliveryLogRowView['status']): Tone {
     case 'Sent':
     case 'Sent on retry':
       return 'success'
-    case 'Failed · retrying':
+    case 'Failed':
       return 'danger'
     case 'Queued':
       return 'warning'
@@ -179,7 +179,7 @@ export function DeliveryLogPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Events received" value={data.kpis.eventsReceived} />
         <StatCard label="Messages sent" value={data.kpis.messagesSent} />
-        <StatCard label="Failed, retrying" value={data.kpis.failedRetrying} />
+        <StatCard label="Failed" value={data.kpis.failedRetrying} />
       </div>
 
       <Card className="gap-3 px-4 py-3.5 shadow-none">

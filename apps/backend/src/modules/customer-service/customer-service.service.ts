@@ -233,7 +233,7 @@ export interface DeliveryLogRowView {
   feature: string
   recipient: string
   channel: 'Email' | 'SMS' | 'Push'
-  status: 'Sent' | 'Sent on retry' | 'Failed · retrying' | 'Queued'
+  status: 'Sent' | 'Sent on retry' | 'Failed' | 'Queued'
   linkedTo: string
   linkedIsCase: boolean
   tries: number
@@ -1486,9 +1486,9 @@ export class CustomerServiceService {
       if (n.channel === 'sms') channel = 'SMS'
       if (n.channel === 'push') channel = 'Push'
 
-      let status: 'Sent' | 'Sent on retry' | 'Failed · retrying' | 'Queued' = 'Sent'
+      let status: 'Sent' | 'Sent on retry' | 'Failed' | 'Queued' = 'Sent'
       if (n.status === 'sent' && (n.attempts ?? 1) > 1) status = 'Sent on retry'
-      else if (n.status === 'failed') status = 'Failed · retrying'
+      else if (n.status === 'failed') status = 'Failed'
       else if (n.status === 'queued') status = 'Queued'
 
       return {
