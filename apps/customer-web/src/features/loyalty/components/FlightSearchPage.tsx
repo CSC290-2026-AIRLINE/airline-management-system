@@ -7,7 +7,9 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from '@customer-web/components/ui/input'
 import { Label } from '@customer-web/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@customer-web/components/ui/select'
-import type { AwardFlight, AwardRoute, AwardSearchResult } from '../api/types'
+import type { AwardCabin, AwardFlight, AwardRoute, AwardSearchResult } from '../api/types'
+import type { Cabin, CabinAvailability } from '../../booking-search/api/types'
+import type { SearchItinerary } from '../../booking-search/pages/FlightSearchPage'
 import { useLoyaltyApi } from '../api/use-loyalty-api'
 import { seatsFor, type AwardSearchParams } from '../award-search'
 import { formatMiles } from '../format'
@@ -59,7 +61,15 @@ function partyLabel(adults: number, children: number) {
   return parts.join(' + ')
 }
 
-export function FlightSearchPage({ search, onSearch }: { search: AwardSearchParams; onSearch: (next: AwardSearchParams) => void }) {
+export function FlightSearchPage({
+  search,
+  onSearch,
+  onContinue,
+}: {
+  search: AwardSearchParams
+  onSearch: (next: AwardSearchParams) => void
+  onContinue?: (itinerary: SearchItinerary) => void
+}) {
   const api = useLoyaltyApi()
   const loadRoutes = useCallback(() => api.getAwardRoutes(), [api])
   const [routes, retryRoutes] = useLoad(loadRoutes)
@@ -71,7 +81,14 @@ export function FlightSearchPage({ search, onSearch }: { search: AwardSearchPara
           {(list) => <SearchForm routes={list} search={search} onSearch={onSearch} />}
         </Loaded>
         {search.from && search.to && search.date ? (
-          <Results key={JSON.stringify(search)} search={search} from={search.from} to={search.to} date={search.date} />
+          <Results
+            key={JSON.stringify(search)}
+            search={search}
+            from={search.from}
+            to={search.to}
+            date={search.date}
+            onContinue={onContinue}
+          />
         ) : (
           <p className="text-xs text-muted-foreground">Choose a route and date to see flights and their miles prices.</p>
         )}
@@ -215,7 +232,19 @@ function SearchForm({
   )
 }
 
-function Results({ search, from, to, date }: { search: AwardSearchParams; from: string; to: string; date: string }) {
+function Results({
+  search,
+  from,
+  to,
+  date,
+  onContinue,
+}: {
+  search: AwardSearchParams
+  from: string
+  to: string
+  date: string
+  onContinue?: (itinerary: SearchItinerary) => void
+}) {
   const api = useLoyaltyApi()
   const seats = seatsFor(search)
   const load = useCallback(async () => {
@@ -267,6 +296,12 @@ function Results({ search, from, to, date }: { search: AwardSearchParams; from: 
               balance={out.milesBalance}
               legs={[out.flights.find((f) => f.flightId === picked.out), ret ? ret.flights.find((f) => f.flightId === picked.ret) : null]}
               needsReturn={Boolean(ret)}
+              onContinue={() => {
+                const outFlight = out.flights.find((f) => f.flightId === picked.out)
+                const retFlight = ret?.flights.find((f) => f.flightId === picked.ret)
+                const itinerary = awardItinerary(search, outFlight, retFlight)
+                if (itinerary) onContinue?.(itinerary)
+              }}
             />
           </>
         )
@@ -380,21 +415,98 @@ function FlightCard({ flight: f, selected, onPick }: { flight: AwardFlight; sele
   )
 }
 
+/** The cheapest cabin of an award flight that has seats for the whole party. */
+function awardCabin(flight: AwardFlight): AwardCabin | undefined {
+  if (flight.closed) return undefined
+  return flight.cabins.filter((c) => c.enoughSeats).sort((a, b) => a.milesCost - b.milesCost)[0]
+}
+
+/** One picked award flight as Feature 3b's booking itinerary: no fare class, no quote, miles for the fare. */
+function awardSelection(flight: AwardFlight, cabin: AwardCabin): SearchItinerary['selections'][number] {
+  const cabins: CabinAvailability[] = flight.cabins.map((c) => ({
+    cabin: c.cabin as Cabin,
+    fareClassId: '',
+    fareClassCode: 'Award',
+    fareQuoteId: null,
+    pricePerPassenger: 0,
+    currency: 'THB',
+    seatsLeft: c.seatsLeft,
+    unavailableReason: c.enoughSeats ? null : 'Not enough award seats for your party',
+  }))
+  return {
+    award: true,
+    flight: {
+      flightId: flight.flightId,
+      flightNumber: flight.flightNumber,
+      origin: flight.origin,
+      destination: flight.destination,
+      depAt: flight.departsAt,
+      arrAt: flight.arrivesAt,
+      originTimeZone: flight.originTimeZone,
+      destinationTimeZone: flight.destinationTimeZone,
+      durationMinutes: flight.durationMin,
+      cabins,
+    },
+    fare: {
+      cabin: cabin.cabin as Cabin,
+      fareClassId: '',
+      fareClassCode: 'Award',
+      fareQuoteId: null,
+      pricePerPassenger: 0,
+      currency: 'THB',
+      seatsLeft: cabin.seatsLeft,
+      unavailableReason: null,
+    },
+  }
+}
+
+/** The miles search's itinerary for Feature 3b. The taxes are quoted when the award seats are held. */
+function awardItinerary(search: AwardSearchParams, out: AwardFlight | undefined, back: AwardFlight | undefined): SearchItinerary | null {
+  const flights = [out, ...(search.back ? [back] : [])]
+  if (flights.some((flight) => !flight) || !search.from || !search.to || !search.date) return null
+  const picks = flights.map((flight) => {
+    const cabin = awardCabin(flight!)
+    return cabin ? { flight: flight!, cabin } : null
+  })
+  if (picks.some((pick) => !pick)) return null
+  const selections = picks.map((pick) => awardSelection(pick!.flight, pick!.cabin))
+  return {
+    request: {
+      tripType: search.back ? 'return' : 'one_way',
+      legs: [
+        { origin: search.from, destination: search.to, date: search.date },
+        ...(search.back ? [{ origin: search.to, destination: search.from, date: search.back }] : []),
+      ],
+      adults: search.adults ?? 1,
+      children: search.children ?? 0,
+      infants: 0,
+      cabin: selections[0].fare.cabin,
+    },
+    selections,
+    expectedTotal: 0, // taxes and surcharges: quoted and collected when the seats are held
+    paymentType: 'miles',
+    miles: picks.reduce((sum, pick) => sum + pick!.cabin.totalMiles, 0),
+  }
+}
+
 function TripSummary({
   party,
   balance,
   legs,
   needsReturn,
+  onContinue,
 }: {
   party: string
   balance: number | null
   legs: (AwardFlight | null | undefined)[]
   needsReturn: boolean
+  onContinue?: () => void
 }) {
   const chosen = legs.filter((l): l is AwardFlight => Boolean(l))
-  const complete = chosen.length === (needsReturn ? 2 : 1)
-  // The cheapest cabin with enough seats on each chosen flight; the cabin itself is picked on Passengers & extras.
-  const miles = chosen.reduce((sum, f) => sum + Math.min(...f.cabins.filter((c) => c.enoughSeats).map((c) => c.totalMiles)), 0)
+  const cabins = chosen.map(awardCabin)
+  const complete = chosen.length === (needsReturn ? 2 : 1) && cabins.every(Boolean)
+  // The cheapest cabin with enough seats is the award cabin held; seats are picked next.
+  const miles = complete ? cabins.reduce((sum, cabin) => sum + (cabin?.totalMiles ?? 0), 0) : 0
   const shortfall = balance !== null && miles > balance ? miles - balance : 0
 
   return (
@@ -419,11 +531,17 @@ function TripSummary({
         </CardContent>
       )}
       <CardFooter className="flex-col items-stretch gap-2.5 px-4">
-        <Button className="h-12 w-full bg-navy text-[15px] hover:bg-navy/90" disabled>
-          Continue
+        <Button
+          className="h-12 w-full bg-navy text-[15px] hover:bg-navy/90"
+          disabled={!complete || shortfall > 0 || !onContinue}
+          onClick={onContinue}
+        >
+          Continue with miles
         </Button>
         <p className="text-xs text-muted-foreground">
-          Booking with miles opens on Passengers &amp; extras (Feature 3b), which holds the seats and spends the miles. It is not live yet.
+          {shortfall > 0
+            ? `You need ${formatMiles(shortfall)} more miles for this trip.`
+            : 'The fare is paid with miles; taxes and surcharges are paid by card on the next step.'}
         </p>
       </CardFooter>
     </Card>
