@@ -94,7 +94,7 @@ describe('CustomerServiceService', () => {
   const tx = {
     $queryRaw: jest.fn(),
     complaint_case: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
-    employee_complaint: { create: jest.fn() },
+    employee_complaint: { create: jest.fn(), update: jest.fn() },
     flight_complaint: { create: jest.fn() },
     food_complaint: { create: jest.fn() },
     case_event: { create: jest.fn() },
@@ -108,12 +108,24 @@ describe('CustomerServiceService', () => {
     customer: { findFirst: jest.fn() },
     staff: { findFirst: jest.fn(), findMany: jest.fn() },
     $queryRaw: jest.fn(),
-    complaint_case: { findFirst: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
+    complaint_case: {
+      findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      findMany: jest.fn(),
+      update: jest.fn(),
+      groupBy: jest.fn(),
+      count: jest.fn(),
+    },
     case_event: { create: jest.fn() },
+    booking: { findFirst: jest.fn() },
     booking_segment: { findFirst: jest.fn() },
+    product_order_line: { findFirst: jest.fn() },
+    product_offering: { findMany: jest.fn() },
     lost_bag_report: { findUnique: jest.fn() },
     notification_type: { findUnique: jest.fn(), findMany: jest.fn() },
     notification_preference: { findMany: jest.fn() },
+    notification: { findMany: jest.fn(), count: jest.fn() },
+    inbound_event: { count: jest.fn() },
     $transaction: jest.fn(),
   }
   const audit = { resolveActor: jest.fn(), write: jest.fn() }
@@ -157,7 +169,30 @@ describe('CustomerServiceService', () => {
       expect(tx.case_event.create).toHaveBeenCalledWith({
         data: { case_id: CASE_ID, event_type: 'created', actor_type: 'complainant', occurred_at: NOW },
       })
+      expect(tx.case_event.create).toHaveBeenLastCalledWith({
+        data: {
+          case_id: CASE_ID,
+          event_type: 'routed_to_supervisor',
+          actor_type: 'system',
+          to_value: 'with_supervisor',
+          occurred_at: new Date(NOW.getTime() + 1),
+        },
+      })
       expect(view.caseNumber).toBe('CS-2026-000042')
+    })
+
+    it('takes the case number year from the Bangkok date', async () => {
+      // 02:00 on 1 Jan 2027 in Bangkok, still 31 Dec 2026 in UTC.
+      const newYear = { now: () => new Date('2026-12-31T19:00:00Z') }
+      const svc = new CustomerServiceService(
+        db as unknown as DbService,
+        newYear as unknown as SimulationClock,
+        audit as unknown as AuditService,
+      )
+      await svc.create(USER_ID, 'pax@example.com', { type: 'employee', location: 'gate', description: DESCRIPTION })
+      expect(tx.complaint_case.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ case_number: 'CS-2027-000042' }) }),
+      )
     })
 
     it('links a flight complaint to the flight found by number and date', async () => {
@@ -191,7 +226,7 @@ describe('CustomerServiceService', () => {
             OR: [{ customer_id: CUSTOMER.id }, { booking_passenger: { some: { passenger_id: CUSTOMER.passenger_id } } }],
           },
         },
-        select: { id: true },
+        select: { id: true, cabin: true },
       })
       expect(db.$transaction).not.toHaveBeenCalled()
     })
@@ -277,6 +312,86 @@ describe('CustomerServiceService', () => {
     })
   })
 
+  describe('the meal on a food complaint', () => {
+    const food = {
+      type: 'food',
+      description: DESCRIPTION,
+      flight_number: 'FY204',
+      service_date: '2026-11-01',
+      issue: 'quality',
+    } as CreateComplaintDto
+    const offering = (scope: string, productId: string, flags: Record<string, boolean> = {}) => ({
+      scope,
+      is_default: true,
+      is_active: true,
+      ...flags,
+      product: { id: productId, category: 'meal' },
+    })
+    const savedMeal = () => tx.food_complaint.create.mock.calls[0][0].data.product_id
+
+    beforeEach(() => {
+      tx.$queryRaw.mockResolvedValue([{ n: 42n }])
+      tx.complaint_case.create.mockResolvedValue({ id: CASE_ID })
+      db.complaint_case.findFirst.mockResolvedValue(caseRow())
+      db.$queryRaw.mockResolvedValue([{ id: 'flight-1', dep_at: FLOWN, route_id: 'route-1' }])
+      db.booking_segment.findFirst.mockResolvedValue({ id: 'seg-1', cabin: 'economy' })
+      db.product_offering.findMany.mockResolvedValue([])
+    })
+
+    it('is the one ordered for the passenger', async () => {
+      db.product_order_line.findFirst.mockResolvedValue({ product_id: 'ordered', category: 'meal' })
+      await service.create(USER_ID, 'pax@example.com', food)
+      expect(tx.food_complaint.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ product_id: 'ordered', product_category: 'meal' }),
+      })
+    })
+
+    it('else the default of the most specific level, so a route default beats the network one', async () => {
+      db.product_offering.findMany.mockResolvedValue([offering('network', 'network-meal'), offering('route', 'route-meal')])
+      await service.create(USER_ID, 'pax@example.com', food)
+      expect(savedMeal()).toBe('route-meal')
+    })
+
+    it('is left blank when that level has no default', async () => {
+      db.product_offering.findMany.mockResolvedValue([
+        offering('network', 'network-meal'),
+        offering('flight', 'flight-meal', { is_default: false }),
+      ])
+      await service.create(USER_ID, 'pax@example.com', food)
+      expect(savedMeal()).toBeUndefined()
+    })
+  })
+
+  describe('linkStaff', () => {
+    const LINKED_ID = '99999999-9999-9999-9999-999999999999'
+    const employeeCase = { type: 'employee', case_number: 'CS-2026-000001', owner_staff_id: STAFF_ID }
+
+    it('links the staff record, with an internal note and an audit entry', async () => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(employeeCase).mockResolvedValue(caseRow())
+      db.staff.findFirst.mockResolvedValueOnce(AGENT).mockResolvedValueOnce({ first_name: 'Sam', last_name: 'Ng' })
+
+      await service.linkStaff(USER_ID, CASE_ID, LINKED_ID)
+
+      expect(tx.employee_complaint.update).toHaveBeenCalledWith({
+        where: { case_id_case_type: { case_id: CASE_ID, case_type: 'employee' } },
+        data: { linked_staff_id: LINKED_ID },
+      })
+      expect(tx.case_event.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ event_type: 'note_added', is_internal: true, note: 'Linked staff member: Sam Ng' }),
+      })
+      expect(audit.write).toHaveBeenCalled()
+    })
+
+    it.each([
+      ['an agent who does not own the case', { ...employeeCase, owner_staff_id: null }, 'NOT_CASE_OWNER'],
+      ['a flight complaint', { ...employeeCase, type: 'flight' }, 'NOT_AN_EMPLOYEE_COMPLAINT'],
+    ])('refuses %s', async (_name, found, code) => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(found)
+      await expect(service.linkStaff(USER_ID, CASE_ID, LINKED_ID)).rejects.toThrow(code)
+      expect(db.$transaction).not.toHaveBeenCalled()
+    })
+  })
+
   describe('getForCustomer', () => {
     it('only looks up the caller’s own cases and hides internal events and staff names', async () => {
       db.complaint_case.findFirst.mockResolvedValue(caseRow({ staff: { first_name: 'Sam', last_name: 'Ng' } }))
@@ -336,10 +451,25 @@ describe('CustomerServiceService', () => {
       await service.reopenForCustomer(USER_ID, 'CS-2026-000001')
       expect(tx.complaint_case.updateMany).toHaveBeenCalledWith({
         where: { id: CASE_ID, status: 'closed' },
-        data: expect.objectContaining({ status: 'with_supervisor', owner_staff_id: null, resolved_at: null, closed_at: null }),
+        data: expect.objectContaining({
+          status: 'with_supervisor',
+          owner_staff_id: null,
+          resolved_at: null,
+          closed_at: null,
+          duplicate_of_case_id: null,
+        }),
       })
       expect(tx.case_event.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ event_type: 'reopened', actor_type: 'complainant' }),
+      })
+      expect(tx.case_event.create).toHaveBeenLastCalledWith({
+        data: {
+          case_id: CASE_ID,
+          event_type: 'routed_to_supervisor',
+          actor_type: 'system',
+          to_value: 'with_supervisor',
+          occurred_at: new Date(NOW.getTime() + 1),
+        },
       })
     })
 
@@ -446,6 +576,50 @@ describe('CustomerServiceService', () => {
       givenCase('assigned', STAFF_ID)
       tx.complaint_case.updateMany.mockResolvedValue({ count: 0 })
       await expect(service.setStatus(USER_ID, CASE_ID, 'resolved')).rejects.toThrow(ConflictException)
+    })
+  })
+
+  describe('marking a duplicate', () => {
+    const ORIGINAL_ID = '88888888-8888-8888-8888-888888888888'
+    const assigned = { status: 'assigned', owner_staff_id: STAFF_ID, case_number: 'CS-2026-000001' }
+    const original = { case_number: 'CS-2026-000009', duplicate_of_case_id: null }
+    const resolveAsDuplicate = (originalId = ORIGINAL_ID) => service.setStatus(USER_ID, CASE_ID, 'resolved', 'Duplicate case', originalId)
+
+    beforeEach(() => {
+      tx.complaint_case.updateMany.mockResolvedValue({ count: 1 })
+      db.complaint_case.count.mockResolvedValue(0)
+      db.complaint_case.findUnique.mockResolvedValueOnce(assigned)
+    })
+
+    it('resolves the case, points it at the original and keeps that case number from the customer', async () => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(original).mockResolvedValue(caseRow({ status: 'resolved' }))
+
+      await resolveAsDuplicate()
+
+      expect(tx.complaint_case.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: 'resolved', duplicate_of_case_id: ORIGINAL_ID }) }),
+      )
+      expect(tx.case_event.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ event_type: 'marked_duplicate', to_value: 'CS-2026-000009', is_internal: true }),
+      })
+    })
+
+    it.each([
+      ['itself', CASE_ID, original, 0, 'DUPLICATE_OF_ITSELF'],
+      ['a case that does not exist', ORIGINAL_ID, null, 0, 'DUPLICATE_TARGET_NOT_FOUND'],
+      ['another duplicate', ORIGINAL_ID, { ...original, duplicate_of_case_id: 'x' }, 0, 'DUPLICATE_OF_DUPLICATE'],
+      ['a case while others repeat this one', ORIGINAL_ID, original, 1, 'CASE_HAS_DUPLICATES'],
+    ])('refuses to mark it a duplicate of %s, and writes nothing', async (_name, originalId, found, repeats, code) => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(found)
+      db.complaint_case.count.mockResolvedValue(repeats)
+
+      await expect(resolveAsDuplicate(originalId)).rejects.toThrow(code)
+      expect(db.$transaction).not.toHaveBeenCalled()
+    })
+
+    it('only takes an original when resolving', async () => {
+      db.complaint_case.findUnique.mockReset().mockResolvedValue({ ...assigned, status: 'resolved' })
+      await expect(service.setStatus(USER_ID, CASE_ID, 'closed', undefined, ORIGINAL_ID)).rejects.toThrow('DUPLICATE_ONLY_ON_RESOLVE')
     })
   })
 
@@ -657,21 +831,92 @@ describe('CustomerServiceService', () => {
   })
 
   describe('listForStaff', () => {
-    it('lists open cases first, unassigned ahead of assigned, then finished cases', async () => {
+    const newestFirst = [{ opened_at: 'desc' }, { id: 'desc' }]
+
+    it('fills a page across the groups: unassigned first, then assigned, then finished', async () => {
+      db.complaint_case.count.mockResolvedValueOnce(3).mockResolvedValueOnce(2).mockResolvedValueOnce(10)
       db.complaint_case.findMany
-        .mockResolvedValueOnce([
-          caseRow({ id: 'a1', status: 'assigned' }),
-          caseRow({ id: 'u1', status: 'with_supervisor' }),
-          caseRow({ id: 'u2', status: 'with_supervisor' }),
-        ])
+        .mockResolvedValueOnce([caseRow({ id: 'a2', status: 'assigned' })])
         .mockResolvedValueOnce([caseRow({ id: 'c1', status: 'closed' })])
 
-      const rows = await service.listForStaff(USER_ID)
+      const result = await service.listForStaff(USER_ID, { page: 2, pageSize: 4 })
 
-      expect(rows.map((r) => r.id)).toEqual(['u1', 'u2', 'a1', 'c1'])
-      expect(db.complaint_case.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { status: { in: ['with_supervisor', 'assigned'] } } }),
-      )
+      // The first page was the 3 unassigned and 1 assigned.
+      expect(result).toMatchObject({ total: 15, page: 2, pageSize: 4 })
+      expect(result.rows.map((r) => r.id)).toEqual(['a2', 'c1'])
+      expect(db.complaint_case.findMany.mock.calls.map(([args]) => [args.where.status.in, args.skip, args.take])).toEqual([
+        [['assigned'], 1, 4],
+        [['resolved', 'closed'], 0, 3],
+      ])
+      expect(db.complaint_case.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: newestFirst }))
+    })
+
+    it('filters by type, owner and search in the database', async () => {
+      db.complaint_case.count.mockResolvedValue(0)
+      await service.listForStaff(USER_ID, { status: 'closed', type: 'food', owner: 'unassigned', search: 'CS-2026-000007' })
+      const contains = { contains: 'CS-2026-000007', mode: 'insensitive' }
+      expect(db.complaint_case.count).toHaveBeenCalledWith({
+        where: {
+          status: { in: ['closed'] },
+          type: 'food',
+          owner_staff_id: null,
+          AND: [{ OR: expect.arrayContaining([{ case_number: contains }, { contact_email: contains }]) }],
+        },
+      })
+    })
+
+    const searchedWords = () => db.complaint_case.count.mock.calls[0][0].where.AND as { OR: object[] }[]
+    const like = (word: string) => ({ contains: word, mode: 'insensitive' })
+
+    it('needs every search word to match a name, the complaint text or a flight number', async () => {
+      db.complaint_case.count.mockResolvedValue(0)
+      await service.listForStaff(USER_ID, { status: 'closed', search: '  Tanaka   FY308 ' })
+
+      expect(searchedWords()).toHaveLength(2)
+      const [name, flight] = searchedWords()
+      expect(name.OR).toContainEqual({ passenger: { OR: expect.arrayContaining([{ last_name: like('Tanaka') }]) } })
+      expect(flight.OR).toContainEqual({
+        flight_complaint: { is: { OR: [{ details: like('FY308') }, { flight: { flight_number: like('FY308') } }] } },
+      })
+      expect(flight.OR).toContainEqual({ employee_complaint: { is: { description: like('FY308') } } })
+    })
+
+    it('finds cases by booking reference, saved on the case or worked out from who is booked on its flight', async () => {
+      db.complaint_case.count.mockResolvedValue(0)
+      db.booking.findFirst.mockResolvedValue({
+        customer_id: 'cust-1',
+        booking_passenger: [{ id: 'bp-1', passenger_id: 'pax-1' }],
+        booking_segment: [{ flight_id: 'flight-1' }],
+      })
+      await service.listForStaff(USER_ID, { status: 'closed', search: 'k7qf2m' })
+
+      const onFlight = { flight_id: { in: ['flight-1'] } }
+      expect(searchedWords()[0].OR).toContainEqual({ booking_passenger_id: { in: ['bp-1'] } })
+      expect(searchedWords()[0].OR).toContainEqual({
+        booking_passenger_id: null,
+        AND: [
+          { OR: [{ customer_id: 'cust-1' }, { passenger_id: { in: ['pax-1'] } }] },
+          { OR: [{ flight_complaint: { is: onFlight } }, { food_complaint: { is: onFlight } }] },
+        ],
+      })
+    })
+
+    it('answers the last page when asked for one past the end', async () => {
+      db.complaint_case.count.mockResolvedValue(45)
+      db.complaint_case.findMany.mockResolvedValue([])
+      expect(await service.listForStaff(USER_ID, { status: 'resolved', page: 9 })).toMatchObject({ page: 3, pageSize: 20 })
+      expect(db.complaint_case.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 40, take: 20 }))
+    })
+  })
+
+  describe('countsForStaff', () => {
+    it('counts every case per status, not only the listed ones', async () => {
+      db.complaint_case.groupBy.mockResolvedValue([
+        { status: 'closed', _count: { _all: 520 } },
+        { status: 'resolved', _count: { _all: 10 } },
+        { status: 'with_supervisor', _count: { _all: 3 } },
+      ])
+      expect(await service.countsForStaff(USER_ID)).toEqual({ withSupervisor: 3, assigned: 0, resolved: 10, closed: 520 })
     })
   })
 
@@ -729,6 +974,59 @@ describe('CustomerServiceService', () => {
       })
       // A card refund still with the provider stays pending until 5b reports it.
       expect(tx.case_compensation.update).not.toHaveBeenCalled()
+    })
+
+    const onFlight = (reference: string, status: string, flightId = 'flight-1') => ({
+      booking_reference: reference,
+      customer_id: 'cust-1',
+      status,
+      booking_segment: [{ flight_id: flightId }],
+    })
+
+    it.each([
+      [
+        'the complainant booking holding the flight, a confirmed one first',
+        {
+          food_complaint: { flight_id: 'flight-1' },
+          customer: {
+            booking: [onFlight('OTHER1', 'confirmed', 'flight-9'), onFlight('OLD111', 'cancelled'), onFlight('K7QF2M', 'confirmed')],
+          },
+        },
+        'K7QF2M',
+      ],
+      [
+        'the booking the complainant travels on',
+        { flight_complaint: { flight_id: 'flight-1' }, passenger: { booking_passenger: [{ booking: onFlight('PN5Y7F', 'confirmed') }] } },
+        'PN5Y7F',
+      ],
+      ['no booking for an employee complaint', { customer: { booking: [onFlight('K7QF2M', 'confirmed')] } }, null],
+    ])('pays a case with no saved booking through %s', async (_name, links, bookingReference) => {
+      db.complaint_case.findUnique
+        .mockResolvedValueOnce({ id: CASE_ID, case_number: 'CS-2026-000001', customer_id: 'cust-1', booking_passenger: null, ...links })
+        .mockResolvedValue(caseRow())
+      tx.case_compensation.findFirst.mockResolvedValue(null)
+      tx.case_compensation.create.mockResolvedValue({ id: COMP_ID })
+      const payer = jest.fn().mockResolvedValue({ status: 'pending' })
+      service.registerCompensationPayer(payer)
+
+      await service.decideCompensation(USER_ID, CASE_ID, { ...dto, type: 'refund' })
+
+      expect(payer).toHaveBeenCalledWith(expect.objectContaining({ bookingReference }))
+    })
+
+    it('allows a cash refund when another account booked the flight, and tells the page to warn', async () => {
+      db.complaint_case.findUnique.mockResolvedValue({
+        ...caseRow(),
+        customer_id: 'cust-1',
+        booking_passenger: { booking: { booking_reference: 'K7QF2M', customer_id: 'cust-booker' } },
+      })
+      tx.case_compensation.findFirst.mockResolvedValue(null)
+      tx.case_compensation.create.mockResolvedValue({ id: COMP_ID })
+
+      const view = await service.decideCompensation(USER_ID, CASE_ID, { ...dto, type: 'refund' })
+
+      expect(tx.case_compensation.create).toHaveBeenCalled()
+      expect(view.bookedByOther).toBe(true)
     })
 
     it('records what Feature 5b paid on the decision, with its payout reference', async () => {
@@ -875,8 +1173,23 @@ describe('CustomerServiceService', () => {
       expect(db.complaint_case.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { duplicate_of_case_id: null } }))
     })
 
+    it('covers only the chosen Bangkok month, and ends the weekly bars with it', async () => {
+      const opened = (iso: string) => ({ status: 'with_supervisor', type: 'employee', opened_at: new Date(iso), case_compensation: [] })
+      db.complaint_case.findMany.mockResolvedValue([
+        opened('2026-09-30T17:30:00Z'), // already 1 October in Bangkok
+        opened('2026-10-15T03:00:00Z'),
+        opened('2026-11-05T03:00:00Z'),
+      ])
+
+      const charts = await service.getChartsForStaff(USER_ID, '2026-10')
+
+      expect(charts).toMatchObject({ month: '2026-10', months: ['2026-11', '2026-10'], totalComplaints: 2, openNow: 2 })
+      // The week of 26 October runs into November, so its bar is the last one.
+      expect(charts.weeklyData.at(-1)).toMatchObject({ week: expect.stringContaining('26') })
+    })
+
     it('counts cases into Monday-start weeks by opened_at and labels flights by their own date', async () => {
-      // NOW is Thursday 12 Nov 2026, so this week starts Monday 9 Nov.
+      // NOW is Thursday 12 Nov 2026, so this week starts Monday 9 Nov 00:00 Bangkok time (8 Nov 17:00 UTC).
       const flight = {
         id: 'f1',
         flight_number: 'FY308',
@@ -884,15 +1197,57 @@ describe('CustomerServiceService', () => {
         route: { origin: 'BKK', destination: 'NRT' },
       }
       db.complaint_case.findMany.mockResolvedValue([
-        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-09T00:00:00Z') }), case_compensation: [], food_complaint: { flight } },
-        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-08T23:59:00Z') }), case_compensation: [], food_complaint: { flight } },
+        // Monday 9 Nov 00:00 and 03:00 Bangkok (still Sunday in UTC) count in this week; Sunday 23:59 Bangkok in the last.
+        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-08T17:00:00Z') }), case_compensation: [], food_complaint: { flight } },
+        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-08T20:00:00Z') }), case_compensation: [], food_complaint: { flight } },
+        { ...caseRow({ type: 'food', opened_at: new Date('2026-11-08T16:59:00Z') }), case_compensation: [], food_complaint: { flight } },
       ])
       const charts = await service.getChartsForStaff(USER_ID)
       expect(charts.weeklyData.slice(-2)).toEqual([
         { week: '2 Nov', count: 1, latest: false },
-        { week: '9 Nov', count: 1, latest: true },
+        { week: '9 Nov', count: 2, latest: true },
       ])
-      expect(charts.topFlights).toEqual([{ flight: 'FY308', date: '3 Nov', route: 'BKK → NRT', type: 'Food', cases: 2 }])
+      expect(charts.topFlights).toEqual([{ flight: 'FY308', date: '3 Nov', route: 'BKK → NRT', type: 'Food', cases: 3 }])
+    })
+  })
+
+  describe('getDeliveryLogForStaff', () => {
+    beforeEach(() => {
+      db.notification.findMany.mockResolvedValue([])
+      db.notification_type.findMany.mockResolvedValue([{ code: 'flight_delayed', name: 'Flight delayed' }])
+      db.inbound_event.count.mockResolvedValue(40)
+      // The KPIs count one status each; the page count is over the filters, none here.
+      db.notification.count.mockImplementation(({ where }: { where: { status?: string } }) =>
+        where.status === 'sent' ? 900 : where.status ? 3 : 903,
+      )
+    })
+
+    it('counts the KPIs over every message, not only the rows returned', async () => {
+      const log = await service.getDeliveryLogForStaff(USER_ID)
+      expect(log.kpis).toEqual({ eventsReceived: 40, messagesSent: 900, failedRetrying: 3 })
+      expect(log.eventTypes).toEqual([{ code: 'flight_delayed', name: 'Flight delayed' }])
+      expect(log).toMatchObject({ total: 903, page: 1, pageSize: 25 })
+      expect(db.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {}, skip: 0, take: 25 }))
+    })
+
+    it('cuts the asked page, or the last one when past the end', async () => {
+      await service.getDeliveryLogForStaff(USER_ID, { page: 3 })
+      expect(db.notification.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ skip: 50, take: 25 }))
+      expect(await service.getDeliveryLogForStaff(USER_ID, { page: 99 })).toMatchObject({ page: 37 })
+    })
+
+    it('filters in the database, so the row cap applies after filtering', async () => {
+      await service.getDeliveryLogForStaff(USER_ID, { status: 'failed', channel: 'sms', type: 'flight_delayed', search: 'FY308' })
+      const [{ where }] = db.notification.findMany.mock.calls[0] as [{ where: Record<string, unknown> }]
+      expect(where).toMatchObject({ status: 'failed', channel: 'sms', type_code: 'flight_delayed' })
+      expect(where.OR).toContainEqual({ body: { contains: 'FY308', mode: 'insensitive' } })
+      expect(where.OR).not.toContainEqual(expect.objectContaining({ inbound_event_id: expect.anything() }))
+    })
+
+    it('finds a message by its event ID', async () => {
+      await service.getDeliveryLogForStaff(USER_ID, { search: CASE_ID })
+      const [{ where }] = db.notification.findMany.mock.calls[0] as [{ where: Record<string, unknown> }]
+      expect(where.OR).toContainEqual({ inbound_event_id: CASE_ID })
     })
   })
 
@@ -1200,6 +1555,9 @@ describe('CustomerServiceService', () => {
       expect(tx.case_event.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ actor_type: 'system' }) }),
       )
+      expect(tx.case_event.create).toHaveBeenLastCalledWith({
+        data: expect.objectContaining({ event_type: 'routed_to_supervisor', to_value: 'with_supervisor' }),
+      })
       expect(notifications.handleEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           eventType: 'complaint_received',

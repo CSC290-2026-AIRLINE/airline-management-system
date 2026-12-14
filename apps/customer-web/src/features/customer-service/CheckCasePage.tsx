@@ -74,7 +74,7 @@ function buildTimeline(complaint: Complaint): TimelineItem[] {
     } else if (ev.type === 'closed') {
       items.push({ id: ev.id, time, title: 'Case closed' })
     } else if (ev.type === 'reopened') {
-      items.push({ id: ev.id, time, title: 'Case reopened and sent to supervisor' })
+      items.push({ id: ev.id, time, title: 'You reopened the case' })
     }
   }
   return items.map((item, idx) => ({ ...item, latest: idx === items.length - 1 }))

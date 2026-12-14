@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
   UsePipes,
   ValidationPipe,
@@ -21,7 +22,11 @@ import { UpdateNotificationPreferencesDto } from './dto/preferences.dto'
 import {
   AddCaseNoteDto,
   AssignCaseOwnerDto,
+  ChartsQueryDto,
   DecideCompensationDto,
+  DeliveryLogQueryDto,
+  LinkStaffDto,
+  StaffComplaintListQueryDto,
   UpdateCaseStatusDto,
   UpdateNotificationTemplateDto,
 } from './dto/staff-actions.dto'
@@ -77,19 +82,31 @@ export class StaffComplaintsController {
     return this.service.getStaffMembers()
   }
 
+  /** Every staff member, for linking the person an employee complaint names. */
+  @Get('linkable-staff')
+  getLinkableStaff() {
+    return this.service.getLinkableStaff()
+  }
+
   @Get()
-  list(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.listForStaff(user.id)
+  list(@CurrentUser() user: AuthenticatedUser, @Query() query: StaffComplaintListQueryDto) {
+    return this.service.listForStaff(user.id, query)
+  }
+
+  /** Cases per status over every case, for the inbox counters (the list itself is capped). */
+  @Get('counts')
+  getCounts(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.countsForStaff(user.id)
   }
 
   @Get('charts')
-  getCharts(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.getChartsForStaff(user.id)
+  getCharts(@CurrentUser() user: AuthenticatedUser, @Query() query: ChartsQueryDto) {
+    return this.service.getChartsForStaff(user.id, query.month)
   }
 
   @Get('delivery-log')
-  getDeliveryLog(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.getDeliveryLogForStaff(user.id)
+  getDeliveryLog(@CurrentUser() user: AuthenticatedUser, @Query() query: DeliveryLogQueryDto) {
+    return this.service.getDeliveryLogForStaff(user.id, query)
   }
 
   // Every CS staff member may read templates; only the supervisor edits them.
@@ -117,7 +134,12 @@ export class StaffComplaintsController {
 
   @Patch(':id/status')
   setStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCaseStatusDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.service.setStatus(user.id, id, dto.status, dto.resolutionNote)
+    return this.service.setStatus(user.id, id, dto.status, dto.resolutionNote, dto.duplicateOfCaseId)
+  }
+
+  @Patch(':id/linked-staff')
+  linkStaff(@Param('id', ParseUUIDPipe) id: string, @Body() dto: LinkStaffDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.linkStaff(user.id, id, dto.staffId)
   }
 
   @Post(':id/notes')

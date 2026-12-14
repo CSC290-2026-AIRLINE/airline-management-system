@@ -34,6 +34,26 @@ export function clockTime(d: Date): string {
   return `${p.hour}:${p.minute}`
 }
 
+/** A departure as the board at its airport shows it, `15:00 local time`; in Bangkok time, and saying so, without a zone. */
+export function departureTime(d: Date, timeZone: string | undefined): string {
+  if (timeZone) {
+    try {
+      const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d)
+      return `${time} local time`
+    } catch {
+      // An airport saved with a zone Intl does not know must not stop the message.
+    }
+  }
+  return `${clockTime(d)} Bangkok time`
+}
+
+const YEAR = new Intl.DateTimeFormat('en-CA', { timeZone: DISPLAY_TIME_ZONE, year: 'numeric' })
+
+/** `2026`: the year in Bangkok, so a case filed early on 1 January gets the new year. */
+export function displayYear(d: Date): string {
+  return YEAR.format(d)
+}
+
 /** `12 Nov`. */
 export function dayMonth(d: Date): string {
   const p = parts(d)
