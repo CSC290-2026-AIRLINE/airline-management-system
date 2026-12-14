@@ -793,7 +793,7 @@ async function seedAdminConsole(
     if (!roleId) continue
     const wanted = g.screens
       .map((code) => screenByCode.get(code))
-      .filter((screen): screen is { id: string } => !!screen && screen.kind === 'assignable')
+      .filter((screen): screen is { id: string; kind: string } => !!screen && screen.kind === 'assignable')
       .map((screen) => screen.id)
     await prisma.role_screen.deleteMany({
       where: wanted.length > 0 ? { role_id: roleId, screen_id: { notIn: wanted } } : { role_id: roleId },
