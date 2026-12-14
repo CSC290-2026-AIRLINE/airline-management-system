@@ -124,7 +124,7 @@ export class StaffComplaintsController {
 
   @Patch(':id/status')
   setStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCaseStatusDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.service.setStatus(user.id, id, dto.status, dto.resolutionNote)
+    return this.service.setStatus(user.id, id, dto.status, dto.resolutionNote, dto.duplicateOfCaseId)
   }
 
   @Post(':id/notes')

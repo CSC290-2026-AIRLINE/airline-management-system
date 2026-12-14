@@ -560,6 +560,8 @@ export class CustomerServiceService {
           owner_staff_id: null,
           resolved_at: null,
           closed_at: null,
+          // A duplicate is part of the resolution, which a reopen clears.
+          duplicate_of_case_id: null,
           updated_at: new Date(),
         },
       })
@@ -787,7 +789,13 @@ export class CustomerServiceService {
     return this.staffDetail(id)
   }
 
-  async setStatus(userId: string, id: string, status: CaseStatus, resolutionNote?: string): Promise<ComplaintView> {
+  async setStatus(
+    userId: string,
+    id: string,
+    status: CaseStatus,
+    resolutionNote?: string,
+    duplicateOfCaseId?: string,
+  ): Promise<ComplaintView> {
     const staff = await this.staffFor(userId)
     const staffId = staff.id
     const current = await this.db.complaint_case.findUnique({
@@ -811,9 +819,14 @@ export class CustomerServiceService {
     if (!TRANSITIONS[from]?.includes(status) || (status !== 'resolved' && status !== 'closed')) {
       throw new ConflictException(`A ${from} case cannot be moved to ${status}`)
     }
+    if (duplicateOfCaseId && status !== 'resolved') throw new BadRequestException('DUPLICATE_ONLY_ON_RESOLVE')
+    const originalNumber = duplicateOfCaseId ? await this.originalCaseNumber(id, duplicateOfCaseId) : null
 
     const now = this.clock.now()
-    const changes = status === 'resolved' ? { resolved_at: now } : { closed_at: now }
+    const changes =
+      status === 'resolved'
+        ? { resolved_at: now, ...(duplicateOfCaseId ? { duplicate_of_case_id: duplicateOfCaseId } : {}) }
+        : { closed_at: now }
     const eventType = status === 'resolved' ? 'status_changed' : 'closed'
 
     let statusEventId: string | undefined
@@ -839,6 +852,22 @@ export class CustomerServiceService {
       })
       statusEventId = event?.id
 
+      if (originalNumber) {
+        await tx.case_event.create({
+          data: {
+            case_id: id,
+            event_type: 'marked_duplicate',
+            actor_type: 'staff',
+            actor_staff_id: staffId,
+            to_value: originalNumber,
+            note: `Duplicate of ${originalNumber}`,
+            // The other case can be another customer's, so its number is for staff only.
+            is_internal: true,
+            occurred_at: now,
+          },
+        })
+      }
+
       if (this.audit) {
         const actor = await this.audit.resolveActor(userId)
         await this.audit.write(
@@ -848,7 +877,9 @@ export class CustomerServiceService {
             action: 'update',
             entityType: 'complaint_case',
             entityId: id,
-            summary: `Updated case ${current.case_number} status from ${from} to ${status}`,
+            summary:
+              `Updated case ${current.case_number} status from ${from} to ${status}` +
+              (originalNumber ? ` as a duplicate of ${originalNumber}` : ''),
           },
           tx,
         )
@@ -1491,6 +1522,23 @@ export class CustomerServiceService {
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────
+
+  /**
+   * The case number of the case `id` repeats. A duplicate must point at an original: not at itself, not at another
+   * duplicate, and a case that others already repeat cannot become one, so there are never chains or loops.
+   */
+  private async originalCaseNumber(id: string, originalId: string): Promise<string> {
+    if (originalId === id) throw new BadRequestException('DUPLICATE_OF_ITSELF')
+    const original = await this.db.complaint_case.findUnique({
+      where: { id: originalId },
+      select: { case_number: true, duplicate_of_case_id: true },
+    })
+    if (!original) throw new NotFoundException('DUPLICATE_TARGET_NOT_FOUND')
+    if (original.duplicate_of_case_id) throw new ConflictException('DUPLICATE_OF_DUPLICATE')
+    const repeats = await this.db.complaint_case.count({ where: { duplicate_of_case_id: id } })
+    if (repeats > 0) throw new ConflictException('CASE_HAS_DUPLICATES')
+    return original.case_number
+  }
 
   private async staffDetail(id: string): Promise<ComplaintView> {
     const row = await this.db.complaint_case.findUnique({ where: { id }, include: CASE_DETAIL_INCLUDE })

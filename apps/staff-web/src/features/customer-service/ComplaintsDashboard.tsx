@@ -16,6 +16,7 @@ import { formatDateTime } from './format'
 import { STATUS_LABEL, humanize, type CaseStatus, type Complaint, type ComplaintType, type StaffComplaintCounts } from './types'
 
 const REFRESH_MS = 10_000
+const DUPLICATE = 'Duplicate case'
 const SEARCH_DEBOUNCE_MS = 300
 
 const TYPE_CHIPS = [
@@ -40,6 +41,9 @@ const ACTION_ERRORS: Record<string, string> = {
   COMPENSATION_NOT_PENDING: 'This compensation is no longer waiting for payment.',
   PAYMENT_RETRY_FAILED: 'The payments team could not take the compensation yet. Try again later.',
   PAYMENTS_UNAVAILABLE: 'Payments are not available right now. Try again later.',
+  DUPLICATE_TARGET_NOT_FOUND: 'The original case could not be found.',
+  DUPLICATE_OF_DUPLICATE: 'That case is itself a duplicate. Pick the original case.',
+  CASE_HAS_DUPLICATES: 'Other cases are duplicates of this one, so it cannot be marked as a duplicate.',
 }
 
 function actionErrorText(message: string): string {
@@ -157,6 +161,7 @@ export function ComplaintsDashboard() {
   // Detail panel form state
   const [ownerDraft, setOwnerDraft] = useState<string>('')
   const [resolutionDraft, setResolutionDraft] = useState<string>('Not a duplicate')
+  const [originalDraft, setOriginalDraft] = useState<string>('')
   const [noteDraft, setNoteDraft] = useState<string>('')
   const [compTypeDraft, setCompTypeDraft] = useState<'voucher' | 'refund'>('voucher')
   const [compAmountDraft, setCompAmountDraft] = useState<string>('1,000')
@@ -242,6 +247,7 @@ export function ComplaintsDashboard() {
     if (!selected) return
     setOwnerDraft(selected.ownerStaffId ?? '')
     setResolutionDraft('Not a duplicate')
+    setOriginalDraft('')
     setNoteDraft('')
     // A decided case shows its decision instead of the form, so the form always starts empty.
     setCompTypeDraft('voucher')
@@ -276,7 +282,8 @@ export function ComplaintsDashboard() {
 
   async function handleResolve() {
     if (!selected || !selected.ownerName) return
-    await runAction(() => api.setStatus(selected.id, 'resolved', resolutionDraft))
+    const originalId = resolutionDraft === DUPLICATE ? originalDraft : undefined
+    await runAction(() => api.setStatus(selected.id, 'resolved', resolutionDraft, originalId))
   }
 
   async function handleAddNote() {
@@ -317,6 +324,9 @@ export function ComplaintsDashboard() {
   // A resolved or closed case keeps its owner (the backend refuses INVALID_STATUS).
   const canReassign = Boolean(selected && (selected.status === 'with_supervisor' || selected.status === 'assigned'))
   const loading = complaints === null && !loadError
+  // A duplicate points at an original, so cases that are duplicates themselves are not offered.
+  const originals = all.filter((c) => c.id !== selected?.id && !c.duplicateOfCaseNumber)
+  const needsOriginal = resolutionDraft === DUPLICATE && !originalDraft
 
   return (
     <PageFrame
@@ -497,6 +507,7 @@ export function ComplaintsDashboard() {
                   <Fact label="Issue">{selected.issue ? humanize(selected.issue) : '—'}</Fact>
                 </>
               )}
+              {selected.duplicateOfCaseNumber && <Fact label="Duplicate of">{selected.duplicateOfCaseNumber}</Fact>}
             </dl>
 
             <blockquote className="m-0 rounded-lg bg-page px-3 py-2.5 text-sm leading-relaxed text-foreground">
@@ -553,7 +564,7 @@ export function ComplaintsDashboard() {
                     className="h-9 min-w-48 flex-1"
                   >
                     <option value="Not a duplicate">Not a duplicate</option>
-                    <option value="Duplicate case">Duplicate case</option>
+                    <option value={DUPLICATE}>{DUPLICATE}</option>
                     <option value="Customer withdrew">Customer withdrew</option>
                   </NativeSelect>
                   {canWorkCase && (
@@ -561,13 +572,28 @@ export function ComplaintsDashboard() {
                       type="button"
                       variant="outline"
                       className="shrink-0"
-                      disabled={busy || selected.status !== 'assigned'}
+                      disabled={busy || selected.status !== 'assigned' || needsOriginal}
                       onClick={() => void handleResolve()}
                     >
                       Resolve
                     </Button>
                   )}
                 </div>
+                {resolutionDraft === DUPLICATE && selected.status === 'assigned' && (
+                  <NativeSelect
+                    aria-label="Original case"
+                    value={originalDraft}
+                    onChange={(e) => setOriginalDraft(e.target.value)}
+                    className="h-9 w-full"
+                  >
+                    <option value="">Pick the case this one repeats</option>
+                    {originals.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.caseNumber} · {c.passengerName} · {c.summary ?? c.description}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                )}
                 {!selected.ownerName ? (
                   <span className="text-xs text-muted-foreground">Assign an owner first. A case with no owner can’t be resolved.</span>
                 ) : (

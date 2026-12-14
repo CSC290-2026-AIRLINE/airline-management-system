@@ -108,7 +108,14 @@ describe('CustomerServiceService', () => {
     customer: { findFirst: jest.fn() },
     staff: { findFirst: jest.fn(), findMany: jest.fn() },
     $queryRaw: jest.fn(),
-    complaint_case: { findFirst: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), groupBy: jest.fn() },
+    complaint_case: {
+      findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      findMany: jest.fn(),
+      update: jest.fn(),
+      groupBy: jest.fn(),
+      count: jest.fn(),
+    },
     case_event: { create: jest.fn() },
     booking_segment: { findFirst: jest.fn() },
     lost_bag_report: { findUnique: jest.fn() },
@@ -361,7 +368,13 @@ describe('CustomerServiceService', () => {
       await service.reopenForCustomer(USER_ID, 'CS-2026-000001')
       expect(tx.complaint_case.updateMany).toHaveBeenCalledWith({
         where: { id: CASE_ID, status: 'closed' },
-        data: expect.objectContaining({ status: 'with_supervisor', owner_staff_id: null, resolved_at: null, closed_at: null }),
+        data: expect.objectContaining({
+          status: 'with_supervisor',
+          owner_staff_id: null,
+          resolved_at: null,
+          closed_at: null,
+          duplicate_of_case_id: null,
+        }),
       })
       expect(tx.case_event.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ event_type: 'reopened', actor_type: 'complainant' }),
@@ -480,6 +493,50 @@ describe('CustomerServiceService', () => {
       givenCase('assigned', STAFF_ID)
       tx.complaint_case.updateMany.mockResolvedValue({ count: 0 })
       await expect(service.setStatus(USER_ID, CASE_ID, 'resolved')).rejects.toThrow(ConflictException)
+    })
+  })
+
+  describe('marking a duplicate', () => {
+    const ORIGINAL_ID = '88888888-8888-8888-8888-888888888888'
+    const assigned = { status: 'assigned', owner_staff_id: STAFF_ID, case_number: 'CS-2026-000001' }
+    const original = { case_number: 'CS-2026-000009', duplicate_of_case_id: null }
+    const resolveAsDuplicate = (originalId = ORIGINAL_ID) => service.setStatus(USER_ID, CASE_ID, 'resolved', 'Duplicate case', originalId)
+
+    beforeEach(() => {
+      tx.complaint_case.updateMany.mockResolvedValue({ count: 1 })
+      db.complaint_case.count.mockResolvedValue(0)
+      db.complaint_case.findUnique.mockResolvedValueOnce(assigned)
+    })
+
+    it('resolves the case, points it at the original and keeps that case number from the customer', async () => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(original).mockResolvedValue(caseRow({ status: 'resolved' }))
+
+      await resolveAsDuplicate()
+
+      expect(tx.complaint_case.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: 'resolved', duplicate_of_case_id: ORIGINAL_ID }) }),
+      )
+      expect(tx.case_event.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ event_type: 'marked_duplicate', to_value: 'CS-2026-000009', is_internal: true }),
+      })
+    })
+
+    it.each([
+      ['itself', CASE_ID, original, 0, 'DUPLICATE_OF_ITSELF'],
+      ['a case that does not exist', ORIGINAL_ID, null, 0, 'DUPLICATE_TARGET_NOT_FOUND'],
+      ['another duplicate', ORIGINAL_ID, { ...original, duplicate_of_case_id: 'x' }, 0, 'DUPLICATE_OF_DUPLICATE'],
+      ['a case while others repeat this one', ORIGINAL_ID, original, 1, 'CASE_HAS_DUPLICATES'],
+    ])('refuses to mark it a duplicate of %s, and writes nothing', async (_name, originalId, found, repeats, code) => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(found)
+      db.complaint_case.count.mockResolvedValue(repeats)
+
+      await expect(resolveAsDuplicate(originalId)).rejects.toThrow(code)
+      expect(db.$transaction).not.toHaveBeenCalled()
+    })
+
+    it('only takes an original when resolving', async () => {
+      db.complaint_case.findUnique.mockReset().mockResolvedValue({ ...assigned, status: 'resolved' })
+      await expect(service.setStatus(USER_ID, CASE_ID, 'closed', undefined, ORIGINAL_ID)).rejects.toThrow('DUPLICATE_ONLY_ON_RESOLVE')
     })
   })
 

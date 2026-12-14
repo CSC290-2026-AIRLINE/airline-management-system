@@ -19,6 +19,11 @@ export class UpdateCaseStatusDto {
   @IsString()
   @MaxLength(500)
   resolutionNote?: string
+
+  /** With `resolved`: the case this one repeats. The charts then leave this case out. */
+  @IsOptional()
+  @IsUUID()
+  duplicateOfCaseId?: string
 }
 
 export class AddCaseNoteDto {

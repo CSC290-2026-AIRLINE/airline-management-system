@@ -39,8 +39,8 @@ export function useComplaintsApi() {
     getStaffMembers: () => request<{ id: string; name: string; roleCode: string }[]>('/staff-members'),
     assignOwner: (id: string, staffId: string) =>
       request<Complaint>(`/${id}/assign`, { method: 'PATCH', body: JSON.stringify({ staffId }) }),
-    setStatus: (id: string, status: CaseStatus, resolutionNote?: string) =>
-      request<Complaint>(`/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, resolutionNote }) }),
+    setStatus: (id: string, status: CaseStatus, resolutionNote?: string, duplicateOfCaseId?: string) =>
+      request<Complaint>(`/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status, resolutionNote, duplicateOfCaseId }) }),
     addNote: (id: string, note: string) => request<Complaint>(`/${id}/notes`, { method: 'POST', body: JSON.stringify({ note }) }),
     sendCompensation: (id: string, comp: { type: 'voucher' | 'refund'; amount: number; reason: string }) =>
       request<Complaint>(`/${id}/compensation`, { method: 'POST', body: JSON.stringify(comp) }),

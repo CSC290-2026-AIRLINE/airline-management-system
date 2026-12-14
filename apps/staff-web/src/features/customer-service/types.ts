@@ -59,6 +59,8 @@ export interface Complaint {
   mealDetail?: string | null
   openedLabel?: string
   compensation?: CompensationDecision | null
+  /** The case this one is a duplicate of. */
+  duplicateOfCaseNumber?: string | null
   /** Only on the single-case response. */
   events?: CaseEvent[]
 }

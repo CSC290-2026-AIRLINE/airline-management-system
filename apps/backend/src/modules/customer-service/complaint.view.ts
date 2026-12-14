@@ -42,6 +42,8 @@ export const CASE_INCLUDE = {
   case_compensation: {
     orderBy: { decided_at: 'desc' },
   },
+  // The case this one is a duplicate of.
+  complaint_case: { select: { case_number: true } },
   case_event: {
     orderBy: { occurred_at: 'asc' },
     include: { staff: NAME },
@@ -111,6 +113,8 @@ export interface ComplaintView {
   mealDetail?: string | null
   openedLabel?: string
   compensation?: CompensationDecisionView | null
+  /** The case this one is a duplicate of. Staff only. */
+  duplicateOfCaseNumber?: string | null
   events?: CaseEventView[]
 }
 
@@ -174,6 +178,9 @@ function mapEventView(e: CaseRow['case_event'][number], audience: 'staff' | 'cus
   } else if (e.event_type === 'status_changed') {
     actorLabel = staffFullName ?? 'Staff'
     title = e.to_value === 'resolved' ? `Resolved (${e.note || 'Not a duplicate'})` : `Status changed to ${e.to_value}`
+  } else if (e.event_type === 'marked_duplicate') {
+    actorLabel = staffFullName ?? 'Staff'
+    title = e.note ?? 'Marked as a duplicate'
   } else if (e.event_type === 'note_added') {
     actorLabel = `${staffFullName ?? 'Staff'} · Internal note`
     title = e.note ?? 'Internal note added'
@@ -272,6 +279,7 @@ export function toComplaintView(row: CaseRow, now: Date): ComplaintView {
     mealDetail,
     openedLabel,
     compensation,
+    duplicateOfCaseNumber: row.complaint_case?.case_number ?? null,
     events,
   }
 }
@@ -291,5 +299,5 @@ export function toComplaintDetail(row: CaseRow, audience: 'staff' | 'customer', 
 /** The customer's copy of a case: no staff name or staff id, and no internal payment failure reason. */
 function withoutStaff(view: ComplaintView): ComplaintView {
   const compensation = view.compensation ? { ...view.compensation, failureReason: null } : view.compensation
-  return { ...view, ownerName: null, ownerStaffId: undefined, compensation }
+  return { ...view, ownerName: null, ownerStaffId: undefined, duplicateOfCaseNumber: undefined, compensation }
 }
