@@ -213,15 +213,9 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
         setError('Your booking was held. Use the reference below to continue.')
       }
     } catch (cause) {
-      const changed = cause instanceof ApiError && cause.code === 'PRICE_CHANGED' ? priceChangedDetails(cause.details) : null
-      if (changed?.newMiles !== undefined && changed.newMiles !== changed.previousMiles) {
-        // The award price changed: no miles were spent and nothing is held. The member checks the new price on the search.
-        setPriceChange(null)
-        setError(
-          `The miles price has changed from ${(changed.previousMiles ?? 0).toLocaleString('en-US')} to ${changed.newMiles.toLocaleString('en-US')} miles. No miles were spent and no seats have been held. Return to flights to check the latest price.`,
-        )
-      } else if (cause instanceof ApiError && cause.code === 'PRICE_CHANGED') {
-        setPriceChange(changed)
+      if (cause instanceof ApiError && cause.code === 'PRICE_CHANGED') {
+        // For a miles booking the details also carry the new miles; nothing was spent and nothing is held.
+        setPriceChange(priceChangedDetails(cause.details))
         setError('The price has changed. Return to flights to check the latest price. No seats have been held.')
       } else if (cause instanceof ApiError && cause.code === 'SEAT_UNAVAILABLE') {
         setSeatConflict(true)
@@ -320,8 +314,13 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
             },
             onContinue: () => {
               if (inFlight.current || !pendingRequest.current) return
-              const request = { ...pendingRequest.current, expectedTotal: priceChange.newTotal }
-              setItinerary({ ...itinerary, expectedTotal: priceChange.newTotal })
+              const newMiles = priceChange.newMiles
+              const request = {
+                ...pendingRequest.current,
+                expectedTotal: priceChange.newTotal,
+                ...(newMiles !== undefined ? { expectedMiles: newMiles } : {}),
+              }
+              setItinerary({ ...itinerary, expectedTotal: priceChange.newTotal, ...(newMiles !== undefined ? { miles: newMiles } : {}) })
               setPriceChange(null)
               void createHold(choices, request)
             },

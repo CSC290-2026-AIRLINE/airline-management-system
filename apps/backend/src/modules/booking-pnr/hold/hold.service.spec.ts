@@ -56,7 +56,7 @@ function fixture() {
     ),
   }
   const seats = { holdForBooking: jest.fn(() => Promise.resolve()) }
-  const loyalty = { redeem: jest.fn(() => Promise.resolve(12000)) }
+  const loyalty = { redeem: jest.fn(() => Promise.resolve(12000)), milesCost: jest.fn(() => Promise.resolve(12000 as number | null)) }
   const requests = { createForHold: jest.fn(() => Promise.resolve()) }
   const layouts = {
     getSeatMap: jest.fn(() =>
@@ -219,6 +219,16 @@ describe('HoldService', () => {
     const { service, loyalty } = fixture()
     loyalty.redeem.mockRejectedValueOnce(new Error('not enough miles'))
     await expect(service.createForUser('user', 'miles-key', miles)).rejects.toThrow('not enough miles')
+  })
+
+  it('reports a raised miles price before spending any miles', async () => {
+    const { service, loyalty } = fixture()
+    loyalty.milesCost.mockResolvedValueOnce(15000)
+    await expect(service.createForUser('user', 'miles-key', miles)).rejects.toMatchObject({
+      code: 'PRICE_CHANGED',
+      details: { previousMiles: 12000, newMiles: 15000 },
+    })
+    expect(loyalty.redeem).not.toHaveBeenCalled()
   })
 
   it('fails with PRICE_CHANGED and rolls back when the miles spent differ from the miles shown', async () => {

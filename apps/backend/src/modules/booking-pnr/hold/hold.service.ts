@@ -267,17 +267,20 @@ export class HoldService {
     await tx.booking_coupon.createMany({ data: coupons })
     // The miles are spent with the hold; too few miles or award seats rolls the whole booking back.
     if (award) {
-      const milesSpent = await this.loyalty.redeem(tx, booking.id)
-      // The member must not spend more (or fewer) miles than the search showed. Throwing here rolls the redemption back.
-      if (milesSpent !== request.expectedMiles) {
-        throw new BookingError('PRICE_CHANGED', 'The miles price has changed', 409, {
+      const milesChanged = (newMiles: number) =>
+        new BookingError('PRICE_CHANGED', 'The miles price has changed', 409, {
           previousTotal: request.expectedTotal,
           newTotal: total,
           currency,
           previousMiles: request.expectedMiles,
-          newMiles: milesSpent,
+          newMiles,
         })
-      }
+      // Price the miles before spending them, so a raised price is reported as a price change, not as too few miles.
+      const quoted = await this.loyalty.milesCost(tx, booking.id)
+      if (quoted !== null && quoted !== request.expectedMiles) throw milesChanged(quoted)
+      const milesSpent = await this.loyalty.redeem(tx, booking.id)
+      // The price can still move between the two reads. Throwing here rolls the redemption and the hold back.
+      if (milesSpent !== request.expectedMiles) throw milesChanged(milesSpent)
     }
     // Assistance is created before seats so C can enforce exit-row restrictions against it.
     await this.requests.createForHold(

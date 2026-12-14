@@ -43,6 +43,9 @@ export interface PriceChangedDialogProps {
   previousTotal: number
   newTotal: number
   currency: string
+  // Miles bookings only, when the award price changed.
+  previousMiles?: number
+  newMiles?: number
   onContinue: () => void
   onCancel: () => void
 }

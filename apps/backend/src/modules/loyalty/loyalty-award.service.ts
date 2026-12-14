@@ -376,6 +376,37 @@ export class LoyaltyAwardService {
    * balance is checked here and again by `miles_balance >= 0` under the member's row lock, so two bookings by one member
    * queue and the second is refused if the balance is short.
    */
+  /**
+   * The miles a miles booking will cost at today's `miles_cost`, without spending anything: one cabin price per seated
+   * passenger on each live award coupon. Null when a cabin has no release, so `redeem` gives its own refusal.
+   */
+  async milesCost(tx: Tx, bookingId: string): Promise<number | null> {
+    const coupons = await tx.booking_coupon.findMany({
+      where: { booking_id: bookingId, status: { in: ['held', 'confirmed'] }, booking_segment: { fare_class_id: null } },
+      select: { flight_id: true, booking_segment: { select: { cabin: true } }, booking_passenger: { select: { lap_of_id: true } } },
+    })
+    const seated = new Map<string, number>()
+    for (const c of coupons) {
+      if (c.booking_passenger.lap_of_id !== null) continue
+      const key = `${c.flight_id}|${c.booking_segment.cabin}`
+      seated.set(key, (seated.get(key) ?? 0) + 1)
+    }
+    if (seated.size === 0) return 0
+    const keys = [...seated.keys()].map((key) => key.split('|'))
+    const releases = await tx.loyalty_award_release.findMany({
+      where: { OR: keys.map(([flightId, cabin]) => ({ flight_id: flightId, cabin })) },
+      select: { flight_id: true, cabin: true, miles_cost: true },
+    })
+    const costByKey = new Map(releases.map((r) => [`${r.flight_id}|${r.cabin}`, r.miles_cost]))
+    let total = 0
+    for (const [key, count] of seated) {
+      const cost = costByKey.get(key)
+      if (cost === undefined) return null
+      total += count * cost
+    }
+    return total
+  }
+
   async redeem(tx: Tx, bookingId: string, opts: { seatsAlreadyHeld?: boolean } = {}): Promise<RedeemResultDto> {
     const now = this.clock.now()
     const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { customer_id: true, payment_type: true } })
