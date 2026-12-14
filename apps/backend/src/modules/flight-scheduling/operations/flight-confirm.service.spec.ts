@@ -93,7 +93,8 @@ describe('FlightConfirmService.confirm', () => {
       { congestion: true },
     )
     expect(approvals.consume).toHaveBeenCalledWith(tx, expect.objectContaining({ approvalId: APPROVAL, purpose: 'new_flight' }))
-    expect(requests.consume).toHaveBeenCalledWith({ id: 'f-new' }, STAFF, expect.any(Date), tx)
+    // closed_at comes from the flight clock, not the machine clock.
+    expect(requests.consume).toHaveBeenCalledWith({ id: 'f-new' }, STAFF, new Date('2026-01-01T00:00:00Z'), tx)
     expect(tx.flight.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ status: 'scheduled', aircraft_id: AIRCRAFT, dep_at: input().scheduled_dep_at, pattern_id: null }),
     })
