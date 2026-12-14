@@ -21,18 +21,11 @@ export async function exportPdf(): Promise<void> {
     const imageWidth = pdf.internal.pageSize.getWidth() - MARGIN_PT * 2
     const pointsPerPixel = imageWidth / canvas.width
     const sliceHeight = Math.floor((pdf.internal.pageSize.getHeight() - MARGIN_PT * 2) / pointsPerPixel)
-    // Cut just above a card, table row or list row, so none is sliced through. A last page of only a few pixels is folded into the previous one.
-    const scale = canvas.width / report.getBoundingClientRect().width
-    const origin = report.getBoundingClientRect().top
-    const starts = [...report.querySelectorAll('[data-slot=card], tbody tr, ol > li')].map((card) =>
-      Math.round((card.getBoundingClientRect().top - origin) * scale),
-    )
     let top = 0
     for (let page = 0; top < canvas.height; page += 1) {
       const limit = top + sliceHeight
       const spill = (MARGIN_PT * 0.9) / pointsPerPixel
-      const fits = starts.filter((y) => y > top + sliceHeight * 0.4 && y <= limit)
-      const cut = limit + spill >= canvas.height ? canvas.height : fits.length > 0 ? Math.max(...fits) : limit
+      const cut = limit + spill >= canvas.height ? canvas.height : blankLineAbove(canvas, top + sliceHeight * 0.4, limit)
       const slice = document.createElement('canvas')
       slice.width = canvas.width
       slice.height = cut - top
@@ -46,4 +39,24 @@ export async function exportPdf(): Promise<void> {
     document.documentElement.classList.remove('pdf-capture')
     window.dispatchEvent(new Event('afterprint'))
   }
+}
+
+/**
+ * The lowest pixel row between `from` and `to` with no text, bar or chart mark on it (card borders and the light row lines do not count), so a page can end there without slicing through
+ * text or a bar. A row of the table is cut in its padding; with nothing blank in range the page ends at `to`.
+ */
+function blankLineAbove(canvas: HTMLCanvasElement, from: number, to: number): number {
+  const context = canvas.getContext('2d')
+  if (!context) return to
+  const top = Math.floor(from)
+  const { data, width } = context.getImageData(0, top, canvas.width, Math.ceil(to) - top)
+  for (let y = Math.ceil(to) - top - 1; y >= 0; y -= 1) {
+    let blank = true
+    for (let x = 0; x < width && blank; x += 2) {
+      const i = (y * width + x) * 4
+      if (data[i] < 215 || data[i + 1] < 215 || data[i + 2] < 215) blank = false
+    }
+    if (blank) return top + y
+  }
+  return to
 }
