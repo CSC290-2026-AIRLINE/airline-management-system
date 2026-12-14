@@ -28,6 +28,11 @@ export const NOTIFICATION_PLACEHOLDERS: Record<string, readonly string[]> = {
   // Feature 7
   security_alert: ['passenger_name', 'flight_number', 'service_date', 'reference'],
   security_alert_withdrawn: ['passenger_name', 'flight_number', 'service_date', 'reference'],
+  // Feature 8: emails to crew about their published roster, not to customers
+  roster_published: ['passenger_name', 'pairing_code', 'role', 'flights'],
+  crew_duty_added: ['passenger_name', 'pairing_code', 'role', 'flights'],
+  crew_duty_removed: ['passenger_name', 'pairing_code', 'role', 'flights'],
+  crew_pairing_cancelled: ['passenger_name', 'pairing_code', 'role', 'flights'],
   // Feature 10
   bag_case_updated: ['passenger_name', 'case_number', 'status'],
   bag_delivery_updated: ['passenger_name', 'case_number', 'delivery_status'],

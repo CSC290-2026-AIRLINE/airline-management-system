@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { Prisma } from '@backend/db/generated/prisma/client'
 import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
@@ -8,6 +8,7 @@ import { RosteringErrorCode, rosteringError } from '@backend/modules/crew-roster
 import { buildChains } from './chain-builder'
 import { isRestBetween, localDay, shortName } from '@backend/modules/crew-rostering/crew-format'
 import { lockDraftRun } from '@backend/modules/crew-rostering/run-lock'
+import { CrewNotifier, type CrewNotice } from '@backend/modules/crew-rostering/crew-notify/crew-notifier'
 
 /**
  * Feature 8 · Step 2 — build pairings.
@@ -301,6 +302,8 @@ export class BuildPairingService {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    /** Emails the crew of a published roster when a cancelled flight takes them off work (Feature 13); absent in unit tests. */
+    @Optional() private readonly crewNotifier?: CrewNotifier,
   ) {}
 
   /** Bases pairings can be built at. Every active airport. */
@@ -646,9 +649,11 @@ export class BuildPairingService {
     if (!found) return null
     const context = await this.loadContext(found.base_airport)
 
-    return this.db.$transaction(async (tx) => {
+    const done = await this.db.$transaction(async (tx): Promise<{ outcome: CancelledLegOutcome; notices: CrewNotice[] } | null> => {
       const link = await tx.roster_run_pairing.findUnique({ where: { pairing_id: pairingId }, select: { roster_run_id: true } })
-      if (link) await tx.$queryRaw`SELECT id FROM roster_run WHERE id = ${link.roster_run_id}::uuid FOR UPDATE`
+      const [run] = link
+        ? await tx.$queryRaw<{ status: string }[]>`SELECT status FROM roster_run WHERE id = ${link.roster_run_id}::uuid FOR UPDATE`
+        : []
       const row = await tx.pairing.findUnique({
         where: { id: pairingId },
         select: {
@@ -675,6 +680,13 @@ export class BuildPairingService {
 
       const cancelledNumbers = cancelled.map((leg) => leg.flight.flight_number)
       const restNumbers = rest.map((leg) => leg.flight.flight_number)
+      // Crew of a published roster were told about these legs, so they hear they are off them. Read before the rows go.
+      const notices =
+        run?.status === 'published' && this.crewNotifier
+          ? result === 'pairing-removed'
+            ? await this.crewNotifier.collect(tx, 'crew_pairing_cancelled', { pairing_id: pairingId })
+            : await this.crewNotifier.collect(tx, 'crew_duty_removed', { pairing_leg_id: { in: cancelled.map((leg) => leg.id) } })
+          : []
       if (result === 'pairing-removed') {
         await this.withdrawFromRun(tx, pairingId)
         await tx.pairing.delete({ where: { id: pairingId } })
@@ -709,13 +721,19 @@ export class BuildPairingService {
       )
 
       return {
-        pairingCode: row.code,
-        rosterRunId: link?.roster_run_id ?? null,
-        result,
-        cancelledFlightNumbers: cancelledNumbers,
-        releasedFlightNumbers: result === 'pairing-removed' ? restNumbers : [],
+        outcome: {
+          pairingCode: row.code,
+          rosterRunId: link?.roster_run_id ?? null,
+          result,
+          cancelledFlightNumbers: cancelledNumbers,
+          releasedFlightNumbers: result === 'pairing-removed' ? restNumbers : [],
+        },
+        notices,
       }
     })
+    if (!done) return null
+    this.crewNotifier?.send(done.notices)
+    return done.outcome
   }
 
   private async discardDrafts(params: BuildParams): Promise<{ deleted: number; kept: number }> {

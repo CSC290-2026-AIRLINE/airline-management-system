@@ -4,6 +4,7 @@ import type { AdminConsoleService } from '@backend/modules/admin-console/admin-c
 import type { AuditService } from '@backend/modules/admin-console/audit/audit.service'
 import type { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type { AssignCrewService } from '@backend/modules/crew-rostering/assign-crew/assign-crew.service'
+import type { CrewNotifier } from '@backend/modules/crew-rostering/crew-notify/crew-notifier'
 import { Prisma } from '@backend/db/generated/prisma/client'
 import { FixPublishService, groupSeatBreaks, inFlightOrder } from './fix-publish.service'
 
@@ -26,9 +27,25 @@ function fakeAudit() {
   }
 }
 
+/** Stands in for the crew emails: `collect` answers one notice named after its type, and `send` is only recorded. */
+function fakeNotifier() {
+  return {
+    collect: jest.fn((_client: unknown, type: string) => Promise.resolve([{ type, sourceEventId: `${type}:row` }])),
+    send: jest.fn(),
+  }
+}
+
 /** Just enough of `DbService` for `publish`, with the order of lock, re-check and writes recorded. */
 function setupPublish(
-  options: { locked?: { status: string }; open?: number; pairings?: number; flipped?: number; inRun?: string[]; crewed?: string[] } = {},
+  options: {
+    locked?: { status: string }
+    open?: number
+    pairings?: number
+    flipped?: number
+    inRun?: string[]
+    crewed?: string[]
+    notifier?: ReturnType<typeof fakeNotifier>
+  } = {},
 ) {
   const { locked = { status: 'draft' }, open = 0, pairings = 3, flipped = 1, inRun = ['p-1', 'p-2', 'p-3'], crewed = inRun } = options
   const calls: string[] = []
@@ -69,6 +86,7 @@ function setupPublish(
     audit as unknown as AuditService,
     fakeClock() as unknown as SimulationClock,
     noAuditLog as unknown as AdminConsoleService,
+    options.notifier as unknown as CrewNotifier,
   )
   jest
     .spyOn(service as unknown as { buildState: () => Promise<unknown> }, 'buildState')
@@ -83,7 +101,13 @@ function setupPublish(
 function swapSetup(
   world: unknown,
   plan: unknown,
-  options: { resolvedUnderLock?: boolean; named?: Record<string, unknown>; openSibling?: Record<string, unknown> } = {},
+  options: {
+    resolvedUnderLock?: boolean
+    named?: Record<string, unknown>
+    openSibling?: Record<string, unknown>
+    runStatus?: string
+    notifier?: ReturnType<typeof fakeNotifier>
+  } = {},
 ) {
   const named = {
     id: 'brk-1',
@@ -99,7 +123,7 @@ function swapSetup(
   }
   const closedUnderLock = { ...named, resolved_at: options.resolvedUnderLock ? new Date() : named.resolved_at }
   const tx = {
-    $queryRaw: jest.fn().mockResolvedValue([]),
+    $queryRaw: jest.fn().mockResolvedValue([{ status: options.runStatus ?? 'draft' }]),
     rule_break: {
       findUnique: jest.fn().mockResolvedValue(closedUnderLock),
       findFirst: jest.fn().mockResolvedValue(options.resolvedUnderLock ? null : (options.openSibling ?? null)),
@@ -117,6 +141,7 @@ function swapSetup(
     audit as unknown as AuditService,
     fakeClock() as unknown as SimulationClock,
     noAuditLog as unknown as AdminConsoleService,
+    options.notifier as unknown as CrewNotifier,
   )
   const internals = service as unknown as Record<'readBreak' | 'loadWorld' | 'planFor' | 'candidateFor', unknown>
   jest.spyOn(internals as { readBreak: () => Promise<unknown> }, 'readBreak').mockResolvedValue(named)
@@ -189,6 +214,26 @@ describe('FixPublishService.publish', () => {
 
     await expect(service.publish(RUN, 'user-1')).rejects.toThrow('already published')
     expect(audit.write).not.toHaveBeenCalled()
+  })
+
+  it('emails the crew of the published batch once it commits, read after the uncrewed pairings moved out', async () => {
+    const notifier = fakeNotifier()
+    const { service, tx } = setupPublish({ inRun: ['p-1', 'p-2', 'p-3'], crewed: ['p-1'], notifier })
+
+    await service.publish(RUN, 'user-1')
+
+    expect(notifier.collect).toHaveBeenCalledTimes(1)
+    expect(notifier.collect).toHaveBeenCalledWith(tx, 'roster_published', { roster_run_pairing: { roster_run_id: RUN } })
+    expect(notifier.collect.mock.invocationCallOrder[0]).toBeGreaterThan(tx.roster_run_pairing.updateMany.mock.invocationCallOrder[0])
+    expect(notifier.send).toHaveBeenCalledWith([{ type: 'roster_published', sourceEventId: 'roster_published:row' }])
+  })
+
+  it('emails nobody when the publish is refused', async () => {
+    const notifier = fakeNotifier()
+    const { service } = setupPublish({ open: 1, notifier })
+
+    await expect(service.publish(RUN, 'user-1')).rejects.toThrow(ConflictException)
+    expect(notifier.send).not.toHaveBeenCalled()
   })
 })
 
@@ -409,6 +454,46 @@ describe('FixPublishService swap, who comes off', () => {
     })
   })
 
+  it('on a published roster, emails who came off (read before the unassignment) and who went on (read after the insert)', async () => {
+    const notifier = fakeNotifier()
+    const { service, tx } = swapSetup(world, nonSpeakerPlan, { runStatus: 'published', notifier })
+
+    await service.swap('brk-1', 'c-speaker', 'user-1')
+
+    expect(notifier.collect).toHaveBeenNthCalledWith(1, tx, 'crew_duty_removed', { id: { in: ['a-ann'] } })
+    expect(notifier.collect).toHaveBeenNthCalledWith(2, tx, 'crew_duty_added', { crew_id: 'c-speaker', pairing_leg_id: { in: ['leg-1'] } })
+    const [removed, added] = notifier.collect.mock.invocationCallOrder
+    expect(removed).toBeLessThan(tx.pairing_leg_assignment.updateMany.mock.invocationCallOrder[0])
+    expect(added).toBeGreaterThan(tx.pairing_leg_assignment.createMany.mock.invocationCallOrder[0])
+    expect(notifier.send).toHaveBeenCalledTimes(1)
+    expect(notifier.send).toHaveBeenCalledWith([
+      { type: 'crew_duty_removed', sourceEventId: 'crew_duty_removed:row' },
+      { type: 'crew_duty_added', sourceEventId: 'crew_duty_added:row' },
+    ])
+  })
+
+  it('emails nobody about a swap on a draft roster: its crew hear when it is published', async () => {
+    const notifier = fakeNotifier()
+    const { service } = swapSetup(world, nonSpeakerPlan, { runStatus: 'draft', notifier })
+
+    await service.swap('brk-1', 'c-speaker', 'user-1')
+
+    expect(notifier.collect).not.toHaveBeenCalled()
+    expect(notifier.send).toHaveBeenCalledWith([])
+  })
+
+  it('emails nobody when the swap rolls back', async () => {
+    const notifier = fakeNotifier()
+    const { service, tx } = swapSetup(world, nonSpeakerPlan, { runStatus: 'published', notifier })
+    const clash = Object.assign(new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: 'test' }), {
+      code: 'P2002',
+    })
+    tx.pairing_leg_assignment.createMany.mockRejectedValue(clash)
+
+    await expect(service.swap('brk-1', 'c-speaker', 'user-1')).rejects.toBeInstanceOf(ConflictException)
+    expect(notifier.send).not.toHaveBeenCalled()
+  })
+
   describe('two operators on one item', () => {
     /** A NO_LEGAL_CREW cabin seat on a leg that needs four cabin crew. */
     const addPlan = { mode: 'add', role: 'cabin_crew', scope: [{ ...leg, cabinCrewRequired: 4 }], languages: [] }
@@ -543,8 +628,11 @@ describe('FixPublishService.moveToNextRound', () => {
 describe('FixPublishService.raiseSickCall', () => {
   const NOW = new Date('2026-11-21T00:00:00Z')
 
-  function sickCallSetup(depAt: Date) {
-    const tx = { $queryRaw: jest.fn(), pairing_leg_assignment: { update: jest.fn() } }
+  function sickCallSetup(depAt: Date, options: { runStatus?: string; notifier?: ReturnType<typeof fakeNotifier> } = {}) {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ status: options.runStatus ?? 'draft' }]),
+      pairing_leg_assignment: { update: jest.fn() },
+    }
     const db = {
       pairing_leg_assignment: {
         findFirst: jest.fn().mockResolvedValue({
@@ -562,6 +650,7 @@ describe('FixPublishService.raiseSickCall', () => {
       fakeAudit() as unknown as AuditService,
       { now: () => NOW } as unknown as SimulationClock,
       noAuditLog as unknown as AdminConsoleService,
+      options.notifier as unknown as CrewNotifier,
     )
     jest.spyOn(service, 'check').mockResolvedValue({} as never)
     return { service, tx }
@@ -583,6 +672,26 @@ describe('FixPublishService.raiseSickCall', () => {
       where: { id: 'a-1' },
       data: expect.objectContaining({ reason: 'Sick' }),
     })
+  })
+
+  it('on a published roster, emails the person taken off, reading their row before it is unassigned', async () => {
+    const notifier = fakeNotifier()
+    const { service, tx } = sickCallSetup(new Date('2026-11-22T12:30:00Z'), { runStatus: 'published', notifier })
+
+    await service.raiseSickCall(RUN, input, 'user-1')
+
+    expect(notifier.collect).toHaveBeenCalledWith(tx, 'crew_duty_removed', { id: 'a-1' })
+    expect(notifier.collect.mock.invocationCallOrder[0]).toBeLessThan(tx.pairing_leg_assignment.update.mock.invocationCallOrder[0])
+    expect(notifier.send).toHaveBeenCalledWith([{ type: 'crew_duty_removed', sourceEventId: 'crew_duty_removed:row' }])
+  })
+
+  it('emails nobody about a sick call on a draft roster', async () => {
+    const notifier = fakeNotifier()
+    const { service } = sickCallSetup(new Date('2026-11-22T12:30:00Z'), { runStatus: 'draft', notifier })
+
+    await service.raiseSickCall(RUN, input, 'user-1')
+
+    expect(notifier.collect).not.toHaveBeenCalled()
   })
 })
 
