@@ -11,6 +11,8 @@ import { BiPageFrame } from '../components/BiPageFrame'
 import { BiSectionState } from '../components/BiSectionState'
 import { KpiCard } from '../components/KpiCard'
 import { BarPanelChart, LinePanelChart } from '../components/PanelCharts'
+import { BiPager } from '../components/BiPager'
+import { usePager } from '../hooks/usePager'
 import { RankBars } from '../components/RankBars'
 import { MarkForMaintenance } from '../components/MarkForMaintenance'
 import { useBiLoad } from '../hooks/useBiLoad'
@@ -222,6 +224,7 @@ export function NoShowsView() {
             />
           </section>
           <RankBars
+            itemName="routes"
             title="No-show rate by route"
             subtitle="Ranked"
             format={(v) => formatPercent(v)}
@@ -386,6 +389,9 @@ function daysInRange(start: string, end: string, from: string, to: string): numb
   return Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 86_400_000) + 1
 }
 
+/** Out-of-service periods on one page, so a long maintenance record does not stretch the page. */
+const DOWNTIME_PAGE_SIZE = 5
+
 export function AircraftUseView() {
   const api = useBiApi()
   const [filters, setFilters] = useState<FilterState>(defaultFilters)
@@ -399,6 +405,8 @@ export function AircraftUseView() {
   const lowUse = aircraft.filter((a) => a.hours_per_day !== null && a.hours_per_day < IDLE_HOURS_PER_DAY)
   const weeks = body?.weeks ?? []
   const tailOf = (id: string) => aircraft.find((a) => a.aircraft_id === id)
+  const downtime = body?.downtime ?? []
+  const downtimePager = usePager(downtime, DOWNTIME_PAGE_SIZE)
   const range = formatDateRange(filters.from, filters.to)
 
   return (
@@ -457,6 +465,7 @@ export function AircraftUseView() {
           <MarkForMaintenance aircraft={aircraft} />
           <div id={RANKED_ID} className="scroll-mt-4">
             <RankBars
+              itemName="aircraft"
               title="Hours flown per available day"
               subtitle="Ranked, lowest first. Click an aircraft for details."
               legend={[
@@ -499,7 +508,7 @@ export function AircraftUseView() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {(body?.downtime ?? []).map((d, i) => {
+                  {downtimePager.rows.map((d, i) => {
                     const a = tailOf(d.aircraft_id)
                     return (
                       <TableRow key={`${d.aircraft_id}-${d.start_date}-${i}`}>
@@ -522,6 +531,13 @@ export function AircraftUseView() {
                   })}
                 </TableBody>
               </Table>
+              <BiPager
+                page={downtimePager.page}
+                pageSize={DOWNTIME_PAGE_SIZE}
+                total={downtimePager.total}
+                onPage={downtimePager.setPage}
+                itemName="periods"
+              />
             </ChartFrame>
           </section>
         </>

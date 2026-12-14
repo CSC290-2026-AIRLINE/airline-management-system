@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@staff-web/components/ui/tooltip'
 import { BI_COLORS } from '../chart-colors'
 import { TOOLTIP } from '../lib-styles'
+import { BiPager } from './BiPager'
+import { usePager } from '../hooks/usePager'
 import { ChartFrame } from './InteractiveCharts'
 
 export interface RankRow {
@@ -17,7 +19,8 @@ export interface RankRow {
 
 /**
  * A ranked list of horizontal bars. Rows marked `alert` are red and the rest navy. Hovering a row shows its figures.
- * `legend` is optional and sits under the title, like the chart legends.
+ * `legend` is optional and sits under the title, like the chart legends. A long list is paged, `pageSize` rows at a
+ * time, so a big fleet or route network does not stretch the page. Rank numbers keep counting across pages.
  */
 export function RankBars({
   title,
@@ -25,25 +28,33 @@ export function RankBars({
   rows,
   format,
   legend,
+  pageSize = 10,
+  itemName = 'rows',
 }: {
   title: string
   subtitle?: string
   rows: RankRow[]
   format: (value: number) => string
   legend?: { label: string; color: string }[]
+  /** How many rows one page holds. */
+  pageSize?: number
+  /** What the rows are, for the pager ("1–10 of 40 aircraft"). */
+  itemName?: string
 }) {
+  const pager = usePager(rows, pageSize)
+  // The bars scale to the longest of all rows, so a bar keeps its length when the page turns.
   const max = Math.max(0, ...rows.map((r) => r.value ?? 0))
   return (
     <ChartFrame title={title} subtitle={subtitle} legend={legend}>
       <ol className="m-0 grid list-none gap-3 p-0">
-        {rows.map((row, i) => (
+        {pager.rows.map((row, i) => (
           <Tooltip key={row.key}>
             <TooltipTrigger asChild>
               <li
                 tabIndex={0}
                 className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-md text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:grid-cols-[1.5rem_10rem_minmax(0,1fr)_11rem]"
               >
-                <span className="text-muted-foreground">{i + 1}.</span>
+                <span className="text-muted-foreground">{pager.start + i + 1}.</span>
                 {/* One line per row: a long label (an aircraft type) is cut with an ellipsis; the tooltip shows it whole. */}
                 <span className="min-w-0 truncate">{row.label}</span>
                 <span
@@ -71,6 +82,7 @@ export function RankBars({
           </Tooltip>
         ))}
       </ol>
+      <BiPager page={pager.page} pageSize={pageSize} total={pager.total} onPage={pager.setPage} itemName={itemName} />
     </ChartFrame>
   )
 }

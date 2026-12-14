@@ -6,9 +6,12 @@ import { cn } from '@staff-web/lib/utils'
 import { CARD, EMPTY_TEXT } from '../lib-styles'
 import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
+import { BiPager } from './BiPager'
 import { filterQuery, useBiApi, type BiFilters } from '../api/bi'
 import { useBiLoad } from '../hooks/useBiLoad'
 import { formatCount } from '../lib-format'
+
+const PAGE_SIZE = 10
 
 /** Booking-date totals explain the sales chart independently of the flights' service dates. */
 export function BookingDrillPanel({
@@ -24,7 +27,10 @@ export function BookingDrillPanel({
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
   const api = useBiApi()
-  const rows = useBiLoad(`bookings|${filterQuery(filters)}`, () => api.getBookingsByRoute(filters))
+  const [page, setPage] = useState(0)
+  const rows = useBiLoad(`bookings|${filterQuery(filters)}|${page}`, () => api.getBookingsByRoute(filters, page, PAGE_SIZE))
+  // Kept up while the next page loads, so the table does not collapse to a skeleton between pages.
+  const body = rows.data ?? rows.previousData
   const [exportError, setExportError] = useState<string | null>(null)
   useEffect(() => {
     panelRef.current?.focus({ preventScroll: true })
@@ -45,7 +51,7 @@ export function BookingDrillPanel({
         <CardTitle className="text-base font-bold">{title}</CardTitle>
         <CardDescription className="text-xs">{description}</CardDescription>
         <CardAction className="flex gap-2 print:hidden">
-          <Button type="button" variant="outline" onClick={() => void exportBookings()} disabled={!rows.data}>
+          <Button type="button" variant="outline" onClick={() => void exportBookings()} disabled={!body}>
             Export CSV
           </Button>
           <Button type="button" variant="ghost" onClick={onClose}>
@@ -68,9 +74,9 @@ export function BookingDrillPanel({
               </Button>
             </AlertDescription>
           </Alert>
-        ) : rows.data === null ? (
+        ) : body === null ? (
           <Skeleton className="h-40 w-full" />
-        ) : rows.data.length === 0 ? (
+        ) : body.total === 0 ? (
           <p className={EMPTY_TEXT}>No bookings or cancellations for this route and dates.</p>
         ) : (
           <Table>
@@ -87,7 +93,7 @@ export function BookingDrillPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.data.map((row) => (
+              {body.rows.map((row) => (
                 <TableRow key={`${row.booking_date}|${row.origin}|${row.destination}`}>
                   <TableCell>{row.booking_date}</TableCell>
                   <TableCell>
@@ -100,6 +106,7 @@ export function BookingDrillPanel({
             </TableBody>
           </Table>
         )}
+        {body && <BiPager page={page} pageSize={PAGE_SIZE} total={body.total} onPage={setPage} itemName="rows" busy={rows.loading} />}
       </CardContent>
     </Card>
   )

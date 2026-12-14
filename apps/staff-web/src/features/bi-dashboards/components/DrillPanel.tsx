@@ -6,12 +6,13 @@ import { cn } from '@staff-web/lib/utils'
 import { CARD } from '../lib-styles'
 import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
-import { filterQuery, useBiApi, type BiFilters, type BiFlight } from '../api/bi'
+import { BiPager } from './BiPager'
+import { filterQuery, useBiApi, type BiFilters } from '../api/bi'
 import { useBiLoad } from '../hooks/useBiLoad'
 import { formatCount, formatMoney } from '../lib-format'
 
 /** Rows shown before "Show all", so a long list does not push the rest of the page down. */
-const PREVIEW_ROWS = 5
+const PAGE_SIZE = 10
 
 interface DrillPanelProps {
   title: string
@@ -21,8 +22,8 @@ interface DrillPanelProps {
 }
 
 /**
- * The flights behind one figure on the page: a period, a cabin or a delay cause. The longest delays come first, the list
- * starts with a few rows, and the same list exports as CSV.
+ * The flights behind one figure on the page: a period, a cabin or a delay cause. The longest delays come first. The list
+ * is read one page at a time from the server, and the whole list exports as CSV.
  */
 export function DrillPanel({ title, description, filters, onClose }: DrillPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null)
@@ -30,8 +31,8 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
     panelRef.current?.focus({ preventScroll: true })
   }, [])
   const api = useBiApi()
-  const flights = useBiLoad(`flights|${filterQuery(filters)}`, () => api.getFlights(filters))
-  const [showAll, setShowAll] = useState(false)
+  const [page, setPage] = useState(0)
+  const flights = useBiLoad(`flights|${filterQuery(filters)}|${page}`, () => api.getFlights(filters, page, PAGE_SIZE))
   const [exportError, setExportError] = useState<string | null>(null)
 
   async function exportFlights() {
@@ -43,8 +44,9 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
     }
   }
 
-  const sorted = flights.data ? sortByDelay(flights.data) : []
-  const shown = showAll ? sorted : sorted.slice(0, PREVIEW_ROWS)
+  // The panel is rebuilt when the filters change, so what is left from before is this list's earlier page. Keeping it up
+  // while the next page loads stops the table from collapsing to a skeleton between pages.
+  const body = flights.data ?? flights.previousData
 
   return (
     <Card ref={panelRef} className={cn(CARD, 'scroll-mt-5 gap-3.5')} role="region" aria-label={title} tabIndex={-1}>
@@ -76,11 +78,11 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
             </AlertDescription>
           </Alert>
         )}
-        {!flights.error && flights.data === null && <Skeleton className="h-40 w-full" />}
-        {flights.data && flights.data.length === 0 && (
+        {!flights.error && body === null && <Skeleton className="h-40 w-full" />}
+        {body && body.total === 0 && (
           <p className="m-0 py-6 text-center text-sm text-muted-foreground">No departed flights for this route and dates.</p>
         )}
-        {flights.data && flights.data.length > 0 && (
+        {body && body.total > 0 && (
           <Table>
             <TableHeader>
               <TableRow>
@@ -101,7 +103,7 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
               </TableRow>
             </TableHeader>
             <TableBody>
-              {shown.map((f) => (
+              {body.rows.map((f) => (
                 <TableRow key={`${f.flight_number}-${f.flight_date}`}>
                   <TableCell className="font-medium">{f.flight_number}</TableCell>
                   <TableCell>
@@ -122,19 +124,8 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
             </TableBody>
           </Table>
         )}
-        {flights.data && sorted.length > PREVIEW_ROWS && (
-          <div className="print:hidden mt-3 flex justify-center">
-            <Button type="button" variant="link" onClick={() => setShowAll((v) => !v)}>
-              {showAll ? 'Show fewer' : `Show all ${formatCount(sorted.length)} flights`}
-            </Button>
-          </div>
-        )}
+        {body && <BiPager page={page} pageSize={PAGE_SIZE} total={body.total} onPage={setPage} itemName="flights" busy={flights.loading} />}
       </CardContent>
     </Card>
   )
-}
-
-/** Longest delay first. Flights without a delay figure go last. */
-function sortByDelay(rows: BiFlight[]): BiFlight[] {
-  return [...rows].sort((a, b) => (b.delay_minutes ?? -1) - (a.delay_minutes ?? -1))
 }
