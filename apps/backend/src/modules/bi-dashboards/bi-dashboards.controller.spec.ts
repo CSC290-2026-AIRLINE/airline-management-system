@@ -19,7 +19,12 @@ function setup() {
     delayCauses: jest.fn().mockResolvedValue([]),
   }
   const finance = { forMonth: jest.fn(), upcomingPayments: jest.fn() }
-  return { etl, query, finance, controller: new BiDashboardsController(etl as never, query as never, finance as never) }
+  return {
+    etl,
+    query,
+    finance,
+    controller: new BiDashboardsController(etl as never, query as never, finance as never, {} as never, {} as never),
+  }
 }
 
 describe('BI endpoint contracts', () => {

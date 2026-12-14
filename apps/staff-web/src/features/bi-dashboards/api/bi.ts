@@ -185,15 +185,9 @@ export interface BiNoShowRoute extends BiNoShowCounts {
   origin: string
   destination: string
 }
-export interface BiNoShowFlight extends BiNoShowCounts {
-  flight_number: string
-  flight_date: string
-  route: string
-}
 export interface BiNoShows {
   weeks: BiNoShowWeek[]
   routes: BiNoShowRoute[]
-  flights: BiNoShowFlight[]
 }
 
 export interface BiExtraRevenuePeriod {

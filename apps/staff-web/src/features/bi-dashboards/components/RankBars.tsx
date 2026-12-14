@@ -46,7 +46,7 @@ export function RankBars({
   // The bars scale to the longest of all rows, so a bar keeps its length when the page turns.
   const max = Math.max(0, ...rows.map((r) => r.value ?? 0))
   return (
-    <ChartFrame title={title} subtitle={subtitle} legend={legend}>
+    <ChartFrame title={title} subtitle={subtitle} legend={legend} breakable>
       <ol
         className={cn(
           'm-0 grid list-none gap-3 p-0',
@@ -58,7 +58,7 @@ export function RankBars({
             <TooltipTrigger asChild>
               <li
                 tabIndex={0}
-                className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-md text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:grid-cols-[1.5rem_10rem_minmax(0,1fr)_11rem]"
+                className="grid grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center print:break-inside-avoid gap-x-3 gap-y-1.5 rounded-md text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:grid-cols-[1.5rem_10rem_minmax(0,1fr)_11rem]"
               >
                 <span className="text-muted-foreground">{pager.start + i + 1}.</span>
                 {/* One line per row: a long label (an aircraft type) is cut with an ellipsis; the tooltip shows it whole. */}
