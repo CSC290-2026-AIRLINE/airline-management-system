@@ -342,4 +342,77 @@ describe('PaymentsRefundsService — approving to the card on a payment a vouche
     expect(detail.voucher_amount).toBe(50)
     expect(detail.status).toBe('succeeded')
   })
+
+  it('still gives that refund its credit note and reverses the payment', async () => {
+    const { svc, port, repo } = await setup({ total: 50, refunds: [waitingRefund('r-voucher', 50)] })
+    jest.spyOn(repo, 'findPaidPayment').mockResolvedValue({ amount_total: 50, voucher_amount: 50 } as PaidPayment)
+
+    const detail = await svc.decide('r-voucher', STAFF, decision('approve_card'))
+
+    expect(port.recordRefundSucceeded).toHaveBeenCalledWith({
+      payment_id: PAYMENT,
+      refund_id: 'r-voucher',
+      amount: 50,
+      fully_refunded: true,
+    })
+    expect(detail.credit_note_number).toBe('CN-TEST0001')
+  })
+})
+
+describe('PaymentsRefundsService — a cancelled booking that a voucher paid for in full', () => {
+  const voucherPaid = (total: number): PaidPayment => ({
+    booking: booking(total),
+    amount_total: total,
+    voucher_amount: total,
+    lines: [{ payment_line_id: 'l1', description: 'Air freight', remaining: total }],
+  })
+
+  it('has no card payout, but is settled: credit note on the refund, payment reversed', async () => {
+    const { svc, port, repo } = await setup({ total: 56 })
+    repo.paidPayments.set(PAYMENT, voucherPaid(56))
+
+    const refund = await svc.refundCargoBooking({
+      paymentId: PAYMENT,
+      cargoBookingId: 'cb-1',
+      reason: 'cargo_cancel',
+      amount: 56,
+      note: 'x',
+    })
+
+    expect(port.refundToCard).not.toHaveBeenCalled()
+    expect(port.recordRefundSucceeded).toHaveBeenCalledWith({
+      payment_id: PAYMENT,
+      refund_id: refund?.id,
+      amount: 56,
+      fully_refunded: true,
+    })
+    expect(refund).toMatchObject({ status: 'succeeded', voucher_amount: 56 })
+    expect((await repo.findRefundById(refund!.id))?.context.credit_note_number).toBe('CN-TEST0001')
+  })
+
+  it('does not reverse the payment when only part of it is refunded', async () => {
+    const { svc, port, repo } = await setup({ total: 100 })
+    repo.paidPayments.set(PAYMENT, voucherPaid(100))
+
+    await svc.refundCargoBooking({ paymentId: PAYMENT, cargoBookingId: 'cb-1', reason: 'cargo_cancel', amount: 40, note: 'x' })
+
+    expect(port.recordRefundSucceeded).toHaveBeenCalledWith(expect.objectContaining({ amount: 40, fully_refunded: false }))
+  })
+
+  it('keeps the refund when the credit note cannot be written', async () => {
+    const { svc, port, repo } = await setup({ total: 56 })
+    repo.paidPayments.set(PAYMENT, voucherPaid(56))
+    port.recordRefundSucceeded.mockRejectedValue(new Error('db down'))
+
+    const refund = await svc.refundCargoBooking({
+      paymentId: PAYMENT,
+      cargoBookingId: 'cb-1',
+      reason: 'cargo_cancel',
+      amount: 56,
+      note: 'x',
+    })
+
+    expect(refund).toMatchObject({ status: 'succeeded', voucher_amount: 56 })
+    expect((await repo.findRefundById(refund!.id))?.context.credit_note_number).toBeNull()
+  })
 })

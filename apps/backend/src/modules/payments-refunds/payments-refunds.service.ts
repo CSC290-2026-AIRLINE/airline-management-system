@@ -256,6 +256,8 @@ export class PaymentsRefundsService {
 
     /* The decision is saved as "paying to card" before the provider is asked, so a refund is never lost between the two. */
     if (dto.decision === 'approve_card' && refund.status === 'processing') await this.payToCard(refund, actorId)
+    /* A payment the voucher paid in full has no card payout to settle, so it is settled here. */
+    if (dto.decision === 'approve_card' && refund.status === 'succeeded') await this.settleVoucherOnly(refund)
 
     return this.toDetail(refund)
   }
@@ -776,8 +778,33 @@ export class PaymentsRefundsService {
         saved.provider_refund_id = providerRefundOf(saved)
         await this.repo.updateRefund(saved)
       }
+    } else {
+      await this.settleVoucherOnly(saved)
     }
     return saved
+  }
+
+  /**
+   * A refund the voucher paid in full has nothing to send to a card, so no payout ever settles it. It is settled here the
+   * way a card payout is on success: it gets its credit note, and the payment is `reversed` once nothing is left on it.
+   * Like a card payout, a failure stays on the log and does not undo the refund, which is already saved as `succeeded`.
+   */
+  private async settleVoucherOnly(refund: RefundRecord): Promise<void> {
+    const port = this.cardRefunds
+    if (!port) return
+    try {
+      const note = await port.recordRefundSucceeded({
+        payment_id: refund.payment_id,
+        refund_id: refund.id,
+        amount: refund.amount,
+        fully_refunded: await this.leavesNothing(refund),
+      })
+      refund.context.credit_note_number = note.credit_note_number
+      refund.updated_at = this.clock.now()
+      await this.repo.updateRefund(refund)
+    } catch (error: unknown) {
+      this.logger.error(`Refund ${refund.id}: ${String(error)}`)
+    }
   }
 
   /**
