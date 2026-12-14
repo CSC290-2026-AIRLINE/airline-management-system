@@ -1,10 +1,10 @@
 #!/bin/sh
-# Runs on the VM from cron: takes the Compose file from main, pulls new images, migrates, restarts what changed.
+# Runs on the VM from cron: takes the Compose file from dev, pulls new images, migrates, restarts what changed.
 # Silent unless something fails or a container is replaced.
 set -eu
 
 APP_DIR="${APP_DIR:-$HOME/airline-management-system}"
-COMPOSE_URL="https://raw.githubusercontent.com/CSC290-2026-AIRLINE/airline-management-system/main/docker-compose.prod.yml"
+COMPOSE_URL="https://raw.githubusercontent.com/CSC290-2026-AIRLINE/airline-management-system/dev/docker-compose.prod.yml"
 
 cd "$APP_DIR"
 
