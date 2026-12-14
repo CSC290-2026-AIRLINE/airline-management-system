@@ -186,6 +186,16 @@ export interface GateListEntry {
   boarded: boolean
   status: CheckInStatus
 }
+/** An air marshal on Feature 8's published roster: crew, not a passenger, so no seat, boarding pass or check-in status. */
+export interface RosteredOfficerView {
+  crewId: string
+  name: string
+  /**
+   * A police passenger on this flight has the same full name. Crew have no passenger id or passport to match on, so this may
+   * be the same person booked as a passenger, or two people with one name: the officer is always listed and the agent checks.
+   */
+  possibleDuplicate: boolean
+}
 export interface GateList {
   gate: { id: string; code: string }
   flight: FlightSummary
@@ -193,6 +203,10 @@ export interface GateList {
   boardedCount: number
   police: GateListEntry[]
   groups: Record<'1' | '2' | '3' | '4', GateListEntry[]>
+  /** Feature 8's rostered officers. Apart from the passenger rows, so they never count as boarded, not boarded or no-show. */
+  rosteredOfficers: RosteredOfficerView[]
+  /** Feature 8's roster could not be read, so `rosteredOfficers` is empty because of the failure, not because nobody is rostered. */
+  rosterUnavailable: boolean
 }
 export interface ScanResult {
   event: 'boarded' | 'rejected'

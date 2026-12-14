@@ -75,12 +75,14 @@ export class InMemoryRefundRepository implements RefundRepository {
     return Promise.resolve(this.paidPayments.get(paymentId))
   }
 
-  async insertFlightRefunds(eventId: string, refunds: RefundRecord[]): Promise<RefundRecord[]> {
+  async insertFlightRefunds(eventId: string, refunds: RefundRecord[], _at?: Date, vouchers: VoucherRecord[] = []): Promise<RefundRecord[]> {
     const known = new Set([...this.refunds.values()].map((refund) => refund.source_key))
     const created: RefundRecord[] = []
     for (const refund of refunds) {
       if (known.has(refund.source_key)) continue
       created.push(await this.insertRefund(refund))
+      const voucher = vouchers.find((candidate) => candidate.refund_id === refund.id)
+      if (voucher) this.vouchers.set(voucher.id, voucher)
     }
     this.handledEvents.add(eventId)
     return created

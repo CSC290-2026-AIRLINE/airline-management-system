@@ -151,6 +151,10 @@ export interface FlightCancellation {
 export interface PaidOnFlight {
   booking: BookingInfo
   lines: { payment_line_id: string; description: string; remaining: number }[]
+  /** What the payment took in all. With `voucher_amount` it says how much of a refund goes back to a voucher. */
+  amount_total?: number
+  /** The part of the payment a voucher paid, which a refund returns as a new voucher in the same share. 0 or absent when none. */
+  voucher_amount?: number
 }
 
 /** One captured payment with what is left on each of its refundable lines, found by its id (a cancelled booking's). */

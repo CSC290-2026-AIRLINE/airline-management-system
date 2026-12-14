@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { AlertCircle, Loader2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@customer-web/components/ui/alert'
 import { Badge } from '@customer-web/components/ui/badge'
 import { Button } from '@customer-web/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@customer-web/components/ui/card'
+import { Label } from '@customer-web/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@customer-web/components/ui/radio-group'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@customer-web/components/ui/dialog'
 import { Separator } from '@customer-web/components/ui/separator'
 import { Skeleton } from '@customer-web/components/ui/skeleton'
+import { useRefundsApi } from '@customer-web/features/payments-refunds/api/refunds'
+import type { MyVoucherDto } from '@customer-web/features/payments-refunds/types'
 import { useCustomerCargoApi, CargoApiError, type BookingDetail, type CargoSettings } from './cargo-api'
 import CargoPage from './CargoPage'
 import { Stepper } from '@customer-web/components/ui/stepper'
@@ -128,6 +132,18 @@ export function CancelDialog({ detail, onClose, onDone }: { detail: BookingDetai
     }
   }
 
+  // A voucher that paid part of the booking comes back as a new voucher; only the rest goes back to the card.
+  const { currency, charge, voucherAmount } = detail.quote
+  const toVoucher = isHeld ? 0 : Math.min(voucherAmount, charge)
+  const toCard = Math.round((charge - toVoucher) * 100) / 100
+  const released = `the ${detail.goods.declaredWeightKg} kg held on ${detail.flight.flightNumber} · ${fmtDateShort(detail.flight.depAt)} is released`
+  const refundWords =
+    toVoucher === 0
+      ? `${fmtMoney(currency, charge)} is refunded in full`
+      : toCard === 0
+        ? `${fmtMoney(currency, charge)} is returned in full as a new voucher`
+        : `${fmtMoney(currency, charge)} is refunded in full: ${fmtMoney(currency, toCard)} to your card and ${fmtMoney(currency, toVoucher)} as a new voucher`
+
   return (
     <Dialog open onOpenChange={(open) => !open && !loading && onClose()}>
       <DialogContent showCloseButton={false} className="sm:max-w-md">
@@ -136,8 +152,8 @@ export function CancelDialog({ detail, onClose, onDone }: { detail: BookingDetai
           <DialogTitle>Cancel this booking?</DialogTitle>
           <DialogDescription>
             {isHeld
-              ? `Cancelling is free. Nothing has been charged, and the ${detail.goods.declaredWeightKg} kg held on ${detail.flight.flightNumber} · ${fmtDateShort(detail.flight.depAt)} is released.`
-              : `Cancelling is free. ${fmtMoney(detail.quote.currency, detail.quote.charge)} is refunded in full, and the ${detail.goods.declaredWeightKg} kg held on ${detail.flight.flightNumber} · ${fmtDateShort(detail.flight.depAt)} is released.`}
+              ? `Cancelling is free. Nothing has been charged, and ${released}.`
+              : `Cancelling is free. ${refundWords}, and ${released}.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -146,8 +162,9 @@ export function CancelDialog({ detail, onClose, onDone }: { detail: BookingDetai
             { label: 'Booking', value: `${detail.bookingRef}${isHeld ? ' · not paid' : ''}` },
             {
               label: isHeld ? 'Charged' : 'Refund',
-              value: isHeld ? 'Nothing' : `${fmtMoney(detail.quote.currency, detail.quote.charge)} (full amount)`,
+              value: isHeld ? 'Nothing' : `${fmtMoney(currency, charge)} (full amount)`,
             },
+            ...(toVoucher > 0 ? [{ label: 'Returned as a voucher', value: fmtMoney(currency, toVoucher) }] : []),
           ]}
         />
 
@@ -215,7 +232,12 @@ export default function ReviewAndPayPage() {
   const [error, setError] = useState('')
   const [paying, setPaying] = useState(false)
   const [payError, setPayError] = useState('')
-  const idempotencyKey = useRef(crypto.randomUUID())
+  // One key per order of this checkout, so a double click is the same payment. A changed order (a voucher picked or dropped)
+  // needs a new key: the old one would answer with the payment it replaced.
+  const checkoutKeys = useRef(new Map<string, string>())
+  const refundsApi = useRefundsApi()
+  const [vouchers, setVouchers] = useState<MyVoucherDto[]>([])
+  const [voucherCode, setVoucherCode] = useState<string | null>(null)
   const [showCancel, setShowCancel] = useState(false)
   const [showExpired, setShowExpired] = useState(false)
 
@@ -247,12 +269,40 @@ export default function ReviewAndPayPage() {
     void load()
   }, [load])
 
+  /* Feature 5b's vouchers. Without them the page simply shows no voucher card. */
+  const currency = detail?.quote.currency
+  useEffect(() => {
+    if (!currency) return
+    let cancelled = false
+    refundsApi
+      .listMyVouchers()
+      .then((list) => {
+        if (!cancelled) setVouchers(list.items.filter((voucher) => voucher.status === 'active' && voucher.currency === currency))
+      })
+      .catch(() => {
+        if (!cancelled) setVouchers([])
+      })
+    return () => {
+      cancelled = true
+    }
+    // The api object is recreated on every render; the list depends only on the booking's currency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currency])
+
+  function checkoutKeyFor(order: string): string {
+    const known = checkoutKeys.current.get(order)
+    if (known) return known
+    const created = crypto.randomUUID()
+    checkoutKeys.current.set(order, created)
+    return created
+  }
+
   async function handlePay() {
     if (!detail) return
     setPaying(true)
     setPayError('')
     try {
-      const result = await api.checkout(detail.id, idempotencyKey.current)
+      const result = await api.checkout(detail.id, checkoutKeyFor(voucherCode ?? ''), voucherCode ?? undefined)
       if (result.checkout_url) {
         window.location.assign(result.checkout_url)
         return
@@ -313,6 +363,9 @@ export default function ReviewAndPayPage() {
         settings={settings}
         paying={paying}
         payError={payError}
+        vouchers={vouchers}
+        voucherCode={voucherCode}
+        onVoucherChange={setVoucherCode}
         onPay={handlePay}
         onCancel={() => setShowCancel(true)}
         onExpired={() => setShowExpired(true)}
@@ -338,6 +391,9 @@ function PayPageContent({
   settings,
   paying,
   payError,
+  vouchers,
+  voucherCode,
+  onVoucherChange,
   onPay,
   onCancel,
   onExpired,
@@ -346,6 +402,9 @@ function PayPageContent({
   settings: CargoSettings | null
   paying: boolean
   payError: string
+  vouchers: MyVoucherDto[]
+  voucherCode: string | null
+  onVoucherChange: (code: string | null) => void
   onPay: () => void
   onCancel: () => void
   onExpired: () => void
@@ -355,6 +414,10 @@ function PayPageContent({
   const q = d.quote
   const g = d.goods
   const countdown = useCountdown(d.holdExpiresAt)
+  // A voucher is used whole: it covers at most the freight, and the rest of its value is forfeited.
+  const voucher = vouchers.find((candidate) => candidate.code === voucherCode) ?? null
+  const voucherAmount = voucher ? Math.min(voucher.amount, q.charge) : 0
+  const cashDue = Math.round((q.charge - voucherAmount) * 100) / 100
 
   useEffect(() => {
     if (countdown.expired) onExpired()
@@ -477,15 +540,23 @@ function PayPageContent({
                   <span className="text-muted-foreground">Freight</span>
                   <span>{fmtMoney(q.currency, q.charge)}</span>
                 </div>
+                {voucher && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Voucher {voucher.code}</span>
+                    <span>−{fmtMoney(q.currency, voucherAmount)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="font-medium">Total to pay</span>
-                  <span className="font-bold">{fmtMoney(q.currency, q.charge)}</span>
+                  <span className="font-bold">{fmtMoney(q.currency, cashDue)}</span>
                 </div>
               </div>
 
+              <VoucherPicker vouchers={vouchers} selected={voucherCode} onChange={onVoucherChange} disabled={paying} />
+
               <Button className="mb-2 h-11 w-full" disabled={paying} onClick={onPay}>
                 {paying && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Pay {fmtMoney(q.currency, q.charge)}
+                Pay {fmtMoney(q.currency, cashDue)}
               </Button>
 
               <Button variant="outline" className="mb-3 w-full" onClick={onCancel}>
@@ -513,6 +584,66 @@ function PayPageContent({
 }
 
 /* ── Small components ───────────────────────────────────────────── */
+
+/**
+ * Compensation vouchers (feature 5b) the shipper can spend on this payment. One can be used, whole; checkout checks it again
+ * and says so if it can no longer be used. A customer with no usable voucher does not see it.
+ */
+/** The radio value for "no voucher": a group's value is a string, and a voucher code is never this. */
+const NO_VOUCHER = 'none'
+
+function VoucherPicker({
+  vouchers,
+  selected,
+  onChange,
+  disabled,
+}: {
+  vouchers: MyVoucherDto[]
+  selected: string | null
+  onChange: (code: string | null) => void
+  disabled: boolean
+}) {
+  const id = useId()
+  if (vouchers.length === 0) return null
+
+  const optionClass = 'cursor-pointer items-start gap-3 rounded-md border p-3 has-data-checked:border-primary has-data-checked:bg-accent'
+
+  return (
+    <div className="mb-4 space-y-2 text-sm">
+      <div id={`${id}-title`} className="font-medium">
+        Voucher
+      </div>
+      <RadioGroup
+        value={selected ?? NO_VOUCHER}
+        onValueChange={(value) => onChange(value === NO_VOUCHER ? null : value)}
+        disabled={disabled}
+        aria-labelledby={`${id}-title`}
+        className="gap-2"
+      >
+        <Label htmlFor={`${id}-none`} className={optionClass}>
+          <RadioGroupItem id={`${id}-none`} value={NO_VOUCHER} className="mt-0.5" />
+          <span className="font-normal">Don&apos;t use a voucher</span>
+        </Label>
+        {vouchers.map((voucher) => (
+          <Label key={voucher.id} htmlFor={`${id}-${voucher.id}`} className={optionClass}>
+            <RadioGroupItem id={`${id}-${voucher.id}`} value={voucher.code} className="mt-0.5" />
+            <span className="grid gap-0.5 font-normal">
+              <span>
+                <span className="font-mono">{voucher.code}</span> · {fmtMoney(voucher.currency, voucher.amount)}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {voucher.description} Valid until {fmtDate(voucher.expires_at)}.
+              </span>
+            </span>
+          </Label>
+        ))}
+      </RadioGroup>
+      <p className="text-xs text-muted-foreground">
+        A voucher is used once, in full. If it is worth more than the freight, the excess is forfeited.
+      </p>
+    </div>
+  )
+}
 
 function LabelValue({ label, value }: { label: string; value: string }) {
   return (

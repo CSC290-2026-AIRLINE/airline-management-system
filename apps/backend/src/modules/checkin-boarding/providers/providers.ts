@@ -177,9 +177,18 @@ export interface ScreeningProvider {
   status(input: { passengerId: string; flightId: string }): Promise<'clear' | 'held' | 'denied' | 'not_screened'>
 }
 
+/** An air marshal on Feature 8's published roster: crew, not a passenger, so no booking, seat or boarding pass. */
+export interface RosteredOfficer {
+  /** Feature 8's `crew.id`. */
+  crewId: string
+  name: string
+}
+
 /** Feature 8 owns air marshals on a flight. */
 export interface PoliceProvider {
   policePassengerIds(flightId: string): Promise<string[]>
+  /** The officers Feature 8 rostered on the flight. Optional: the fixture has no roster. */
+  rosteredOfficers?(flightId: string): Promise<RosteredOfficer[]>
 }
 
 /** Feature 11 owns the loyalty tier. */
