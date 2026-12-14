@@ -381,7 +381,7 @@ export function useFixPublish(): FixPublishState {
         tone: 'success',
         text: `Roster published · ${range} · ${data.assignments.length} legs.${
           left > 0 ? ` ${left} ${left === 1 ? 'pairing is' : 'pairings are'} still to crew: continue in Assign crew.` : ''
-        } Crew notification (Feature 13) is not connected yet.`,
+        } Crew with an email on file have been emailed their duties (Feature 13).`,
       }
     }
 

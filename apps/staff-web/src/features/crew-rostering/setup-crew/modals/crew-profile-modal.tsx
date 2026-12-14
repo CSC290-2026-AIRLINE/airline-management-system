@@ -123,7 +123,7 @@ export function CrewProfileModal({
       </p>
 
       {/* DOM order is the wide layout's reading order. On a phone `max-sm:order-*` regroups it: names side by side, one field
-          per row for the pickers, then the licence and the optional fields in pairs. */}
+          per row for the pickers, then the licence and the personal and contact fields in pairs. */}
       <form
         id={FORM_ID}
         className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 sm:gap-x-6"

@@ -25,7 +25,7 @@ export const EMPTY_CERTIFICATION_FORM: CertificationInput = {
   expiresOn: '',
 }
 
-/** Seeds the edit modal from a stored profile, including the optional fields. */
+/** Seeds the edit modal from a stored profile. An older profile may have no email or phone yet; the form then asks for them. */
 export function toCrewForm(crew: CrewMember): CrewProfileInput {
   return {
     firstName: crew.firstName,

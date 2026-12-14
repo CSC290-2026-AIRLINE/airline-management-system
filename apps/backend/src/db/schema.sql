@@ -2649,7 +2649,7 @@ INSERT INTO notification_template (type_code, channel, subject_template, body_te
   ('service_request_updated', 'sms', NULL, 'Flython booking {{reference}}: assistance request {{status}}.'),
   ('service_request_updated', 'push', 'Assistance request update', 'Booking {{reference}}: assistance request {{status}}.');
 
--- Feature 8's crew emails (prisma/migrations/*_feature8_crew_notifications) (crew rostering), sent by feature 13 to crew, not customers. Feature 8 calls the notification
+-- Feature 8's crew emails (crew rostering, prisma/migrations/*_feature8_crew_notifications), sent by feature 13 to crew, not customers. Feature 8 calls the notification
 -- service with the crew member as the recipient, only for a published roster: when it is published, when someone is added to
 -- or taken off a pairing (swap, sick call, or a cancelled leg), and when a cancelled flight takes a whole pairing off the roster.
 -- source_event_id is the type and the assignment rows the email is about. Email only: crew have no customer account for SMS or
