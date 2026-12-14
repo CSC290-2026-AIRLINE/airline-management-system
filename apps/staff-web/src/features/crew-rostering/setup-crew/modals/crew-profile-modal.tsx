@@ -235,7 +235,7 @@ export function CrewProfileModal({
           onChange={(event) => set('dateOfBirth', event.target.value || null)}
         />
         <InputField
-          label="Email (optional)"
+          label="Email"
           labelClassName={LABEL}
           placeholder="name@flython.example"
           type="email"
@@ -246,12 +246,13 @@ export function CrewProfileModal({
           onChange={(event) => set('email', event.target.value || null)}
         />
         <InputField
-          label="Phone (optional)"
+          label="Phone"
           labelClassName={LABEL}
           placeholder="+66 …"
           type="tel"
           className="max-sm:order-11"
           value={form.phone ?? ''}
+          error={errors.phone}
           autoComplete="tel"
           onChange={(event) => set('phone', event.target.value || null)}
         />

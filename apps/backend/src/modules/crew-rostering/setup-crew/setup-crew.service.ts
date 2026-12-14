@@ -115,8 +115,10 @@ export interface CrewProfileInput {
   licenceNumber: string
   licenceExpiresOn: string
   dateOfBirth: string | null
-  email: string | null
-  phone: string | null
+  /** Required on every save, so roster emails reach the crew member. Profiles saved before this rule may still have none. */
+  email: string
+  /** Required on every save, so Ops can call the crew member. Profiles saved before this rule may still have none. */
+  phone: string
   /**
    * Create only, pilots only: when set, the profile is created with a type rating for its fleet that expires on this date.
    * A pilot cannot be rostered without one, so a new pilot is usable the moment the profile exists. Ignored on an edit.
