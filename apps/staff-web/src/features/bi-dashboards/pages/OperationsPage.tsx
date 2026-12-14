@@ -33,7 +33,7 @@ export function OperationsView() {
   const [drill, setDrill] = useState<Drill>(null)
   const [exportError, setExportError] = useState<string | null>(null)
   const api = useBiApi()
-  const { data, previousData, loading, error, refresh, refreshing, refreshError, retry } = useBiDashboard(filters)
+  const { data, previousData, stale, loading, error, refresh, refreshing, refreshError, retry } = useBiDashboard(filters)
   const status = data?.status ?? previousData?.status
   const latest = status?.latest_success ?? null
   const lastRun = status?.last_run ?? null
@@ -41,15 +41,19 @@ export function OperationsView() {
     setDraft(next)
     setFilters(next)
   })
-  const kpis = data?.kpis.kpis ?? null
+  const kpis = (data ?? stale)?.kpis.kpis ?? null
   const isRefreshing = refreshing || status?.refreshing === true
   const runKey = latest?.id ?? 'none'
   const key = (name: string) => `${name}|${filterQuery(filters)}|${runKey}`
+  // These figures do not depend on the revenue mode, so switching it must not reload them (or blank their cards).
+  const noMode = { ...filters, revenueMode: 'after_refunds' as const }
+  const modeFree = (name: string) => `${name}|${filterQuery(noMode)}|${runKey}`
   const badDates = Boolean(filters.from && filters.to && filters.from > filters.to)
-  const series = useBiLoad(key('series'), () => (badDates ? Promise.resolve([]) : api.getSeries(filters)))
-  const cabins = useBiLoad(key('cabins'), () => (badDates ? Promise.resolve([]) : api.getCabins(filters)))
-  const causes = useBiLoad(key('causes'), () => (badDates ? Promise.resolve([]) : api.getDelayCauses(filters)))
-  const bookings = useBiLoad(key('bookings'), () => (badDates ? Promise.resolve([]) : api.getBookingsSeries(filters)))
+  const series = useBiLoad(key('series'), () => (badDates ? Promise.resolve([]) : api.getSeries(filters)), modeFree('series'))
+  const cabins = useBiLoad(modeFree('cabins'), () => (badDates ? Promise.resolve([]) : api.getCabins(noMode)))
+  const causes = useBiLoad(modeFree('causes'), () => (badDates ? Promise.resolve([]) : api.getDelayCauses(noMode)))
+  const bookings = useBiLoad(modeFree('bookings'), () => (badDates ? Promise.resolve([]) : api.getBookingsSeries(noMode)))
+  const seriesRows = series.data ?? series.stale
   const before = previousFilters(filters)
   const previous = useBiLoad(`previous|${before ? filterQuery(before) : 'none'}|${runKey}`, async () => {
     if (!before) return null
@@ -77,9 +81,11 @@ export function OperationsView() {
   const empty = !loading && kpis?.flight_count === 0 && bookingSum?.bookings === 0 && bookingSum.cancellations === 0
 
   function changeFilters(next: BiFilters) {
+    // Only the revenue mode changed (the switch sits mid-page): stay where the reader is.
+    const modeOnly = filterQuery({ ...next, revenueMode: filters.revenueMode }) === filterQuery(filters)
     setFilters(next)
     setDrill(null)
-    window.scrollTo({ top: 0, behavior: 'instant' })
+    if (!modeOnly) window.scrollTo({ top: 0, behavior: 'instant' })
   }
   function drillPeriod(period: string, metric = 'Flights') {
     const end = periodEnd(period, filters.group)
@@ -238,8 +244,8 @@ export function OperationsView() {
           </BiErrorBoundary>
           <BiErrorBoundary label="Charts">
             <section aria-label="Operations charts" className={CHART_GRID}>
-              {series.data ? (
-                <OnTimeChart rows={series.data} group={filters.group} onPick={(period) => drillPeriod(period, 'On-time performance')} />
+              {seriesRows ? (
+                <OnTimeChart rows={seriesRows} group={filters.group} onPick={(period) => drillPeriod(period, 'On-time performance')} />
               ) : series.error ? (
                 <SectionError label="On-time performance" onRetry={series.retry} />
               ) : (
@@ -256,10 +262,10 @@ export function OperationsView() {
               ) : (
                 <SectionLoading />
               )}
-              {series.data ? (
+              {seriesRows ? (
                 <PeriodBarChart
                   kind="revenue"
-                  rows={series.data}
+                  rows={seriesRows}
                   bookings={[]}
                   group={filters.group}
                   mode={filters.revenueMode}
