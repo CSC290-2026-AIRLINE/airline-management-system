@@ -68,7 +68,7 @@ export interface InventoryPort {
   returnSold: (tx: BookingTransaction, keys: InventoryKey[], count: number, award?: boolean) => Promise<void>
   createForFlight: (flightId: string, cabins: InventoryCabin[], tx?: BookingTransaction) => Promise<void>
   setCapacity: (tx: BookingTransaction, flightId: string, cabin: string, capacity: number) => Promise<void>
-  setAwardSeats: (flightId: string, cabin: string, count: number) => Promise<void>
+  setAwardSeats: (tx: BookingTransaction, flightId: string, cabin: string, count: number) => Promise<void>
   seatsLeft: (flightId: string, cabin: string) => Promise<number>
   availability: (flights: FlightAvailabilityRequest[], party: Party) => Promise<FlightAvailability[]>
 }

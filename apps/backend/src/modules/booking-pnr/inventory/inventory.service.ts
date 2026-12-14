@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import type { seat_inventory } from '@backend/db/generated/prisma/client'
 import { BookingError } from '../common/booking-error'
+import { writeAwardSeats } from './award-seats'
 import { cashSeats } from './inventory.math'
 import {
   BOOKING_CLOCK,
@@ -143,17 +144,9 @@ export class InventoryService implements InventoryPort {
     await tx.seat_inventory.update({ where, data: { capacity, award_limit: awardLimit, updated_at: this.clock.now() } })
   }
 
-  async setAwardSeats(flightId: string, cabin: string, count: number): Promise<void> {
+  async setAwardSeats(tx: BookingTransaction, flightId: string, cabin: string, count: number): Promise<void> {
     nonNegative(count)
-    await this.db.$transaction(async (tx) => {
-      await this.lock(tx, [{ flightId, cabin }])
-      const where = { flight_id_cabin: { flight_id: flightId, cabin } }
-      const row = await tx.seat_inventory.findUniqueOrThrow({ where })
-      const limit = Math.max(row.award_held_count + row.award_sold_count, Math.min(row.award_limit, count))
-      if (limit !== row.award_limit) {
-        await tx.seat_inventory.update({ where, data: { award_limit: limit, updated_at: this.clock.now() } })
-      }
-    })
+    await writeAwardSeats(tx, flightId, cabin, count)
   }
 
   async seatsLeft(flightId: string, cabin: string): Promise<number> {

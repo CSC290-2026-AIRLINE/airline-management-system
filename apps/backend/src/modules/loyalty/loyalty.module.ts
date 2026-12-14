@@ -1,7 +1,8 @@
 import { Logger, Module, type OnModuleInit } from '@nestjs/common'
 import { AdminConsoleModule } from '@backend/modules/admin-console/admin-console.module'
 import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
-import { AWARD_SEAT_PORT, SeatInventoryAwardSeats } from './award-seats.port'
+import { AwardSeatAdapter } from '@backend/modules/booking-pnr/providers/award-seat.adapter'
+import { AWARD_SEAT_PORT } from './award-seats.port'
 import { LoyaltyStaffGuard } from './guards/loyalty-staff.guard'
 import { LoyaltyAwardService } from './loyalty-award.service'
 import { LoyaltyController } from './loyalty.controller'
@@ -44,8 +45,8 @@ import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
     LoyaltyLoungeService,
     LoyaltyInsuranceService,
     LoyaltyUpgradeService,
-    // Interim: writes award_limit itself until feature 3b's InventoryPort.setAwardSeats exists.
-    { provide: AWARD_SEAT_PORT, useClass: SeatInventoryAwardSeats },
+    // Feature 3b owns seat_inventory and provides this adapter; the award release stays one transaction.
+    { provide: AWARD_SEAT_PORT, useClass: AwardSeatAdapter },
     { provide: LOYALTY_SEAT_PORT, useClass: InterimSeatUpgrader },
   ],
   // tierForPassenger (6, 12); awardAvailability (3a), redeem, reverseRedemption and insurance (3b).

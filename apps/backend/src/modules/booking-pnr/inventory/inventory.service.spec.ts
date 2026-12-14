@@ -103,13 +103,17 @@ describe('InventoryService', () => {
     await expect(service.hold(tx as unknown as BookingTransaction, keys, 1)).rejects.toBe(error)
   })
 
-  it('lowers award seats only as far as used awards and leaves a repeat unchanged', async () => {
-    const { service, row, update } = fixture()
-    await service.setAwardSeats('flight-a', 'economy', 0)
-    expect(row.award_limit).toBe(2)
-    await service.setAwardSeats('flight-a', 'economy', 0)
-    await service.setAwardSeats('flight-a', 'economy', 9)
-    expect(update).toHaveBeenCalledTimes(1)
+  it('sets award seats to the requested count, refusing to drop below the awards already taken', async () => {
+    const { service, tx, row, update } = fixture()
+    await expect(service.setAwardSeats(tx as unknown as BookingTransaction, 'flight-a', 'economy', 0)).rejects.toMatchObject({
+      code: 'AWARD_BELOW_TAKEN',
+    })
+    await service.setAwardSeats(tx as unknown as BookingTransaction, 'flight-a', 'economy', 3)
+    expect(row.award_limit).toBe(3)
+    await service.setAwardSeats(tx as unknown as BookingTransaction, 'flight-a', 'economy', 3)
+    await service.setAwardSeats(tx as unknown as BookingTransaction, 'flight-a', 'economy', 9)
+    expect(row.award_limit).toBe(9)
+    expect(update).toHaveBeenCalledTimes(2)
   })
 
   it('permits reduced capacity below sold seats while removing unused awards', async () => {
