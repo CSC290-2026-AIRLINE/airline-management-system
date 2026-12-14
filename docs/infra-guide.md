@@ -457,12 +457,7 @@ group feature branch
         v
       dev branch
         |
- release PR (dev -> main)
-        |
-   Infra Leads merge
-        |
-        v
- GitHub Actions builds + pushes images to ghcr.io
+ GitHub Actions runs CI again, then builds + pushes images to ghcr.io
         |
  VM pulls, migrates and restarts (cron, every 5 minutes)
 ```
@@ -476,9 +471,9 @@ One-time setup:
 - On the VM: copy `scripts/deploy.sh` to the home directory, then add to `crontab -e`:
   `*/5 * * * * flock -n /tmp/deploy.lock $HOME/deploy.sh >> $HOME/deploy.log 2>&1`
 
-The script replaces the VM's `docker-compose.yml` with `docker-compose.prod.yml` from `main`, so do not edit that file on the VM; change settings in the VM's `.env`. To roll back, set `IMAGE_TAG` in `.env` to an earlier commit SHA. This does not undo database migrations.
+The script replaces the VM's `docker-compose.yml` with `docker-compose.prod.yml` from `dev`, so do not edit that file on the VM; change settings in the VM's `.env`. To roll back, set `IMAGE_TAG` in `.env` to an earlier commit SHA. This does not undo database migrations.
 
-CI (`.github/workflows/ci.yml`) runs on every pull request targeting `dev` or `main`. Its jobs:
+CI (`.github/workflows/ci.yml`) runs on every pull request targeting `dev` or `main`, and again after each merge into `dev`, before anything is published. Its jobs:
 
 | Job | What it checks |
 | --- | --- |

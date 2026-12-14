@@ -3,10 +3,12 @@ name: CI
 on:
   pull_request:
     branches: [dev, main]
+  # deploy.yml runs these same checks before it publishes.
+  workflow_call:
 
 # A new push to the same PR cancels the run that is still going.
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
