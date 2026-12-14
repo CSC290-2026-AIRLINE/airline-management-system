@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { AlertCircle, Loader2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@customer-web/components/ui/alert'
 import { Badge } from '@customer-web/components/ui/badge'
 import { Button } from '@customer-web/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@customer-web/components/ui/card'
+import { Label } from '@customer-web/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@customer-web/components/ui/radio-group'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@customer-web/components/ui/dialog'
 import { Separator } from '@customer-web/components/ui/separator'
 import { Skeleton } from '@customer-web/components/ui/skeleton'
@@ -587,6 +589,9 @@ function PayPageContent({
  * Compensation vouchers (feature 5b) the shipper can spend on this payment. One can be used, whole; checkout checks it again
  * and says so if it can no longer be used. A customer with no usable voucher does not see it.
  */
+/** The radio value for "no voucher": a group's value is a string, and a voucher code is never this. */
+const NO_VOUCHER = 'none'
+
 function VoucherPicker({
   vouchers,
   selected,
@@ -598,42 +603,45 @@ function VoucherPicker({
   onChange: (code: string | null) => void
   disabled: boolean
 }) {
+  const id = useId()
   if (vouchers.length === 0) return null
 
+  const optionClass = 'cursor-pointer items-start gap-3 rounded-md border p-3 has-data-checked:border-primary has-data-checked:bg-accent'
+
   return (
-    <fieldset className="mb-4 space-y-2 text-sm" disabled={disabled}>
-      <legend className="mb-1 font-medium">Voucher</legend>
-      <label className="flex cursor-pointer items-start gap-2">
-        <input
-          type="radio"
-          name="voucher"
-          className="mt-0.5 size-4 accent-primary"
-          checked={selected === null}
-          onChange={() => onChange(null)}
-        />
-        <span>Don&apos;t use a voucher</span>
-      </label>
-      {vouchers.map((voucher) => (
-        <label key={voucher.id} className="flex cursor-pointer items-start gap-2">
-          <input
-            type="radio"
-            name="voucher"
-            className="mt-0.5 size-4 accent-primary"
-            checked={selected === voucher.code}
-            onChange={() => onChange(voucher.code)}
-          />
-          <span>
-            <span className="font-mono">{voucher.code}</span> · {fmtMoney(voucher.currency, voucher.amount)}
-            <small className="block text-xs text-muted-foreground">
-              {voucher.description} Valid until {fmtDate(voucher.expires_at)}.
-            </small>
-          </span>
-        </label>
-      ))}
+    <div className="mb-4 space-y-2 text-sm">
+      <div id={`${id}-title`} className="font-medium">
+        Voucher
+      </div>
+      <RadioGroup
+        value={selected ?? NO_VOUCHER}
+        onValueChange={(value) => onChange(value === NO_VOUCHER ? null : value)}
+        disabled={disabled}
+        aria-labelledby={`${id}-title`}
+        className="gap-2"
+      >
+        <Label htmlFor={`${id}-none`} className={optionClass}>
+          <RadioGroupItem id={`${id}-none`} value={NO_VOUCHER} className="mt-0.5" />
+          <span className="font-normal">Don&apos;t use a voucher</span>
+        </Label>
+        {vouchers.map((voucher) => (
+          <Label key={voucher.id} htmlFor={`${id}-${voucher.id}`} className={optionClass}>
+            <RadioGroupItem id={`${id}-${voucher.id}`} value={voucher.code} className="mt-0.5" />
+            <span className="grid gap-0.5 font-normal">
+              <span>
+                <span className="font-mono">{voucher.code}</span> · {fmtMoney(voucher.currency, voucher.amount)}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {voucher.description} Valid until {fmtDate(voucher.expires_at)}.
+              </span>
+            </span>
+          </Label>
+        ))}
+      </RadioGroup>
       <p className="text-xs text-muted-foreground">
         A voucher is used once, in full. If it is worth more than the freight, the excess is forfeited.
       </p>
-    </fieldset>
+    </div>
   )
 }
 
