@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, CircleAlert, PlaneTakeoff } from 'lucide-react'
-import { AIRPORTS, airportCity } from '@customer-web/features/booking-search/components/airports'
+import type { DestinationFare } from '@customer-web/features/booking-search/api/types'
+import { airportCity } from '@customer-web/features/booking-search/components/airports'
 import { flightSearchParamsFromState } from '@customer-web/features/booking-search/search-params'
 import { Alert, AlertDescription, AlertTitle } from '@customer-web/components/ui/alert'
 import { Badge } from '@customer-web/components/ui/badge'
@@ -10,13 +11,16 @@ import { Card, CardContent, CardDescription, CardTitle } from '@customer-web/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@customer-web/components/ui/select'
 import { Label } from '@customer-web/components/ui/label'
 import { Skeleton } from '@customer-web/components/ui/skeleton'
-import { DESTINATIONS, formatMoney, type Destination } from './destinations'
-import { useDestinationFares, type DestinationFare } from './useDestinationFares'
+import { DestinationArt } from './DestinationArt'
+import { countryName, destinationImage, formatMoney } from './destinations'
+import { useDestinationFares } from './useDestinationFares'
 
 const shortDay = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
 
-function DestinationCard({ destination, fare, origin }: { destination: Destination; fare: DestinationFare; origin: string }) {
-  const when = shortDay.format(new Date(`${fare.date}T12:00:00Z`))
+function DestinationCard({ destination, origin, originCity }: { destination: DestinationFare; origin: string; originCity: string }) {
+  const when = shortDay.format(new Date(`${destination.date}T12:00:00Z`))
+  const country = countryName(destination.country)
+  const image = destinationImage(destination.code)
   return (
     <Link
       to="/search"
@@ -24,7 +28,7 @@ function DestinationCard({ destination, fare, origin }: { destination: Destinati
       search={flightSearchParamsFromState({
         form: {
           tripType: 'one_way',
-          legs: [{ origin, destination: destination.code, date: fare.date }],
+          legs: [{ origin, destination: destination.code, date: destination.date }],
           adults: 1,
           children: 0,
           infants: 0,
@@ -34,13 +38,17 @@ function DestinationCard({ destination, fare, origin }: { destination: Destinati
         sort: 'price',
         picks: [],
       })}
-      aria-label={`${destination.city}, ${destination.country}. One way from ${airportCity(origin)} on ${when}, from ${formatMoney(fare.price, fare.currency)}`}
+      aria-label={`${destination.city}, ${country}. One way from ${originCity} on ${when}, from ${formatMoney(destination.price, destination.currency)}`}
       className="group flex w-full rounded-xl no-underline outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       <Card className="w-full gap-0 overflow-hidden py-0 transition-shadow group-hover:shadow-lg">
         <div className="relative h-[190px] p-3.5">
-          <img src={destination.image} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
-          <Badge className="relative">{destination.country}</Badge>
+          {image ? (
+            <img src={image} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
+          ) : (
+            <DestinationArt code={destination.code} className="absolute inset-0 size-full" />
+          )}
+          <Badge className="relative">{country}</Badge>
         </div>
         <CardContent className="flex flex-1 flex-col gap-1 py-6">
           <CardTitle className="text-xl">{destination.city}</CardTitle>
@@ -48,7 +56,7 @@ function DestinationCard({ destination, fare, origin }: { destination: Destinati
           <div className="mt-auto flex items-center justify-between gap-3 pt-4">
             <div className="flex flex-col gap-0.5">
               <span className="text-xs text-muted-foreground">One way from</span>
-              <span className="font-serif text-subheading font-bold">{formatMoney(fare.price, fare.currency)}</span>
+              <span className="font-serif text-subheading font-bold">{formatMoney(destination.price, destination.currency)}</span>
             </div>
             {/* The whole card is the link, so this only has the look of a button and is not a second control. */}
             <Button asChild size="icon" className="bg-brand-accent text-on-brand-accent group-hover:bg-brand-accent/90">
@@ -79,6 +87,13 @@ function CardSkeleton() {
 export function TrendingDestinations() {
   const [origin, setOrigin] = useState('BKK')
   const state = useDestinationFares(origin)
+  // Kept from the last answer, so the dropdown does not empty while the next origin loads.
+  const [origins, setOrigins] = useState([{ code: 'BKK', city: 'Bangkok' }])
+  if (state.status === 'ready' && state.origins.length && state.origins !== origins) setOrigins(state.origins)
+  const originCity = origins.find((airport) => airport.code === origin)?.city ?? airportCity(origin)
+  // A city with two airports (Bangkok) needs the code to tell them apart.
+  const originLabel = (airport: { code: string; city: string }) =>
+    origins.filter((other) => other.city === airport.city).length > 1 ? `${airport.city} (${airport.code})` : airport.city
 
   return (
     <section aria-labelledby="trending-heading" className="flex flex-col gap-7">
@@ -96,9 +111,9 @@ export function TrendingDestinations() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {AIRPORTS.map((airport) => (
+              {origins.map((airport) => (
                 <SelectItem key={airport.code} value={airport.code}>
-                  {airport.city}
+                  {originLabel(airport)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -109,8 +124,8 @@ export function TrendingDestinations() {
       <div aria-live="polite" aria-busy={state.status === 'loading'}>
         {state.status === 'loading' && (
           <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4" aria-label="Loading fares">
-            {DESTINATIONS.map((destination) => (
-              <li key={destination.code} className="flex">
+            {Array.from({ length: 4 }, (_, index) => (
+              <li key={index} className="flex">
                 <CardSkeleton />
               </li>
             ))}
@@ -130,17 +145,17 @@ export function TrendingDestinations() {
           </Alert>
         )}
         {state.status === 'ready' &&
-          (Object.keys(state.fares).length === 0 ? (
+          (state.destinations.length === 0 ? (
             <Alert>
               <PlaneTakeoff />
-              <AlertTitle>No fares from {airportCity(origin)} yet</AlertTitle>
+              <AlertTitle>No fares from {originCity} yet</AlertTitle>
               <AlertDescription>There are no bookable economy fares in the next three weeks. Try another departure city.</AlertDescription>
             </Alert>
           ) : (
             <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-              {DESTINATIONS.filter((destination) => state.fares[destination.code]).map((destination) => (
+              {state.destinations.map((destination) => (
                 <li key={destination.code} className="flex">
-                  <DestinationCard destination={destination} fare={state.fares[destination.code]} origin={origin} />
+                  <DestinationCard destination={destination} origin={origin} originCity={originCity} />
                 </li>
               ))}
             </ul>
