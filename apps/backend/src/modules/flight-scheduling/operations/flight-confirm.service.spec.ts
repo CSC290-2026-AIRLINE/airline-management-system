@@ -49,6 +49,7 @@ describe('FlightConfirmService.confirm', () => {
     publisher as never,
     approvals,
     requests as never,
+    { now: () => new Date('2026-01-01T00:00:00Z') },
   )
 
   beforeEach(() => {
@@ -204,7 +205,7 @@ describe('FlightConfirmService.confirm', () => {
 })
 
 describe('FlightConfirmService.confirmBatch', () => {
-  const service = new FlightConfirmService({} as never, {} as never, {} as never, {} as never, {} as never, {} as never)
+  const service = new FlightConfirmService({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never)
   const confirm = jest.spyOn(service, 'confirm')
   const flight = (number: string, dep: string) =>
     input({ approval_id: `approval-${number}`, flight_number: number, scheduled_dep_at: new Date(dep) })

@@ -78,9 +78,15 @@ describe('AircraftRequestService', () => {
       count: jest.fn(),
     },
     flight_setting: { findUnique: jest.fn(() => Promise.resolve(null)) },
+    flight_pattern: { findUnique: jest.fn() },
     route: {
       findUnique: jest.fn(() =>
-        Promise.resolve({ is_active: true, ...flight().route, airport_route_originToairport: { timezone: 'Asia/Bangkok' } }),
+        Promise.resolve({
+          is_active: true,
+          ...flight().route,
+          airport_route_originToairport: { timezone: 'Asia/Bangkok', is_active: true },
+          airport_route_destinationToairport: { is_active: true },
+        }),
       ),
     },
   }
@@ -185,6 +191,42 @@ describe('AircraftRequestService', () => {
     expect(store.rows).toHaveLength(0)
   })
 
+  it.each([
+    ['origin', 'airport_route_originToairport', 'Airport BKK is not active'],
+    ['destination', 'airport_route_destinationToairport', 'Airport CNX is not active'],
+  ])('refuses a new-flight request when the %s airport is inactive', async (_name, airport, message) => {
+    const route = await db.route.findUnique()
+    db.route.findUnique.mockResolvedValueOnce({ ...route, [airport]: { timezone: 'Asia/Bangkok', is_active: false } })
+    await expect(newFlight()).rejects.toThrow(message)
+    expect(store.rows).toHaveLength(0)
+  })
+
+  it('accepts the older flight number of a saved pattern without storing the pattern', async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ value: 'PY' } as never)
+    db.flight_pattern.findUnique.mockResolvedValue({ flight_number: 'XX901' })
+    const body = {
+      route_id: 'r',
+      flight_number: 'XX901',
+      service_date: flight().service_date,
+      dep_at: DEP,
+      arr_at: flight().arr_at,
+    }
+    await expect(service.create({ new_flight: body, reason: [] }, STAFF)).rejects.toThrow('flight_number must be PY')
+    await expect(service.create({ new_flight: { ...body, pattern_id: 'p' }, reason: [] }, STAFF)).resolves.toMatchObject({
+      status: 'pending',
+    })
+    expect(store.rows[0]).not.toHaveProperty('pattern_id')
+    db.flight_setting.findUnique.mockResolvedValue(null)
+  })
+
+  it('does not read a day that does not exist as the next one', () => {
+    const body = { route_id: FLIGHT, flight_number: 'XX901', dep_at: '2026-03-02T03:00:00Z', arr_at: '2026-03-02T04:00:00Z' }
+    expect(() => parseAircraftRequestBody({ ...body, service_date: '2026-02-30' })).toThrow()
+    expect(parseAircraftRequestBody({ ...body, service_date: '2026-03-02' }).new_flight?.service_date).toEqual(
+      new Date('2026-03-02T00:00:00Z'),
+    )
+  })
+
   it('runs the gates again when a new-flight offer is accepted', async () => {
     const { id } = await newFlight()
     await offer(id)
@@ -241,12 +283,14 @@ describe('AircraftRequestService', () => {
     expect(store.rows.map((r) => r.status)).toEqual(['cancelled', 'pending'])
   })
 
-  it.each(['expired', 'cancelled'] as const)('reads accepted rows too when listing %s', async (status) => {
+  it.each(['expired', 'cancelled'] as const)('reads accepted new flights, not replacements, when listing %s', async (status) => {
     const findMany = jest.fn(() => Promise.resolve([]))
     await new DbAircraftRequestStore({ aircraft_request: { findMany } } as never).list({ status, take: 1 })
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ status: { in: [status, 'pending', 'offered', 'accepted'] } }) as object,
+        where: expect.objectContaining({
+          OR: [{ status: { in: [status, 'pending', 'offered'] } }, { status: 'accepted', purpose: 'new_flight' }],
+        }) as object,
       }),
     )
   })

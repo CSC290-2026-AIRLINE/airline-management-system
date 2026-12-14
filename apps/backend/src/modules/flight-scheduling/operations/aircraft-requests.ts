@@ -53,6 +53,7 @@ export type NewAircraftRequest = Omit<
 >
 
 export interface RequestFilter {
+  purpose?: AircraftRequestRow['purpose']
   status?: RequestStatus
   flight_number?: string
   service_date?: Date
@@ -94,11 +95,15 @@ export class DbAircraftRequestStore implements AircraftRequestStore {
     return (await this.db.aircraft_request.findUnique({ where: { id } })) as AircraftRequestRow | null
   }
 
-  async list({ status, flight_number, service_date, cursor, take }: RequestFilter) {
-    // A stored pending, offered or accepted row may be shown as expired or cancelled, so those filters read them too.
-    const stored = status === 'expired' || status === 'cancelled' ? { in: [status, ...OPEN_STATUSES, 'accepted'] } : status
+  async list({ status, purpose, flight_number, service_date, cursor, take }: RequestFilter) {
+    // A stored pending, offered or accepted new-flight row may be shown as expired or cancelled, so those filters read them too.
+    // An accepted replacement never changes, so it is left out rather than filling a page that is then filtered away.
+    const stored =
+      status === 'expired' || status === 'cancelled'
+        ? { OR: [{ status: { in: [status, ...OPEN_STATUSES] } }, { status: 'accepted', purpose: 'new_flight' }] }
+        : { status }
     return (await this.db.aircraft_request.findMany({
-      where: { status: stored, flight_number, service_date },
+      where: { ...stored, purpose, flight_number, service_date },
       orderBy: [{ requested_at: 'desc' }, { id: 'desc' }],
       take,
       ...(cursor && { cursor: { id: cursor }, skip: 1 }),

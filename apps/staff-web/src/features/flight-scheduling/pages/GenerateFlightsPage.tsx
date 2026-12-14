@@ -30,6 +30,7 @@ import {
 } from '../generate-flights'
 import { useAircraft } from '../hooks/useAircraft'
 import { useNotice } from '../hooks/useNotice'
+import { listRequests, useRequestLookup } from '../hooks/useRequestLookup'
 import { useResource } from '../hooks/useResource'
 import { BASE, errorMessage, usePagedList } from '../hooks/usePagedList'
 import { CONNECTED } from '../connected'
@@ -146,6 +147,13 @@ export function GenerateFlightsPage({ pattern, request }: { pattern?: string; re
     return { complete, error: f !== '' && !prefixOk ? hint : undefined }
   }
   const [notice, say] = useNotice()
+  // One lookup for every "Request aircraft" button, and only once a row needs one.
+  const openRequests = useRequestLookup(
+    fetchWithAuth,
+    CONNECTED.aircraftRequests && rows.some((r) => r.check === 'failed' && r.requestReasons?.length)
+      ? ['status=pending', 'status=offered', 'status=accepted&purpose=new_flight']
+      : null,
+  )
 
   function toggle(id: string) {
     const next = new Set(selected)
@@ -243,17 +251,10 @@ export function GenerateFlightsPage({ pattern, request }: { pattern?: string; re
   // An accepted request outlives the preview: put its aircraft on the same flight again and rerun the gates.
   async function fillAccepted(previewed: Row[]) {
     if (!CONNECTED.aircraftRequests) return
-    const data: AircraftRequestRow[] = []
+    let data: AircraftRequestRow[]
     // A failure here is only reported: it must not throw away the preview.
     try {
-      let cursor: string | null = null
-      do {
-        const res: Response = await fetchWithAuth(`${BASE}/aircraft-requests?status=accepted&limit=100${cursor ? `&cursor=${cursor}` : ''}`)
-        if (!res.ok) return say(await errorMessage(res))
-        const page = (await res.json()) as { data: AircraftRequestRow[]; nextCursor: string | null }
-        data.push(...page.data)
-        cursor = page.nextCursor
-      } while (cursor)
+      data = await listRequests(fetchWithAuth, 'status=accepted&purpose=new_flight')
     } catch (e) {
       return say(e instanceof Error ? e.message : String(e))
     }
@@ -443,10 +444,14 @@ export function GenerateFlightsPage({ pattern, request }: { pattern?: string; re
     fetchWithAuth,
   )
   const continued = useRef(false)
+  // A list that failed to load says nothing about the request's route, so it is reported on its own and nothing is marked handled.
+  const listError = timetables.error ?? routes.error ?? airports.error
+  const continueError = requested.data && listError ? `Cannot continue ${requested.data.flight_number}: ${listError}` : null
   // Once the request and the lists it needs have loaded, put its flight in the preview. Only once: the user may discard it.
   useEffect(() => {
     const r = requested.data
     if (continued.current || !r || timetables.loading || routes.loading || airports.loading) return
+    if (listError) return
     continued.current = true
     const route = routeById.get(r.route_id)
     const from = airports.rows.find((a) => a.iata_code === route?.origin)
@@ -461,7 +466,15 @@ export function GenerateFlightsPage({ pattern, request }: { pattern?: string; re
       key: `${flight.flight}-${flight.date}`,
       origin: route.origin,
       destination: route.destination,
-      patternId: timetables.rows.find((t) => t.route_id === r.route_id && t.flight_number === r.flight_number)?.id ?? null,
+      // Two seasons can share a route and number, so the pattern's period has to cover the date.
+      patternId:
+        timetables.rows.find(
+          (t) =>
+            t.route_id === r.route_id &&
+            t.flight_number === r.flight_number &&
+            t.valid_from.slice(0, 10) <= flight.date &&
+            flight.date <= t.valid_to.slice(0, 10),
+        )?.id ?? null,
       skipped: false,
       note: 'from an aircraft request',
       aircraft: '',
@@ -592,6 +605,11 @@ export function GenerateFlightsPage({ pattern, request }: { pattern?: string; re
           {requested.error && (
             <p className="fs-error" role="alert">
               {requested.error}
+            </p>
+          )}
+          {continueError && (
+            <p className="fs-error" role="alert">
+              {continueError} Reload the page to try again.
             </p>
           )}
           {error && (
@@ -848,8 +866,10 @@ export function GenerateFlightsPage({ pattern, request }: { pattern?: string; re
                                       service_date: r.date,
                                       dep_at: r.depAt,
                                       arr_at: r.arrAt,
+                                      pattern_id: r.patternId,
                                     }}
                                     reasons={r.requestReasons}
+                                    requests={openRequests}
                                   />
                                 )}
                               </>

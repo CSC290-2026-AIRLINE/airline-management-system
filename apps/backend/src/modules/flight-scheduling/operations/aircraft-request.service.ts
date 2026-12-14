@@ -18,8 +18,11 @@ import {
 import { FLIGHT_CLOCK, type FlightClock } from './flight-clock'
 import { FlightOperationsService, legOf } from './flight-operations.service'
 
+const PURPOSES = ['new_flight', 'replacement']
+
 export interface ListAircraftRequestsQueryDto {
   status?: string
+  purpose?: string
   flight_number?: string
   service_date?: string
   cursor?: string
@@ -77,12 +80,15 @@ export class AircraftRequestService {
     const status = query.status as RequestStatus | undefined
     if (status !== undefined && !REQUEST_STATUSES.includes(status))
       throw new BadRequestException(`status must be one of ${REQUEST_STATUSES.join(', ')}`)
+    if (query.purpose !== undefined && !PURPOSES.includes(query.purpose))
+      throw new BadRequestException(`purpose must be one of ${PURPOSES.join(', ')}`)
     if (query.cursor !== undefined && !UUID.test(query.cursor)) throw new BadRequestException('cursor must be a UUID')
     const take = parseLimit(query.limit)
     // ponytail: expired and cancelled are worked out after the query, so a filtered page can be short, and a stale row is not
     // found under its new status until something stores it. Move the rule into the query if the list grows.
     const rows = await this.store.list({
       status,
+      purpose: query.purpose as AircraftRequestRow['purpose'] | undefined,
       flight_number: query.flight_number?.trim().toUpperCase(),
       service_date: query.service_date === undefined ? undefined : parseDate(query.service_date, 'service_date'),
       cursor: query.cursor,
@@ -241,14 +247,16 @@ export class AircraftRequestService {
     input: NonNullable<CreateAircraftRequestInput['new_flight']>,
   ): Promise<Omit<NewAircraftRequest, 'reason' | 'note' | 'requested_by' | 'requested_at'>> {
     const route = await this.route(input.route_id)
-    await assertFlightNumber(this.db, input.flight_number)
+    // The pattern only decides whether an older flight number is allowed; the request does not store it.
+    const { pattern_id, ...flight } = input
+    await assertFlightNumber(this.db, input.flight_number, pattern_id)
     if (input.dep_at <= this.clock.now()) throw new ConflictException('The departure time has passed')
     const localDate = formatLocal(input.dep_at, route.airport_route_originToairport.timezone).slice(0, 10)
     if (localDate !== input.service_date.toISOString().slice(0, 10))
       throw new UnprocessableEntityException(`service_date must be ${localDate}, the departure's local date at ${route.origin}`)
     if (await this.db.flight.count({ where: { flight_number: input.flight_number, service_date: input.service_date } }))
       throw new ConflictException(`flight ${input.flight_number} already exists on ${localDate}`)
-    return { ...input, purpose: 'new_flight', flight_id: null, flight_aircraft_id: null }
+    return { ...flight, purpose: 'new_flight', flight_id: null, flight_aircraft_id: null }
   }
 
   private async route(routeId: string) {
@@ -259,10 +267,15 @@ export class AircraftRequestService {
         origin: true,
         destination: true,
         distance_km: true,
-        airport_route_originToairport: { select: { timezone: true } },
+        airport_route_originToairport: { select: { timezone: true, is_active: true } },
+        airport_route_destinationToairport: { select: { is_active: true } },
       },
     })
+    // The same checks as confirm, so a request is never taken for a flight that cannot be saved.
     if (!route?.is_active) throw new UnprocessableEntityException('Route is unknown or not active')
+    if (!route.airport_route_originToairport.is_active) throw new UnprocessableEntityException(`Airport ${route.origin} is not active`)
+    if (!route.airport_route_destinationToairport.is_active)
+      throw new UnprocessableEntityException(`Airport ${route.destination} is not active`)
     return route
   }
 
