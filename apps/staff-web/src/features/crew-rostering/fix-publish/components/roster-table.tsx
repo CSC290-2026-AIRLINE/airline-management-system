@@ -139,8 +139,8 @@ export function RosterTable({ assignments, openBreaks, updated, onSickCall, onFi
 
       {updated && (
         <p className="mt-5 rounded-lg bg-info-bg px-4 py-3 text-xs font-medium text-primary/80">
-          A leg has been re-crewed since publishing. The audit log (Feature 15) has the change; crew notification (Feature 13) is not
-          connected yet.
+          A leg has been re-crewed since publishing. The audit log (Feature 15) has the change, and the crew who were added or taken off
+          were emailed (Feature 13).
         </p>
       )}
     </section>

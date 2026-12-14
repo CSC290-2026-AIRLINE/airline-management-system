@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
+import { CrewNotifyModule } from '@backend/modules/crew-rostering/crew-notify/crew-notify.module'
 import { BuildPairingController } from './build-pairing.controller'
 import { BuildPairingService } from './build-pairing.service'
 
@@ -14,7 +15,7 @@ import { BuildPairingService } from './build-pairing.service'
  * Routes are authenticated by default via the global `JwtAuthGuard`; none is `@Public()`.
  */
 @Module({
-  imports: [AuditModule],
+  imports: [AuditModule, CrewNotifyModule],
   controllers: [BuildPairingController],
   providers: [BuildPairingService],
   exports: [BuildPairingService],

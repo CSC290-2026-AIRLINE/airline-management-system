@@ -152,8 +152,8 @@ describe('SetupCrewService.createCrew', () => {
     licenceNumber: 'L-9',
     licenceExpiresOn: '2029-01-01',
     dateOfBirth: null,
-    email: null,
-    phone: null,
+    email: 'new.crew@flython.test',
+    phone: '+66 81 234 5678',
   }
 
   function createSetup() {
