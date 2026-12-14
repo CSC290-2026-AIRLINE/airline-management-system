@@ -38,8 +38,10 @@ export function mrzFromOcrText(text: string): MrzLines | null {
   for (let i = 0; i + 1 < lines.length; i++) {
     if (lines[i][0] !== 'P') continue
     const line1 = repairLine1(lines[i])
-    const line2 = repairLine2(lines[i + 1])
-    if (line1 && line2 && validateMrz(line1, line2).ok && uncheckedFieldsPlausible(line1, line2)) return { line1, line2 }
+    if (!line1) continue
+    for (const line2 of repairLine2Candidates(lines[i + 1])) {
+      if (validateMrz(line1, line2).ok && uncheckedFieldsPlausible(line1, line2)) return { line1, line2 }
+    }
   }
   return null
 }
@@ -80,31 +82,160 @@ export function passportGuide(aspect: number): PassportGuide {
   return { left, top, width, height, bandTop, bandHeight: Math.min(1, top + height * 1.03) - bandTop }
 }
 
+/** Default target pixel width for the cropped MRZ band (~30 px character height for OCR). */
+const DEFAULT_BAND_WIDTH_PX = 1400
+
+export interface BandCrop {
+  sx: number
+  sy: number
+  sw: number
+  sh: number
+  width: number
+  height: number
+  aspect: number
+}
+
+/**
+ * Computes the MRZ band crop and enlarged canvas size for a video frame. Returns null when the video has no valid
+ * non-zero dimensions yet, avoiding a 0x0 canvas that stalls tesseract.js `loadImage`.
+ */
+export function bandCrop(videoWidth: number, videoHeight: number, targetWidth = DEFAULT_BAND_WIDTH_PX): BandCrop | null {
+  if (!Number.isFinite(videoWidth) || !Number.isFinite(videoHeight) || videoWidth <= 0 || videoHeight <= 0) return null
+  const aspect = videoWidth / videoHeight
+  const g = passportGuide(aspect)
+  // Exactly the outline's width: any wider and the page edge or the phone bezel is read as one more character. The MRZ
+  // has about 5 % blank page on each side, so a page held a little off-centre still keeps all 44 characters.
+  const sx = g.left * videoWidth
+  const sw = g.width * videoWidth
+  const sy = g.bandTop * videoHeight
+  const sh = g.bandHeight * videoHeight
+  const scale = Math.min(3, Math.max(1, targetWidth / sw))
+  const width = Math.round(sw * scale)
+  const height = Math.round(sh * scale)
+  if (width <= 0 || height <= 0) return null
+  return { sx, sy, sw, sh, width, height, aspect }
+}
+
+/**
+ * Loads tesseract.js, creates the OCR-B worker and applies scanner parameters. Rejects if tesseract.js reports an error
+ * via `errorHandler` (in tesseract.js 7, loadLanguage/initialize errors leave the `createWorker` promise unsettled),
+ * skips worker creation when cancelled during module load, and terminates the worker on late cancel or setup failure.
+ */
+export async function initOcrWorker<
+  P,
+  W extends {
+    setParameters(params: { tessedit_char_whitelist: string; tessedit_pageseg_mode: P }): Promise<unknown>
+    terminate(): Promise<unknown>
+  },
+>(
+  loadModule: () => Promise<{
+    createWorker: (
+      langs: string,
+      oem: number,
+      options: { langPath: string; gzip: boolean; errorHandler: (err: unknown) => void },
+    ) => Promise<W>
+    PSM: { SINGLE_BLOCK: P }
+  }>,
+  langPath: string,
+  whitelist: string,
+  isCancelled: () => boolean,
+): Promise<W | null> {
+  const { createWorker, PSM } = await loadModule()
+  if (isCancelled()) return null
+
+  let rejectWorkerError!: (err: unknown) => void
+  let settled = false
+  const workerError = new Promise<never>((_resolve, reject) => {
+    rejectWorkerError = reject
+  })
+
+  const createdPromise = createWorker('ocrb_int', 1, {
+    langPath,
+    gzip: false,
+    errorHandler: (err: unknown) => {
+      if (!settled) {
+        settled = true
+        rejectWorkerError(err instanceof Error ? err : new Error(String(err)))
+      }
+    },
+  })
+
+  let worker: W
+  try {
+    worker = await Promise.race([createdPromise, workerError])
+  } catch (err) {
+    settled = true
+    void createdPromise.then(
+      (late) => late.terminate(),
+      () => {},
+    )
+    throw err
+  }
+  settled = true
+
+  if (isCancelled()) {
+    await worker.terminate()
+    return null
+  }
+  try {
+    await worker.setParameters({ tessedit_char_whitelist: whitelist, tessedit_pageseg_mode: PSM.SINGLE_BLOCK })
+  } catch (err) {
+    await worker.terminate()
+    throw err
+  }
+  if (isCancelled()) {
+    await worker.terminate()
+    return null
+  }
+  return worker
+}
+
 /** True when two reads are the same passport, read the same way. */
 export function sameRead(a: MrzLines | null, b: MrzLines | null): boolean {
   return a !== null && b !== null && a.line1 === b.line1 && a.line2 === b.line2
 }
 
 /**
- * Line 1: the trailing filler is restored from its first '<' on, then padded or trimmed to 44. A TD3 line 1 never holds
- * a digit (type, country code and names are letters), so a digit is the letter it looks like.
+ * Line 1: restores trailing filler look-alikes without truncating clean names (e.g. '<<KC' or '<JOHN<K<<<'), then
+ * pads or trims to 44. A TD3 line 1 never holds a digit, so mapped digits become look-alike letters and any remaining
+ * unmapped digit (3, 4, 7, 9) refuses the read.
  */
 function repairLine1(raw: string): string | null {
-  let line = repairTrailingFiller(raw)
+  // Never cross the first '<<' (surname/given-name separator): a given name like KC or CL starts right after it.
+  const givenSep = raw.indexOf('<<', 5)
+  const minStart = givenSep === -1 ? 5 : givenSep + 2
+  let line = repairLine1TrailingFiller(raw, minStart)
   const fill = /<*$/.exec(line)![0].length
   if (line.length > MRZ_LENGTH) {
     if (line.length - MRZ_LENGTH > fill) return null
     line = line.slice(0, MRZ_LENGTH)
   }
   line = line.padEnd(MRZ_LENGTH, '<')
-  return line.replace(/[0-9]/g, (digit) => TO_LETTER[digit] ?? digit)
+  line = line.replace(/[0-9]/g, (digit) => TO_LETTER[digit] ?? digit)
+  if (/[0-9]/.test(line)) return null
+  return line
 }
 
-/** Line 2: the filler before the last two check digits is restored and resized to make 44, then digits and letters by position. */
-function repairLine2(raw: string): string | null {
+/**
+ * Line 2: keeps a clean personal number (e.g. '123<K') intact while still repairing filler look-alikes ('<<<<K<<<<')
+ * when filler corruption is present or check digits fail without repair.
+ */
+function repairLine2Candidates(raw: string): string[] {
+  const plain = finishLine2(raw, false)
+  const repaired = finishLine2(raw, true)
+  const preferRepaired = raw.length > 30 && /<{2,}[KLC]/.test(raw.slice(28, -2))
+  const ordered = preferRepaired ? [repaired, plain] : [plain, repaired]
+  const out: string[] = []
+  for (const candidate of ordered) {
+    if (candidate && !out.includes(candidate)) out.push(candidate)
+  }
+  return out
+}
+
+function finishLine2(raw: string, repairFiller: boolean): string | null {
   if (raw.length < 3) return null
   const tail = raw.slice(-2)
-  const body = repairTrailingFiller(raw.slice(0, -2))
+  const body = repairFiller ? repairTrailingFiller(raw.slice(0, -2)) : raw.slice(0, -2)
   const fill = /<*$/.exec(body)![0].length
   const missing = MRZ_LENGTH - 2 - body.length
   if (missing !== 0 && fill === 0) return null
@@ -113,6 +244,19 @@ function repairLine2(raw: string): string | null {
   const line = resized + tail
   if (line.length !== MRZ_LENGTH) return null
   return replaceAt(replaceAt(line, DIGIT_POSITIONS, TO_DIGIT), LETTER_POSITIONS, TO_LETTER)
+}
+
+/**
+ * Restores trailing '<' filler on line 1 from the first '<' of the trailing look-alike run only when the tail shows
+ * actual filler corruption ('<<' followed by K/L/C), preserving clean single-letter tokens like '<JOHN<K<<<'.
+ */
+function repairLine1TrailingFiller(line: string, minStart: number): string {
+  let start = line.length
+  while (start > minStart && FILLER_LOOKALIKES.test(line[start - 1])) start--
+  const firstFiller = line.indexOf('<', start)
+  if (firstFiller === -1) return line
+  if (!/<{2,}[KLC]/.test(line.slice(firstFiller))) return line
+  return line.slice(0, firstFiller) + '<'.repeat(line.length - firstFiller)
 }
 
 /** In the trailing run of filler look-alikes, everything from its first real '<' on is filler. */

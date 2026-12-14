@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Worker as OcrWorker } from 'tesseract.js'
 import { Button } from '@customer-web/components/ui/button'
-import { type MrzLines, mrzFromOcrText, passportGuide, sameRead } from './mrz-ocr.ts'
+import { type MrzLines, bandCrop, initOcrWorker, mrzFromOcrText, passportGuide, sameRead } from './mrz-ocr.ts'
 import { Message } from './Message.tsx'
 import styles from './flow.module.css'
 
@@ -13,23 +13,16 @@ const HINT_AFTER_MS = 20_000
 type Status = 'loading' | 'scanning' | 'unsupported' | 'camera' | 'engine'
 
 /** Crops the MRZ band out of the current video frame, enlarged, greyscaled and contrast-stretched for the OCR. */
-function drawBand(video: HTMLVideoElement, canvas: HTMLCanvasElement): void {
-  const w = video.videoWidth
-  const h = video.videoHeight
-  const g = passportGuide(w / h)
-  // Exactly the outline's width: any wider and the page edge or the phone bezel is read as one more character. The MRZ
-  // has about 5 % blank page on each side, so a page held a little off-centre still keeps all 44 characters.
-  const sx = g.left * w
-  const sw = g.width * w
-  const sy = g.bandTop * h
-  const sh = g.bandHeight * h
-  const scale = Math.min(3, Math.max(1, BAND_WIDTH_PX / sw))
-  canvas.width = Math.round(sw * scale)
-  canvas.height = Math.round(sh * scale)
+function drawBand(video: HTMLVideoElement, canvas: HTMLCanvasElement): number | null {
+  const crop = bandCrop(video.videoWidth, video.videoHeight, BAND_WIDTH_PX)
+  if (!crop) return null
+  canvas.width = crop.width
+  canvas.height = crop.height
   const ctx = canvas.getContext('2d')
-  if (!ctx) return
+  if (!ctx) return null
   ctx.filter = 'grayscale(1) contrast(1.5)'
-  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
+  ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, canvas.width, canvas.height)
+  return crop.aspect
 }
 
 /**
@@ -58,11 +51,28 @@ export function PassportScan({ onRead, onCancel }: { onRead: (lines: MrzLines) =
     let cancelled = false
     let stream: MediaStream | null = null
     let worker: OcrWorker | null = null
+    let lastAspect = 16 / 9
     const canvas = document.createElement('canvas')
     const hint = setTimeout(() => setSlow(true), HINT_AFTER_MS)
+    const syncAspect = () => {
+      if (element.videoWidth > 0 && element.videoHeight > 0) {
+        const next = element.videoWidth / element.videoHeight
+        if (Math.abs(next - lastAspect) > 1e-4) {
+          lastAspect = next
+          setAspect(next)
+        }
+      }
+    }
+    element.addEventListener('loadedmetadata', syncAspect)
+    element.addEventListener('resize', syncAspect)
     const stopCamera = () => {
       stream?.getTracks().forEach((track) => track.stop())
       element.srcObject = null
+    }
+    const stopWorker = () => {
+      const current = worker
+      worker = null
+      void current?.terminate()
     }
 
     const run = async () => {
@@ -72,7 +82,7 @@ export function PassportScan({ onRead, onCancel }: { onRead: (lines: MrzLines) =
         element.srcObject = stream
         await element.play()
         if (cancelled) return
-        setAspect(element.videoWidth / element.videoHeight || 16 / 9)
+        syncAspect()
       } catch (err: unknown) {
         stopCamera()
         if (!cancelled) {
@@ -83,37 +93,46 @@ export function PassportScan({ onRead, onCancel }: { onRead: (lines: MrzLines) =
       }
 
       try {
-        const { createWorker, PSM } = await import('tesseract.js')
-        const created = await createWorker('ocrb_int', 1, {
-          // The worker fetches from inside a Web Worker, so the model URL must be absolute.
-          langPath: new URL(`${import.meta.env.BASE_URL}tessdata`, window.location.href).href,
-          gzip: false,
-        })
-        if (cancelled) return void created.terminate()
-        worker = created
-        await worker.setParameters({ tessedit_char_whitelist: WHITELIST, tessedit_pageseg_mode: PSM.SINGLE_BLOCK })
+        // The worker fetches from inside a Web Worker, so the model URL must be absolute.
+        const langPath = new URL(`${import.meta.env.BASE_URL}tessdata`, window.location.href).href
+        worker = await initOcrWorker(
+          () => import('tesseract.js'),
+          langPath,
+          WHITELIST,
+          () => cancelled,
+        )
       } catch {
         stopCamera()
+        stopWorker()
         if (!cancelled) setStatus('engine')
         return
       }
-      if (cancelled) return
+      if (cancelled || !worker) return
       setStatus('scanning')
 
       // One frame at a time; a read counts once the same two lines come back from the next frame too.
       let previous: MrzLines | null = null
       while (!cancelled) {
-        if (element.readyState < 2) {
+        if (element.readyState < 2 || element.videoWidth <= 0 || element.videoHeight <= 0) {
           await new Promise((resolve) => setTimeout(resolve, 100))
           continue
         }
-        drawBand(element, canvas)
+        const frameAspect = drawBand(element, canvas)
+        if (frameAspect === null) {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          continue
+        }
+        if (Math.abs(frameAspect - lastAspect) > 1e-4) {
+          lastAspect = frameAspect
+          setAspect(frameAspect)
+        }
         const { data } = await worker.recognize(canvas)
         if (cancelled) return
         const lines = mrzFromOcrText(data.text)
         if (lines && sameRead(previous, lines)) {
-          // The webcam light goes off at once; the worker ends when the panel closes.
+          // The webcam light goes off at once and the worker ends immediately.
           stopCamera()
+          stopWorker()
           read.current(lines)
           return
         }
@@ -123,14 +142,17 @@ export function PassportScan({ onRead, onCancel }: { onRead: (lines: MrzLines) =
 
     void run().catch(() => {
       stopCamera()
+      stopWorker()
       if (!cancelled) setStatus('engine')
     })
 
     return () => {
       cancelled = true
       clearTimeout(hint)
+      element.removeEventListener('loadedmetadata', syncAspect)
+      element.removeEventListener('resize', syncAspect)
       stopCamera()
-      void worker?.terminate()
+      stopWorker()
     }
   }, [supported])
 

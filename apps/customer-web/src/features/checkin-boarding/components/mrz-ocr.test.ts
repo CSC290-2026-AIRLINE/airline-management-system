@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mrzFromOcrText, passportGuide, sameRead } from './mrz-ocr.ts'
+import { buildLine2 } from '../domain/mrz.ts'
+import { bandCrop, initOcrWorker, mrzFromOcrText, passportGuide, sameRead } from './mrz-ocr.ts'
 
 /** The two lines of each of the 14 demo passports (the seed's passengers; Anna keeps the ICAO specimen). */
 const DEMO: Array<[string, string]> = [
@@ -131,4 +132,141 @@ test('a read is confirmed only by the same two lines again', () => {
   assert.equal(sameRead(a, { line1: NARONG[0], line2 }), false)
   assert.equal(sameRead(null, a), false)
   assert.equal(sameRead(a, null), false)
+})
+
+test('clean given names and middle initials made of K, L or C are not truncated', () => {
+  const gbrLine1 = 'P<GBRSMITH<<KC<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<'
+  const gbrLine2 = buildLine2({ number: 'GB1234567', nationality3: 'GBR', dob: '900101', sex: 'M', expiry: '311231' })
+  assert.deepEqual(read(gbrLine1, gbrLine2), { line1: gbrLine1, line2: gbrLine2 })
+
+  const korLine1 = 'P<KORLEE<<CL<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<'
+  const korLine2 = buildLine2({ number: 'KR1234567', nationality3: 'KOR', dob: '910226', sex: 'F', expiry: '311231' })
+  assert.deepEqual(read(korLine1, korLine2), { line1: korLine1, line2: korLine2 })
+
+  const usaLine1 = 'P<USASMITH<<JOHN<K<<<<<<<<<<<<<<<<<<<<<<<<<<'
+  const usaLine2 = buildLine2({ number: 'US1234567', nationality3: 'USA', dob: '850515', sex: 'M', expiry: '311231' })
+  assert.deepEqual(read(usaLine1, usaLine2), { line1: usaLine1, line2: usaLine2 })
+})
+
+test('line 2 keeps a valid personal number containing <K while still repairing misread filler', () => {
+  const [line1] = ANNA
+  const personalLine2 = buildLine2({
+    number: 'L898902C3',
+    nationality3: 'UTO',
+    dob: '740812',
+    sex: 'F',
+    expiry: '300415',
+    personal: '123<K',
+  })
+  assert.deepEqual(read(line1, personalLine2), { line1, line2: personalLine2 })
+
+  const [narong1, narong2] = NARONG
+  const misreadFiller = `${narong2.slice(0, 28)}<<<<K<<<<<<<<<${narong2.slice(42)}`
+  assert.deepEqual(read(narong1, misreadFiller), { line1: narong1, line2: narong2 })
+})
+
+test('unmapped digits in line 1 are refused instead of leaking into the name', () => {
+  const [line1, line2] = NARONG
+  for (const digit of ['3', '4', '7', '9']) {
+    assert.equal(read(line1.replace('NARONG', `NAR${digit}NG`), line2), null, `digit ${digit}`)
+  }
+})
+
+test('bandCrop rejects zero or non-finite video dimensions and returns positive crop dimensions otherwise', () => {
+  assert.equal(bandCrop(0, 0), null)
+  assert.equal(bandCrop(1280, 0), null)
+  assert.equal(bandCrop(0, 720), null)
+  assert.equal(bandCrop(Number.NaN, 720), null)
+  const crop = bandCrop(640, 480)
+  assert.ok(crop !== null)
+  assert.ok(Math.abs(crop.aspect - 4 / 3) < 1e-9)
+  assert.ok(crop.width > 0 && crop.height > 0)
+})
+
+test('initOcrWorker rejects when errorHandler fires on an unsettled createWorker promise', async () => {
+  await assert.rejects(
+    () =>
+      initOcrWorker(
+        async () => ({
+          PSM: { SINGLE_BLOCK: '6' },
+          createWorker: (_langs, _oem, options) => {
+            queueMicrotask(() => options.errorHandler(new Error('model 404')))
+            return new Promise(() => {})
+          },
+        }),
+        'https://example.test/tessdata',
+        'ABC',
+        () => false,
+      ),
+    /model 404/,
+  )
+})
+
+test('initOcrWorker skips worker creation if cancelled while loading the module', async () => {
+  let cancelled = false
+  let createCalled = false
+  const worker = await initOcrWorker(
+    async () => {
+      cancelled = true
+      return {
+        PSM: { SINGLE_BLOCK: '6' },
+        createWorker: async () => {
+          createCalled = true
+          return { setParameters: async () => ({}), terminate: async () => ({}) }
+        },
+      }
+    },
+    'https://example.test/tessdata',
+    'ABC',
+    () => cancelled,
+  )
+  assert.equal(worker, null)
+  assert.equal(createCalled, false)
+})
+
+test('initOcrWorker terminates the worker if setParameters fails or cancel happens mid-init', async () => {
+  let terminatedOnError = 0
+  await assert.rejects(
+    () =>
+      initOcrWorker(
+        async () => ({
+          PSM: { SINGLE_BLOCK: '6' },
+          createWorker: async () => ({
+            setParameters: async () => {
+              throw new Error('param fail')
+            },
+            terminate: async () => {
+              terminatedOnError++
+            },
+          }),
+        }),
+        'https://example.test/tessdata',
+        'ABC',
+        () => false,
+      ),
+    /param fail/,
+  )
+  assert.equal(terminatedOnError, 1)
+
+  let cancelled = false
+  let terminatedOnCancel = 0
+  const worker = await initOcrWorker(
+    async () => ({
+      PSM: { SINGLE_BLOCK: '6' },
+      createWorker: async () => {
+        cancelled = true
+        return {
+          setParameters: async () => ({}),
+          terminate: async () => {
+            terminatedOnCancel++
+          },
+        }
+      },
+    }),
+    'https://example.test/tessdata',
+    'ABC',
+    () => cancelled,
+  )
+  assert.equal(worker, null)
+  assert.equal(terminatedOnCancel, 1)
 })
