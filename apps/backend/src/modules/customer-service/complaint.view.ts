@@ -16,7 +16,32 @@ const FLIGHT = {
 } as const
 
 /** A booking and the flights on it, to find the booking that holds a complaint's flight. */
-const BOOKING_FLIGHTS = { select: { booking_reference: true, booking_segment: { select: { flight_id: true } } } } as const
+const BOOKING_FLIGHTS = {
+  select: { booking_reference: true, status: true, booking_segment: { select: { flight_id: true } } },
+} as const
+
+/** What `caseBookingReference` reads, for a query that does not load the whole case. */
+export const CASE_BOOKING_SELECT = {
+  booking_passenger: { select: { booking: { select: { booking_reference: true } } } },
+  customer: { select: { booking: BOOKING_FLIGHTS } },
+  passenger: { select: { booking_passenger: { select: { booking: BOOKING_FLIGHTS } } } },
+  flight_complaint: { select: { flight_id: true } },
+  food_complaint: { select: { flight_id: true } },
+} satisfies Prisma.complaint_caseSelect
+
+/**
+ * The booking a case is about: the one saved on it (Feature 10), else the booking the complainant made or travels on that
+ * holds the complaint's flight, a confirmed one first. An employee complaint has none. The page shows it, and a
+ * compensation payout goes to it, so both read it here.
+ */
+export function caseBookingReference(row: Prisma.complaint_caseGetPayload<{ select: typeof CASE_BOOKING_SELECT }>): string | null {
+  if (row.booking_passenger?.booking) return row.booking_passenger.booking.booking_reference
+  const flightId = (row.flight_complaint ?? row.food_complaint)?.flight_id
+  if (!flightId) return null
+  const own = [...(row.customer?.booking ?? []), ...(row.passenger?.booking_passenger ?? []).map((bp) => bp.booking)]
+  const onFlight = own.filter((b) => b.booking_segment.some((s) => s.flight_id === flightId))
+  return (onFlight.find((b) => b.status === 'confirmed') ?? onFlight[0])?.booking_reference ?? null
+}
 
 /** Everything a list row needs, loaded in one query. */
 export const CASE_INCLUDE = {
@@ -222,11 +247,7 @@ export function toComplaintView(row: CaseRow, now: Date): ComplaintView {
   // Complaints are account-only: a case comes from a signed-in customer or from Feature 10 (lost bag).
   const fromSource: ComplaintView['fromSource'] = row.source === 'feature_10' ? 'Feature 10' : 'Customer'
 
-  // The booking that holds the complaint's flight: one the complainant made or travels on. An employee complaint has none.
-  const flightId = details?.flight_id
-  const ownBookings = [...(row.customer?.booking ?? []), ...(row.passenger?.booking_passenger ?? []).map((bp) => bp.booking)]
-  const flightBooking = flightId ? ownBookings.find((b) => b.booking_segment.some((s) => s.flight_id === flightId)) : undefined
-  const bookingRef = row.booking_passenger?.booking?.booking_reference ?? flightBooking?.booking_reference ?? null
+  const bookingRef = caseBookingReference(row)
 
   // An employee complaint has no flight: its location and the staff member named are in `location` and `staffName`.
   const flightRoute = details?.flight

@@ -2,6 +2,8 @@ import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import type {
   CaseStatus,
   Complaint,
+  ComplaintFilters,
+  ComplaintPage,
   DeliveryLogFilters,
   StaffChartsResponse,
   StaffComplaintCounts,
@@ -12,6 +14,14 @@ import type {
 
 export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : 'Something went wrong'
+}
+
+/** `?a=1&b=2` from the filters that are set. */
+function queryString(filters: object): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, String(value))
+  const query = params.toString()
+  return query ? `?${query}` : ''
 }
 
 export function useComplaintsApi() {
@@ -31,8 +41,9 @@ export function useComplaintsApi() {
   }
 
   return {
-    /** The inbox list (newest 500 open and 500 finished); `search` matches a case number or contact email. */
-    list: (search?: string) => request<Complaint[]>(search ? `?${new URLSearchParams({ search })}` : ''),
+    /** One page of the queue; `search` matches a case number or contact email. */
+    list: (filters: ComplaintFilters = {}) => request<ComplaintPage>(queryString(filters)),
+    get: (id: string) => request<Complaint>(`/${id}`),
     /** Cases per status over every case, for the counters. */
     getCounts: () => request<StaffComplaintCounts>('/counts'),
     getMe: () => request<{ id: string; name: string; roleCode: string; roleName: string; isSupervisor: boolean }>('/me'),
@@ -52,12 +63,7 @@ export function useComplaintsApi() {
     retryCompensation: (id: string) => request<Complaint>(`/${id}/compensation/retry`, { method: 'POST' }),
     /** `month` is `2026-11`; without it the numbers cover all time. */
     getCharts: (month?: string) => request<StaffChartsResponse>(month ? `/charts?${new URLSearchParams({ month })}` : '/charts'),
-    getDeliveryLog: (filters: DeliveryLogFilters = {}) => {
-      const params = new URLSearchParams()
-      for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)
-      const query = params.toString()
-      return request<StaffDeliveryLogResponse>(`/delivery-log${query ? `?${query}` : ''}`)
-    },
+    getDeliveryLog: (filters: DeliveryLogFilters = {}) => request<StaffDeliveryLogResponse>(`/delivery-log${queryString(filters)}`),
     retryNotification: (id: string) =>
       request<{ id: string; status: string; error?: string | null }>(`/delivery-log/${id}/retry`, { method: 'POST' }),
     getTemplates: () => request<StaffTemplateItemView[]>('/templates'),

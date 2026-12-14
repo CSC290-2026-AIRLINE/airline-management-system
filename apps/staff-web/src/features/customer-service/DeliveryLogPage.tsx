@@ -10,6 +10,7 @@ import { cn } from '@staff-web/lib/utils'
 import { useComplaintsApi, errorMessage } from './api'
 import { ToneBadge, type Tone } from './ComplaintBadges'
 import { PageFrame } from './components/PageFrame'
+import { Pager } from './components/Pager'
 import { StatCard } from './components/StatCard'
 import type { DeliveryLogFilters, DeliveryLogRowView, StaffDeliveryLogResponse } from './types'
 
@@ -21,7 +22,9 @@ const EMPTY_DELIVERY_LOG: StaffDeliveryLogResponse = {
     failedRetrying: 0,
   },
   eventTypes: [],
-  limit: 0,
+  total: 0,
+  page: 1,
+  pageSize: 25,
   rows: [],
 }
 
@@ -41,7 +44,6 @@ const STATUS_OPTIONS = [
 type ChannelFilter = (typeof CHANNEL_OPTIONS)[number]['value'] | ''
 type StatusFilter = (typeof STATUS_OPTIONS)[number]['value'] | ''
 const SEARCH_DEBOUNCE_MS = 300
-const PAGE_SIZE = 15
 const COLUMNS = 7
 
 function statusTone(status: DeliveryLogRowView['status']): Tone {
@@ -102,12 +104,13 @@ export function DeliveryLogPage() {
   // The filters the shown rows were loaded for; the page is loading while they differ from the current ones.
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
 
-  // Filters run in the backend, so a message older than the newest `limit` rows can still be found and retried.
+  // The backend filters and pages, so every message can be found and retried.
   const filters: DeliveryLogFilters = {
     search: debouncedSearch.trim() || undefined,
     status: statusFilter || undefined,
     channel: channelFilter || undefined,
     type: eventFilter || undefined,
+    page,
   }
   const filtersKey = JSON.stringify(filters)
   const loading = loadedKey !== filtersKey
@@ -148,12 +151,8 @@ export function DeliveryLogPage() {
   // Rethrown during render so the route's PageError shows it; "Try again" remounts and refetches.
   if (loadError) throw loadError
 
-  const filtered = data.rows
-  const capped = data.limit > 0 && filtered.length >= data.limit
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const currentPage = Math.min(page, totalPages)
-  const pagedRows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  // The backend answers the last page when the asked one is past the end, so its page number wins once loaded.
+  const currentPage = loading ? page : data.page
 
   /** Any filter change goes back to page 1, so the list never opens on an empty page. */
   function filterBy<T>(set: (value: T) => void) {
@@ -251,11 +250,7 @@ export function DeliveryLogPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[13px] font-medium text-foreground">
-          {loading
-            ? 'Loading delivery log from database…'
-            : capped
-              ? `The newest ${filtered.length} matching messages (narrow the filters to find older ones) · ${pagedRows.length} on this page`
-              : `${filtered.length} matching messages · ${pagedRows.length} on this page · newest first`}
+          {loading ? 'Loading delivery log from database…' : `${data.total} matching messages · newest first`}
         </span>
         <span className="text-xs text-muted-foreground">
           Read only. A sent message is never edited or deleted; only its status, tries and error change.
@@ -281,14 +276,14 @@ export function DeliveryLogPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {pagedRows.length === 0 && (
+            {data.rows.length === 0 && (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={COLUMNS} className="py-8 text-center text-muted-foreground">
                   {loading ? 'Loading…' : 'No messages match the current filters.'}
                 </TableCell>
               </TableRow>
             )}
-            {pagedRows.map((r) => {
+            {data.rows.map((r) => {
               const isExpanded = expandedRowId === r.id
               return (
                 <Fragment key={r.id}>
@@ -382,36 +377,7 @@ export function DeliveryLogPage() {
           </TableBody>
         </Table>
 
-        <nav className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3" aria-label="Delivery log pages">
-          <span className="text-[13px] text-muted-foreground">
-            Showing {filtered.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filtered.length)} of{' '}
-            {filtered.length}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <Button variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-              <ChevronRight className="rotate-180" /> Previous
-            </Button>
-            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pNum) => (
-              <Button
-                key={pNum}
-                variant={pNum === currentPage ? 'default' : 'outline'}
-                size="sm"
-                aria-current={pNum === currentPage ? 'page' : undefined}
-                onClick={() => setPage(pNum)}
-              >
-                {pNum}
-              </Button>
-            ))}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={currentPage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            >
-              Next <ChevronRight />
-            </Button>
-          </div>
-        </nav>
+        <Pager label="Delivery log pages" page={currentPage} pageSize={data.pageSize} total={data.total} onPage={setPage} />
       </Card>
     </PageFrame>
   )

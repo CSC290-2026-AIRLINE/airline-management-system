@@ -1,5 +1,19 @@
 import { Transform, Type } from 'class-transformer'
-import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator'
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateIf,
+} from 'class-validator'
 import { CASE_STATUSES, type CaseStatus } from '../customer-service.constants'
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value)
@@ -57,8 +71,38 @@ export class DecideCompensationDto {
   reason!: string
 }
 
-/** `GET /staff/complaints` search: a case number or contact email, so a case past the list limit can still be opened. */
-export class StaffComplaintListQueryDto {
+/** Which page of a staff list to return. */
+export class PageQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  pageSize?: number
+}
+
+/** `GET /staff/complaints` filters. The search matches a case number or contact email. */
+export class StaffComplaintListQueryDto extends PageQueryDto {
+  @IsOptional()
+  @IsIn(['employee', 'flight', 'food'] as const)
+  type?: 'employee' | 'flight' | 'food'
+
+  /** `open` is waiting for an owner or assigned. Without it, every case. */
+  @IsOptional()
+  @IsIn(['open', 'resolved', 'closed', 'all'] as const)
+  status?: 'open' | 'resolved' | 'closed' | 'all'
+
+  /** The owner's staff id, or `unassigned`. */
+  @IsOptional()
+  @Matches(/^(unassigned|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)
+  owner?: string
+
   @IsOptional()
   @Transform(trim)
   @IsString()
@@ -73,8 +117,8 @@ export class ChartsQueryDto {
   month?: string
 }
 
-/** `GET /staff/complaints/delivery-log` filters. Applied in the database, so the row cap applies after filtering. */
-export class DeliveryLogQueryDto {
+/** `GET /staff/complaints/delivery-log` filters, applied in the database before the page is cut. */
+export class DeliveryLogQueryDto extends PageQueryDto {
   @IsOptional()
   @Transform(trim)
   @IsString()

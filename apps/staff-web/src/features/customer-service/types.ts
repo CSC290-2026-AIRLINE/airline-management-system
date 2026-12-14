@@ -83,6 +83,25 @@ export function humanize(code: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** One page of `GET /staff/complaints`. */
+export interface ComplaintPage {
+  rows: Complaint[]
+  /** Cases matching the filters, over every page. */
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** Queue filters, applied by the backend. */
+export interface ComplaintFilters {
+  search?: string
+  type?: ComplaintType
+  status?: 'open' | 'resolved' | 'closed' | 'all'
+  /** A staff id, or `unassigned`. */
+  owner?: string
+  page?: number
+}
+
 /** `GET /staff/complaints/counts`: cases per status over every case. */
 export interface StaffComplaintCounts {
   withSupervisor: number
@@ -153,8 +172,10 @@ export interface StaffDeliveryLogResponse {
   }
   /** Every notification type, for the event filter. */
   eventTypes: { code: string; name: string }[]
-  /** The most rows the backend returns: the newest messages matching the filters. */
-  limit: number
+  /** Messages matching the filters, over every page. */
+  total: number
+  page: number
+  pageSize: number
   rows: DeliveryLogRowView[]
 }
 
@@ -165,6 +186,7 @@ export interface DeliveryLogFilters {
   channel?: 'email' | 'sms' | 'push'
   /** A notification type code. */
   type?: string
+  page?: number
 }
 
 export interface StaffTemplateItemView {

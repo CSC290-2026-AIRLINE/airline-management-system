@@ -14,7 +14,15 @@ import type { Prisma } from '@backend/db/generated/prisma/client'
 import { SimulationClock } from '../admin-console/simulation-clock'
 import { AuditService } from '../admin-console/audit/audit.service'
 import { FLIGHT_ISSUES, FOOD_ISSUES, type CaseStatus } from './customer-service.constants'
-import { CASE_DETAIL_INCLUDE, CASE_INCLUDE, toComplaintDetail, toComplaintView, type ComplaintView } from './complaint.view'
+import {
+  CASE_BOOKING_SELECT,
+  CASE_DETAIL_INCLUDE,
+  CASE_INCLUDE,
+  caseBookingReference,
+  toComplaintDetail,
+  toComplaintView,
+  type ComplaintView,
+} from './complaint.view'
 import type { CompensationOutcome, CompensationPayer, CompensationPayout } from './compensation-payer'
 import type { CreateComplaintDto } from './dto/create-complaint.dto'
 import type {
@@ -40,8 +48,19 @@ const TRANSITIONS: Record<CaseStatus, CaseStatus[]> = {
   closed: [],
 }
 
-const STAFF_LIST_LIMIT = 500
-const DELIVERY_LOG_LIMIT = 200
+/** A search is split into words; more than this adds nothing but query work. */
+const SEARCH_WORD_LIMIT = 6
+const BOOKING_REFERENCE_LENGTH = 6
+const QUEUE_PAGE_SIZE = 20
+const DELIVERY_LOG_PAGE_SIZE = 25
+
+/** The statuses each status filter covers, in the order the queue lists them. */
+const QUEUE_GROUPS: Record<'open' | 'resolved' | 'closed' | 'all', CaseStatus[][]> = {
+  open: [['with_supervisor'], ['assigned']],
+  resolved: [['resolved']],
+  closed: [['closed']],
+  all: [['with_supervisor'], ['assigned'], ['resolved', 'closed']],
+}
 const WEEKS_IN_CHART = 8
 const DAY_MS = 24 * 60 * 60 * 1000
 const WEEK_MS = 7 * DAY_MS
@@ -188,6 +207,14 @@ export interface StaffChartsResponse {
   }[]
 }
 
+export interface StaffComplaintPage {
+  rows: ComplaintView[]
+  /** Cases matching the filters, over every page. */
+  total: number
+  page: number
+  pageSize: number
+}
+
 export interface StaffComplaintCounts {
   withSupervisor: number
   assigned: number
@@ -223,8 +250,10 @@ export interface StaffDeliveryLogResponse {
   }
   /** Every notification type, for the event filter. */
   eventTypes: { code: string; name: string }[]
-  /** The most rows returned: the newest matching messages. */
-  limit: number
+  /** Messages matching the filters, over every page. */
+  total: number
+  page: number
+  pageSize: number
   rows: DeliveryLogRowView[]
 }
 
@@ -633,32 +662,93 @@ export class CustomerServiceService {
 
   // ── Staff ────────────────────────────────────────────────────────────────
 
-  async listForStaff(userId: string, query: StaffComplaintListQueryDto = {}): Promise<ComplaintView[]> {
+  /**
+   * One page of the queue: open cases first, unassigned ahead of assigned, newest first within each group. Filtered and
+   * paged in the database, so every case can be reached. A page past the end answers the last page.
+   */
+  async listForStaff(userId: string, query: StaffComplaintListQueryDto = {}): Promise<StaffComplaintPage> {
     await this.staffIdFor(userId)
-    // A search finds a case by number or contact email, so one past STAFF_LIST_LIMIT can still be opened.
-    const search = query.search?.trim()
-    const contains = { contains: search, mode: 'insensitive' as const }
-    const match: Prisma.complaint_caseWhereInput = search ? { OR: [{ case_number: contains }, { contact_email: contains }] } : {}
-    // Queued separately so old open cases are never pushed out of the limit by newer finished ones.
-    const [open, finished] = await Promise.all([
-      this.db.complaint_case.findMany({
-        where: { status: { in: ['with_supervisor', 'assigned'] }, ...match },
-        include: CASE_INCLUDE,
-        orderBy: { opened_at: 'desc' },
-        take: STAFF_LIST_LIMIT,
-      }),
-      this.db.complaint_case.findMany({
-        where: { status: { in: ['resolved', 'closed'] }, ...match },
-        include: CASE_INCLUDE,
-        orderBy: { opened_at: 'desc' },
-        take: STAFF_LIST_LIMIT,
-      }),
-    ])
-    // Open cases first, unassigned (with_supervisor) ahead of assigned; newest first within each group.
-    const unassigned = open.filter((c) => c.status === 'with_supervisor')
-    const assigned = open.filter((c) => c.status !== 'with_supervisor')
+    const match: Prisma.complaint_caseWhereInput = {
+      ...(query.type ? { type: query.type } : {}),
+      ...(query.owner ? { owner_staff_id: query.owner === 'unassigned' ? null : query.owner } : {}),
+      ...(await this.queueSearch(query.search)),
+    }
+    const groups = QUEUE_GROUPS[query.status ?? 'all']
+    const sizes = await Promise.all(groups.map((status) => this.db.complaint_case.count({ where: { status: { in: status }, ...match } })))
+    const total = sizes.reduce((sum, n) => sum + n, 0)
+    const pageSize = query.pageSize ?? QUEUE_PAGE_SIZE
+    const page = Math.min(query.page ?? 1, Math.max(1, Math.ceil(total / pageSize)))
+
+    // The page may start in one group and end in the next.
+    const rows: Prisma.complaint_caseGetPayload<{ include: typeof CASE_INCLUDE }>[] = []
+    let skip = (page - 1) * pageSize
+    for (const [i, status] of groups.entries()) {
+      if (rows.length < pageSize && skip < sizes[i]) {
+        rows.push(
+          ...(await this.db.complaint_case.findMany({
+            where: { status: { in: status }, ...match },
+            include: CASE_INCLUDE,
+            orderBy: [{ opened_at: 'desc' }, { id: 'desc' }],
+            skip,
+            take: pageSize - rows.length,
+          })),
+        )
+      }
+      skip = Math.max(0, skip - sizes[i])
+    }
     const now = this.clock.now()
-    return [...unassigned, ...assigned, ...finished].map((row) => toComplaintView(row, now))
+    return { rows: rows.map((row) => toComplaintView(row, now)), total, page, pageSize }
+  }
+
+  /**
+   * Every word of the search must match the case somewhere: its number, contact email, passenger name, the complaint's
+   * text, its flight number or its booking reference. So "Tanaka vegetarian" narrows to that person's meal complaints.
+   */
+  private async queueSearch(search?: string): Promise<Prisma.complaint_caseWhereInput> {
+    const words = search?.split(/\s+/).filter(Boolean).slice(0, SEARCH_WORD_LIMIT) ?? []
+    if (words.length === 0) return {}
+    return { AND: await Promise.all(words.map(async (word) => ({ OR: await this.queueSearchWord(word) }))) }
+  }
+
+  private async queueSearchWord(word: string): Promise<Prisma.complaint_caseWhereInput[]> {
+    const contains = { contains: word, mode: 'insensitive' as const }
+    const details = { OR: [{ details: contains }, { flight: { flight_number: contains } }] }
+    const fields: Prisma.complaint_caseWhereInput[] = [
+      { case_number: contains },
+      { contact_email: contains },
+      {
+        passenger: {
+          OR: [{ first_name: contains }, { last_name: contains }, { local_first_name: contains }, { local_last_name: contains }],
+        },
+      },
+      { flight_complaint: { is: details } },
+      { food_complaint: { is: details } },
+      { employee_complaint: { is: { description: contains } } },
+    ]
+    if (word.length !== BOOKING_REFERENCE_LENGTH) return fields
+
+    // Most cases do not save their booking: match it the way `caseBookingReference` finds it, by who is on it and its flights.
+    const booking = await this.db.booking.findFirst({
+      where: { booking_reference: { equals: word, mode: 'insensitive' } },
+      select: {
+        customer_id: true,
+        booking_passenger: { select: { id: true, passenger_id: true } },
+        booking_segment: { select: { flight_id: true } },
+      },
+    })
+    if (!booking) return fields
+    const onFlight = { flight_id: { in: booking.booking_segment.map((s) => s.flight_id) } }
+    return [
+      ...fields,
+      { booking_passenger_id: { in: booking.booking_passenger.map((bp) => bp.id) } },
+      {
+        booking_passenger_id: null,
+        AND: [
+          { OR: [{ customer_id: booking.customer_id }, { passenger_id: { in: booking.booking_passenger.map((bp) => bp.passenger_id) } }] },
+          { OR: [{ flight_complaint: { is: onFlight } }, { food_complaint: { is: onFlight } }] },
+        ],
+      },
+    ]
   }
 
   /** Cases per status over every case: the inbox list is capped, so its counters cannot come from it. */
@@ -1065,7 +1155,7 @@ export class CustomerServiceService {
         id: true,
         case_number: true,
         customer_id: true,
-        booking_passenger: { select: { booking: { select: { booking_reference: true } } } },
+        ...CASE_BOOKING_SELECT,
       },
     })
     if (!current) throw new NotFoundException(`Case ${id} not found`)
@@ -1134,7 +1224,7 @@ export class CustomerServiceService {
           amount: dto.amount,
           reason: dto.reason,
           customerId: current.customer_id,
-          bookingReference: current.booking_passenger?.booking.booking_reference ?? null,
+          bookingReference: caseBookingReference(current),
           decidedByUserId: userId,
         })
       } catch (error) {
@@ -1159,7 +1249,7 @@ export class CustomerServiceService {
         id: true,
         case_number: true,
         customer_id: true,
-        booking_passenger: { select: { booking: { select: { booking_reference: true } } } },
+        ...CASE_BOOKING_SELECT,
         case_compensation: { orderBy: { decided_at: 'desc' }, take: 1 },
       },
     })
@@ -1188,7 +1278,7 @@ export class CustomerServiceService {
         amount: Number(decision.amount),
         reason: decision.reason,
         customerId: current.customer_id,
-        bookingReference: current.booking_passenger?.booking.booking_reference ?? null,
+        bookingReference: caseBookingReference(current),
         decidedByUserId: userId,
       })
     } catch (error) {
@@ -1363,15 +1453,20 @@ export class CustomerServiceService {
 
   async getDeliveryLogForStaff(userId: string, filters: DeliveryLogQueryDto = {}): Promise<StaffDeliveryLogResponse> {
     await this.staffIdFor(userId)
+    const where = deliveryLogWhere(filters)
+    const total = await this.db.notification.count({ where })
+    const pageSize = filters.pageSize ?? DELIVERY_LOG_PAGE_SIZE
+    const page = Math.min(filters.page ?? 1, Math.max(1, Math.ceil(total / pageSize)))
     const [notifs, eventsReceived, messagesSent, failedRetrying, types] = await Promise.all([
       this.db.notification.findMany({
-        where: deliveryLogWhere(filters),
+        where,
         include: {
           notification_type: true,
           complaint_case: { select: { case_number: true } },
         },
-        orderBy: { created_at: 'desc' },
-        take: DELIVERY_LOG_LIMIT,
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
       }),
       // The KPIs count every message, not only the rows returned.
       this.db.inbound_event.count({ where: { notification: { some: {} } } }),
@@ -1420,7 +1515,9 @@ export class CustomerServiceService {
     return {
       kpis: { eventsReceived, messagesSent, failedRetrying },
       eventTypes: types,
-      limit: DELIVERY_LOG_LIMIT,
+      total,
+      page,
+      pageSize,
       rows,
     }
   }

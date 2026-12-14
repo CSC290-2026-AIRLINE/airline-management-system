@@ -371,52 +371,59 @@ export function TemplatesPage() {
 
       <div className="flex flex-col items-stretch gap-4 lg:flex-row lg:items-start">
         <Card className="gap-0 overflow-hidden py-0 shadow-none lg:w-[430px] lg:shrink-0">
-          {filtered.length === 0 && <p className="px-4 py-6 text-center text-sm text-muted-foreground">No templates match the filters.</p>}
-          {(['ALWAYS SENT', 'OPTIONAL'] as const).map((grp) => {
-            const items = filtered.filter((t) => t.group === grp)
-            if (items.length === 0) return null
-            return (
-              <div key={grp} className="border-t first:border-t-0">
-                <div className="bg-page px-4 pt-2.5 pb-2">
-                  <h2 className="text-[11px] font-bold tracking-wide text-foreground">{grp}</h2>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    {grp === 'ALWAYS SENT' ? 'Email can’t be switched off. SMS and push can.' : 'Every channel can be switched on or off.'}
-                  </p>
+          {/* The list scrolls on its own, so the chosen template stays in view beside it. */}
+          <div className="max-h-[60vh] overflow-y-auto">
+            {filtered.length === 0 && (
+              <p className="px-4 py-6 text-center text-sm text-muted-foreground">No templates match the filters.</p>
+            )}
+            {(['ALWAYS SENT', 'OPTIONAL'] as const).map((grp) => {
+              const items = filtered.filter((t) => t.group === grp)
+              if (items.length === 0) return null
+              return (
+                <div key={grp} className="border-t first:border-t-0">
+                  <div className="sticky top-0 bg-page px-4 pt-2.5 pb-2">
+                    <h2 className="text-[11px] font-bold tracking-wide text-foreground">{grp}</h2>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {grp === 'ALWAYS SENT'
+                        ? 'Email can’t be switched off. SMS and push can.'
+                        : 'Every channel can be switched on or off.'}
+                    </p>
+                  </div>
+                  <ul className="m-0 list-none p-0">
+                    {items.map((item) => {
+                      const active = item.code === selected.code
+                      return (
+                        <li key={item.code}>
+                          <button
+                            type="button"
+                            aria-current={active ? 'true' : undefined}
+                            onClick={() => {
+                              setSelectedCode(item.code)
+                              setEditingChannel(null)
+                            }}
+                            className={cn(
+                              'flex w-full items-center justify-between gap-2.5 border-t border-l-[3px] px-4 py-3 text-left outline-none focus-visible:bg-muted',
+                              active ? 'border-l-blue-600 bg-blue-50' : 'border-l-transparent bg-card hover:bg-muted/50',
+                            )}
+                          >
+                            <span className="flex flex-col">
+                              <span className="text-[13px] font-semibold text-foreground">{item.name}</span>
+                              <span className="text-[11px] text-muted-foreground">{item.feature}</span>
+                            </span>
+                            <span className="flex items-center gap-2.5">
+                              <ChannelMark state={item.emailState} label="Email" />
+                              <ChannelMark state={item.smsState} label="SMS" />
+                              <ChannelMark state={item.pushState} label="Push" />
+                            </span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
                 </div>
-                <ul className="m-0 list-none p-0">
-                  {items.map((item) => {
-                    const active = item.code === selected.code
-                    return (
-                      <li key={item.code}>
-                        <button
-                          type="button"
-                          aria-current={active ? 'true' : undefined}
-                          onClick={() => {
-                            setSelectedCode(item.code)
-                            setEditingChannel(null)
-                          }}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-2.5 border-t border-l-[3px] px-4 py-3 text-left outline-none focus-visible:bg-muted',
-                            active ? 'border-l-blue-600 bg-blue-50' : 'border-l-transparent bg-card hover:bg-muted/50',
-                          )}
-                        >
-                          <span className="flex flex-col">
-                            <span className="text-[13px] font-semibold text-foreground">{item.name}</span>
-                            <span className="text-[11px] text-muted-foreground">{item.feature}</span>
-                          </span>
-                          <span className="flex items-center gap-2.5">
-                            <ChannelMark state={item.emailState} label="Email" />
-                            <ChannelMark state={item.smsState} label="SMS" />
-                            <ChannelMark state={item.pushState} label="Push" />
-                          </span>
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
           <p className="border-t px-4 py-2.5 text-[11px] text-muted-foreground">
             ✓ on – off ! missing template grey = not used for that message
           </p>
