@@ -92,7 +92,7 @@ export function BiExportMenu({
         )}
         <DropdownMenuItem onSelect={onPrint}>
           <Printer />
-          Print PDF
+          Export PDF
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

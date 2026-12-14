@@ -18,6 +18,8 @@ export function useBiDashboard(filters: BiFilters) {
   const [reloadCount, setReloadCount] = useState(0)
   const [result, setResult] = useState<LoadResult | null>(null)
   const [previousData, setPreviousData] = useState<BiDashboardData | null>(null)
+  const [previousFamily, setPreviousFamily] = useState('')
+  const family = filterQuery({ ...filters, revenueMode: 'after_refunds' })
   const [refreshing, setRefreshing] = useState(false)
   const [refreshError, setRefreshError] = useState<string | null>(null)
   const requestKey = `${filterQuery(filters)}#${reloadCount}`
@@ -38,6 +40,7 @@ export function useBiDashboard(filters: BiFilters) {
           const data = { status, kpis, routes }
           setResult({ requestKey, data })
           setPreviousData(data)
+          setPreviousFamily(family)
         }
       })
       .catch((error: unknown) => {
@@ -75,6 +78,8 @@ export function useBiDashboard(filters: BiFilters) {
   return {
     data: current && 'data' in current ? current.data : null,
     previousData,
+    /** The last figures while the same selection reloads with another revenue mode, so the cards do not blank out. */
+    stale: previousFamily === family ? previousData : null,
     loading: !invalidDates && current === null,
     error: !invalidDates && current && 'error' in current ? current.error : null,
     refresh,
