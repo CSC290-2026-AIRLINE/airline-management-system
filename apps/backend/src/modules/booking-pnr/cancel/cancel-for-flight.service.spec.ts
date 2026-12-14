@@ -174,7 +174,8 @@ function makeHarness(bookings: FakeBooking[], coupons: FakeCoupon[]) {
   }
 
   const clock = { now: () => NOW }
-  const service = new CancelForFlightService(new BookingStatusService(clock), clock)
+  const loyalty = { reverseRedemption: jest.fn(() => Promise.resolve({ milesReturned: 0 })) }
+  const service = new CancelForFlightService(new BookingStatusService(clock), clock, loyalty as never)
 
   return {
     service,
@@ -185,6 +186,7 @@ function makeHarness(bookings: FakeBooking[], coupons: FakeCoupon[]) {
     couponUpdates,
     couponUpdateManys,
     checkInFindFirst,
+    loyalty,
     ticketSequence: () => ticketSequence,
   }
 }
@@ -340,5 +342,15 @@ describe('CancelForFlightService.cancelBookingsForFlight', () => {
     expect(h.bookings.find((booking) => booking.id === 'booking-2')?.status).toBe('cancelled')
     expect(h.bookings.find((booking) => booking.id === 'booking-3')?.status).toBe('confirmed')
     expect(h.bookingUpdates).toHaveLength(2)
+  })
+})
+
+describe('CancelForFlightService award miles', () => {
+  it('asks feature 11 to give back the miles of the coupons it cancelled', async () => {
+    const h = makeHarness([makeBooking('booking-1')], [makeCoupon('coupon-1', 'booking-1')])
+
+    await h.service.cancelBookingsForFlight(h.tx as unknown as BookingTransaction, FLIGHT_ID, makeEvent())
+
+    expect(h.loyalty.reverseRedemption).toHaveBeenCalledWith(h.tx, ['coupon-1'])
   })
 })

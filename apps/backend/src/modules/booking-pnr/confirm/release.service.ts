@@ -6,11 +6,13 @@ import { BookingStatusService } from '../common/booking-status.service'
 import {
   BOOKING_CLOCK,
   INVENTORY_PORT,
+  LOYALTY_PORT,
   SEAT_PORT,
   type BookingClock,
   type BookingTransaction,
   type InventoryKey,
   type InventoryPort,
+  type LoyaltyPort,
   type ReleaseBookingResult,
   type SeatPort,
 } from '../contracts'
@@ -62,6 +64,7 @@ export class ReleaseService {
     private readonly statusService: BookingStatusService,
     @Inject(BOOKING_CLOCK) private readonly clock: BookingClock,
     @Inject(INVENTORY_PORT) private readonly inventory: InventoryPort,
+    @Inject(LOYALTY_PORT) private readonly loyalty: LoyaltyPort,
     @Inject(SEAT_PORT) private readonly seats: SeatPort,
   ) {}
 
@@ -76,22 +79,22 @@ export class ReleaseService {
         throw new NotFoundException(`Booking ${reference} was not found.`)
       }
       if (locked.status === 'expired') {
-        return { bookingId: locked.id, released: false }
+        return { bookingId: locked.id, released: false, milesReturned: 0 }
       }
       if (locked.status !== 'held') {
         throw new BookingError('INVALID_BOOKING_STATE', `Booking ${reference} is ${locked.status}.`, 409, { status: locked.status })
       }
 
       const booking = await tx.booking.findUniqueOrThrow({ where: { id: locked.id }, select: RELEASE_SELECT })
-      await this.performRelease(tx, booking, now)
+      const milesReturned = await this.performRelease(tx, booking, now)
       await options.onReleased?.(tx, booking.id)
-      return { bookingId: booking.id, released: true }
+      return { bookingId: booking.id, released: true, milesReturned }
     })
 
     if (outcome.released) {
       this.logger.log(`Released hold ${reference}`)
     }
-    return { bookingId: outcome.bookingId, reference, status: 'expired' }
+    return { bookingId: outcome.bookingId, reference, status: 'expired', milesReturned: outcome.milesReturned }
   }
 
   /**
@@ -134,7 +137,7 @@ export class ReleaseService {
     return released
   }
 
-  private async performRelease(tx: BookingTransaction, booking: ReleasableBooking, now: Date): Promise<void> {
+  private async performRelease(tx: BookingTransaction, booking: ReleasableBooking, now: Date): Promise<number> {
     const keys = inventoryKeys(booking.booking_segment)
     const count = seatedPassengerCount(booking.booking_passenger)
     const award = booking.payment_type === 'miles'
@@ -143,5 +146,12 @@ export class ReleaseService {
     await this.inventory.release(tx, keys, count, award)
     await this.seats.releaseForBooking(tx, booking.id, now)
     await this.statusService.move(tx, { id: booking.id, status: 'held' }, 'expired')
+    // The coupons are expired now, so feature 11 gives back the miles of the award seats.
+    const coupons = await tx.booking_coupon.findMany({ where: { booking_id: booking.id }, select: { id: true } })
+    const reversal = await this.loyalty.reverseRedemption(
+      tx,
+      coupons.map((coupon) => coupon.id),
+    )
+    return reversal.milesReturned
   }
 }

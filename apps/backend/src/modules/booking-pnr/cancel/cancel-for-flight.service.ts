@@ -3,12 +3,14 @@ import { BookingStatusService } from '../common/booking-status.service'
 import { AIRLINE_TICKET_NUMBER, nextTicketNumber } from '../common/ticket-number'
 import {
   BOOKING_CLOCK,
+  LOYALTY_PORT,
   type BookingClock,
   type BookingTransaction,
   type CancelForFlightPort,
   type CancelForFlightResult,
   type CouponCancelReason,
   type FlightEvent,
+  type LoyaltyPort,
 } from '../contracts'
 
 const ACTIVE_COUPON_STATUSES = ['held', 'confirmed'] as const
@@ -19,12 +21,14 @@ interface LockedBooking {
 }
 
 // B14: applies a flight cancellation's booking and coupon policy inside C7's transaction. It never touches inventory,
-// seats, refunds or the event bus; C7 releases the seats, records the receipt and publishes after commit.
+// seats, refunds or the event bus; C7 releases the seats, records the receipt and publishes after commit. The miles of
+// an award booking are feature 3b's, so they are given back here: feature 11 does not subscribe to flight events.
 @Injectable()
 export class CancelForFlightService implements CancelForFlightPort {
   constructor(
     private readonly statusService: BookingStatusService,
     @Inject(BOOKING_CLOCK) private readonly clock: BookingClock,
+    @Inject(LOYALTY_PORT) private readonly loyalty: LoyaltyPort,
   ) {}
 
   async cancelBookingsForFlight(tx: BookingTransaction, flightId: string, event: FlightEvent): Promise<CancelForFlightResult> {
@@ -104,6 +108,8 @@ export class CancelForFlightService implements CancelForFlightPort {
       }
     }
 
+    // The coupons are cancelled or expired above, so feature 11 gives back the miles of any award seat among them.
+    await this.loyalty.reverseRedemption(tx, cancelledCouponIds)
     return this.result(event, affectedBookingIds, cancelledCouponIds)
   }
 

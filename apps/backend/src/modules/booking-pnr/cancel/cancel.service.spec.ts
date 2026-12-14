@@ -174,7 +174,7 @@ function makeHarness() {
 
   const read = { getBookingForUser: jest.fn(() => Promise.resolve(detail)), getBooking: jest.fn(() => Promise.resolve(detail)) }
   const release = {
-    releaseBooking: jest.fn().mockResolvedValue({ bookingId: BOOKING_ID, reference: REFERENCE, status: 'expired' }),
+    releaseBooking: jest.fn().mockResolvedValue({ bookingId: BOOKING_ID, reference: REFERENCE, status: 'expired', milesReturned: 0 }),
   }
   const audit = {
     resolveActor: jest.fn(() => Promise.resolve({ type: 'staff', id: 'user-1', role: 'admin' })),
@@ -185,6 +185,10 @@ function makeHarness() {
     returnSold: jest.fn().mockResolvedValue(undefined),
   }
   const seats = { releaseForBooking: jest.fn().mockResolvedValue(undefined) }
+  const loyalty = {
+    milesForBooking: jest.fn().mockResolvedValue(0),
+    reverseRedemption: jest.fn().mockResolvedValue({ milesReturned: 0 }),
+  }
   const pricing = {
     cancelQuote: jest.fn().mockResolvedValue({ currency: 'USD', fee: 100, refund: 20 }),
   }
@@ -201,6 +205,7 @@ function makeHarness() {
     audit as never,
     clock,
     inventory as never,
+    loyalty as never,
     seats as never,
     pricing as never,
     refunds,
@@ -216,6 +221,7 @@ function makeHarness() {
     release,
     audit,
     inventory,
+    loyalty,
     seats,
     pricing,
     refunds,
@@ -352,7 +358,7 @@ describe('CancelService.cancelBooking', () => {
       fee: 100,
       refund: 20,
       currency: 'USD',
-      milesReturned: null,
+      milesReturned: 0,
     })
   })
 
@@ -373,7 +379,7 @@ describe('CancelService.cancelBooking', () => {
       fee: 0,
       refund: 0,
       currency: 'USD',
-      milesReturned: null,
+      milesReturned: 0,
     })
   })
 
@@ -394,7 +400,7 @@ describe('CancelService.cancelBooking', () => {
       true,
     )
     expect(h.refunds.record).toHaveBeenCalledWith(expect.objectContaining({ amount: 20 }))
-    expect(result.milesReturned).toBeNull()
+    expect(result.milesReturned).toBe(0)
   })
 
   it('refuses cancellation before touching inventory when a passenger already checked in', async () => {
@@ -588,7 +594,7 @@ describe('CancelService.staffCancelBooking', () => {
       fee: 100,
       refund: 20,
       currency: 'USD',
-      milesReturned: null,
+      milesReturned: 0,
       feeWaived: false,
     })
   })
@@ -614,7 +620,7 @@ describe('CancelService.staffCancelBooking', () => {
       fee: 0,
       refund: 120,
       currency: 'USD',
-      milesReturned: null,
+      milesReturned: 0,
       feeWaived: true,
     })
   })
@@ -646,7 +652,7 @@ describe('CancelService.staffCancelBooking', () => {
       fee: 0,
       refund: 0,
       currency: 'USD',
-      milesReturned: null,
+      milesReturned: 0,
       feeWaived: false,
     })
   })
@@ -677,5 +683,33 @@ describe('CancelService.staffCancelBooking', () => {
     ).rejects.toBeInstanceOf(ForbiddenException)
     expect(h.audit.write).not.toHaveBeenCalled()
     expect(h.db.$transaction).not.toHaveBeenCalled()
+  })
+})
+
+describe('CancelService miles', () => {
+  it('shows the miles a miles booking would give back', async () => {
+    const h = makeHarness()
+    h.setDetail(makeDetail({ paymentType: 'miles' }))
+    h.loyalty.milesForBooking.mockResolvedValueOnce(9000)
+
+    expect(await h.service.getPreview(REFERENCE, 'user-1')).toEqual({
+      fee: 100,
+      refund: 20,
+      currency: 'USD',
+      milesReturned: 9000,
+    })
+    expect(h.loyalty.milesForBooking).toHaveBeenCalledWith(BOOKING_ID)
+  })
+
+  it('gives back the miles of a cancelled miles booking', async () => {
+    const h = makeHarness()
+    h.setDetail(makeDetail({ paymentType: 'miles' }))
+    h.setStoredPaymentType('miles')
+    h.loyalty.reverseRedemption.mockResolvedValueOnce({ milesReturned: 9000 })
+
+    const result = await h.service.cancelBooking(REFERENCE, 'user-1')
+
+    expect(h.loyalty.reverseRedemption).toHaveBeenCalledWith(h.tx, COUPON_IDS)
+    expect(result.milesReturned).toBe(9000)
   })
 })

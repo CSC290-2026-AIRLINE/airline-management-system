@@ -581,6 +581,8 @@ export interface ReleaseBookingResult {
   bookingId: string
   reference: string
   status: 'expired'
+  // The miles given back by a miles hold that had already spent them; 0 for a cash booking.
+  milesReturned: number
 }
 
 // Travel insurance (feature 11's tier benefit). 3b shows the offer on Review & Pay, and asks feature 11 to issue the

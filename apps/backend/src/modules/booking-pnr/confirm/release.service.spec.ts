@@ -35,7 +35,7 @@ function makeHarness() {
       findUniqueOrThrow: jest.fn().mockResolvedValue(booking),
       update: jest.fn().mockResolvedValue({}),
     },
-    booking_coupon: { updateMany: jest.fn().mockResolvedValue({}) },
+    booking_coupon: { updateMany: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
   }
 
   const db = {
@@ -45,15 +45,24 @@ function makeHarness() {
 
   const inventory = { lock: jest.fn().mockResolvedValue(undefined), release: jest.fn().mockResolvedValue(undefined) }
   const seats = { releaseForBooking: jest.fn().mockResolvedValue(undefined) }
+  const loyalty = { reverseRedemption: jest.fn().mockResolvedValue({ milesReturned: 0 }) }
   const clock = { now: () => NOW }
 
-  const service = new ReleaseService(db as never, new BookingStatusService(clock), clock, inventory as never, seats as never)
+  const service = new ReleaseService(
+    db as never,
+    new BookingStatusService(clock),
+    clock,
+    inventory as never,
+    loyalty as never,
+    seats as never,
+  )
 
   return {
     booking,
     tx,
     db,
     inventory,
+    loyalty,
     seats,
     service,
     setLockStatus: (status: string) => {
@@ -89,7 +98,7 @@ describe('ReleaseService.releaseBooking', () => {
       where: { id: 'booking-1' },
       data: expect.objectContaining({ status: 'expired' }),
     })
-    expect(result).toEqual({ bookingId: 'booking-1', reference: 'ABC123', status: 'expired' })
+    expect(result).toEqual({ bookingId: 'booking-1', reference: 'ABC123', status: 'expired', milesReturned: 0 })
   })
 
   it('is safe to repeat on an already expired booking', async () => {
@@ -100,7 +109,7 @@ describe('ReleaseService.releaseBooking', () => {
 
     expect(h.inventory.release).not.toHaveBeenCalled()
     expect(h.seats.releaseForBooking).not.toHaveBeenCalled()
-    expect(result).toEqual({ bookingId: 'booking-1', reference: 'ABC123', status: 'expired' })
+    expect(result).toEqual({ bookingId: 'booking-1', reference: 'ABC123', status: 'expired', milesReturned: 0 })
   })
 
   it('refuses a confirmed booking', async () => {
@@ -183,5 +192,20 @@ describe('ReleaseService.releaseStale', () => {
 
     expect(released).toBe(0)
     expect(h.inventory.release).not.toHaveBeenCalled()
+  })
+})
+
+describe('ReleaseService.releaseBooking miles', () => {
+  it('gives back the miles of a miles hold once its coupons are expired', async () => {
+    const h = makeHarness()
+    h.booking.payment_type = 'miles'
+    h.tx.booking_coupon.findMany.mockResolvedValue([{ id: 'coupon-1' }, { id: 'coupon-2' }])
+    h.loyalty.reverseRedemption.mockResolvedValueOnce({ milesReturned: 9000 })
+
+    const result = await h.service.releaseBooking('ABC123')
+
+    expect(h.tx.booking_coupon.findMany).toHaveBeenCalledWith({ where: { booking_id: 'booking-1' }, select: { id: true } })
+    expect(h.loyalty.reverseRedemption).toHaveBeenCalledWith(h.tx, ['coupon-1', 'coupon-2'])
+    expect(result.milesReturned).toBe(9000)
   })
 })

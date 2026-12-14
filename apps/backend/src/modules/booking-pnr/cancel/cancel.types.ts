@@ -2,7 +2,7 @@ export interface CancellationPreview {
   fee: number
   refund: number
   currency: string
-  // Feature 11 supplies the miles; null until B8 wires the loyalty cancellation methods.
+  // The miles a cancelled miles booking gives back; null for a cash booking.
   milesReturned?: number | null
 }
 
