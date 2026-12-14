@@ -17,7 +17,7 @@ export function MatchNotice({ record }: { record: ScreeningRecord }) {
         ? 'Passport number and nationality equal an active watchlist entry. Only release the hold if the passport in person shows otherwise.'
         : 'Passport number and nationality equal an active watchlist entry. Nothing is held yet. Check the passport in person before you decide.'
       : match === 'Probable'
-        ? record.matchReason === 'passport'
+        ? record.matchReason === 'passport_only'
           ? 'Passport number matches, but nationality is different or missing. Check the passport in person before you decide.'
           : 'Name and date of birth match, but the passport number is different. Check the passport in person before you decide.'
         : 'Only the name is similar. Choosing “Same person” confirms the match, so check-in will be denied.'

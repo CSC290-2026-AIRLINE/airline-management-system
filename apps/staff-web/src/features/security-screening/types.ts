@@ -7,7 +7,7 @@ export type HistoryRow = [when: string, from: string, match: string, outcome: st
 export type TriggerPoint = 'booking' | 'check_in' | 'new_entry' | 'entry_change' | 'identity_change'
 export type ScreeningOutcome = 'clear' | 'flagged' | 'held'
 export type ReviewDecision = 'confirmed' | 'false_positive'
-export type MatchReason = 'passport_and_nationality' | 'passport' | 'name_and_dob' | 'similar_name' | 'none'
+export type MatchReason = 'passport_and_nationality' | 'passport_only' | 'name_and_dob' | 'similar_name' | 'none'
 export interface ReviewDraft {
   decision: ReviewDecision
   note: string
