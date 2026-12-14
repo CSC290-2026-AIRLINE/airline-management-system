@@ -133,6 +133,8 @@ export function useFixPublish(): FixPublishState {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [loadError, setLoadError] = useState<string | null>(null)
+  // Kept apart from `loadError`, so the reload on coming back to the tab does not wipe why the last edit was refused.
+  const [editError, setEditError] = useState<string | null>(null)
   const [isBusy, setIsBusy] = useState(false)
   const [fixNotice, setFixNotice] = useState<string | null>(null)
   const [updateNote, setUpdateNote] = useState<string | null>(null)
@@ -216,13 +218,16 @@ export function useFixPublish(): FixPublishState {
   const edit = useCallback(async (write: () => Promise<FixOutcome | FixPublishData>): Promise<FixOutcome | FixPublishData | null> => {
     setIsBusy(true)
     setLoadError(null)
+    setEditError(null)
     loadSeqRef.current += 1
     try {
       const answer = await write()
       setData('state' in answer ? answer.state : answer)
       return answer
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Something went wrong. Try again.')
+      setEditError(error instanceof Error ? error.message : 'Something went wrong. Try again.')
+      // A refused edit brings no new roster, and it made any reload still on its way count as stale, so load again.
+      setReturnedAt(Date.now())
       return null
     } finally {
       setIsBusy(false)
@@ -253,7 +258,7 @@ export function useFixPublish(): FixPublishState {
         }
         return last as FixOutcome
       }).then((answer) => {
-        if (stoppedBy) setLoadError(stoppedBy)
+        if (stoppedBy) setEditError(stoppedBy)
         if (!answer || !('banner' in answer)) return
         const names = added.length > 1 ? `${added.slice(0, -1).join(', ')} and ${added[added.length - 1]}` : (added[0] ?? 'A replacement')
         // One person: the backend's notice already says it. Several: each swap's notice names only its own person.
@@ -414,7 +419,7 @@ export function useFixPublish(): FixPublishState {
     limits: data?.limits ?? null,
     // Without a token the load effect never runs, so say why instead of loading forever.
     loadState: signedIn ? loadState : authLoading ? 'loading' : 'error',
-    loadError: signedIn ? loadError : authLoading ? null : NOT_SIGNED_IN,
+    loadError: signedIn ? (editError ?? loadError) : authLoading ? null : NOT_SIGNED_IN,
     isBusy,
     assignments: data?.assignments ?? [],
     breaks,

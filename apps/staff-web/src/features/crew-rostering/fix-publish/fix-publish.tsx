@@ -54,7 +54,9 @@ export function FixPublishPage() {
   const [fixing, setFixing] = useState(state.startInFix)
   const showFix = hasOpen && (!isPublished || fixing)
   const seatOnly = state.openBreaks.every((item) => item.code === 'NO_LEGAL_CREW')
-  const windowSearch = { dateFrom: state.params.dateFrom, dateTo: state.params.dateTo, base: state.params.base }
+  // The run on screen says which window it is. The page's own params do not after a reload by `runId` alone.
+  const { dateFrom, dateTo, base: runBase } = state.rosterRun ?? state.params
+  const windowSearch = { dateFrom, dateTo, base: runBase }
   const hasRun = state.rosterRun !== null
   // Nothing to publish yet: no publish checks, no bottom bar and no ticked steps until a run exists.
   const noRun = state.loadState === 'idle' && !hasRun

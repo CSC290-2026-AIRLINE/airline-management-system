@@ -107,7 +107,7 @@ decided by `register('memory' | 'db')` in `checkin-boarding.module.ts` — one l
 | `SETTINGS`       | `SettingsProvider`         | F6 settings (`check_in_setting`) | `DbSettings` (`check_in_setting`, `carry_on_allowance`, `visa_requirement`) | `FixtureSettings`                                            |
 | `AUDIT`          | `AuditProvider`            | F15 audit log                    | `F15Audit` (writes feature 15's `audit_log`)                                | `LoggerAudit`                                                |
 | `SCREENING`      | `ScreeningProvider`        | F7 screening                     | `F7Screening` (feature 7's `ScreeningCheckService.checkSystem`)             | `FixtureScreening`                                           |
-| `POLICE`         | `PoliceProvider`           | F8 air marshals                  | `FixturePolice`                                                             | `FixturePolice`                                              |
+| `POLICE`         | `PoliceProvider`           | F8 air marshals                  | `F8Police` (feature 8's `FlightCrewService`)                                | `FixturePolice`                                              |
 | `TIERS`          | `TierProvider`             | F11 loyalty                      | `FixtureTiers` (nobody has a tier)                                          | `FixtureTiers`                                               |
 | `NOTIFY`         | `NotifyProvider`           | F13 notifications                | `LoggerNotify`                                                              | `LoggerNotify`                                               |
 | `SENSOR`         | `SensorProvider`           | F16 head-count sensor            | `FixtureSensor` (an override of `null` switches it off)                     | `FixtureSensor`                                              |
@@ -125,10 +125,13 @@ decided by `register('memory' | 'db')` in `checkin-boarding.module.ts` — one l
   passenger. Released by security → `started` again; confirmed → `denied`. A passenger held because screening could
   not run has no screening on record (`not_screened`) and is screened again there. The `memory` fixture keeps every
   hold.
-- **Police** (`FixturePolice`) — feature 8's air-marshal service per flight. The marshal is recognised by his
-  passport number (`TH1234567`, Narong Sukjai) in both modes: `DbBookings` reads `passenger.passport_number`, and the
-  fixture resolves the passport behind the passenger. The boarding group reads `booking.isPolice` as well, so the
-  marshal boards first even when the police service knows nothing about the flight.
+- **Police** (`F8Police` in `db` mode, `FixturePolice` in `memory`) — in `db` mode the gate list also shows the
+  officers on feature 8's published roster for the flight, in `rosteredOfficers`, apart from the passenger rows: they
+  are crew, with no check-in, seat or pass. If that lookup fails the list still loads, with `rosterUnavailable` set.
+  The prototype marshal who travels as a passenger is still recognised by his passport number (`TH1234567`, Narong
+  Sukjai) in both modes: `DbBookings` reads `passenger.passport_number`, and the fixture resolves the passport behind
+  the passenger. The boarding group reads `booking.isPolice` as well, so he boards first even when the police service
+  knows nothing about the flight.
 - **Tiers** (`FixtureTiers`) — feature 11's tier lookup. Nobody has a tier, so there is no bag bonus and nobody is
   moved up a boarding group by tier.
 - **Notifications** (`LoggerNotify`) — feature 13's notification service. The four type codes are already the ones
