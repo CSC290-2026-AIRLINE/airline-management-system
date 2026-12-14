@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common'
+import { BadRequestException, UnprocessableEntityException } from '@nestjs/common'
 import { parseDate, UUID } from '../pagination'
 
 export interface ListTimetablesQueryDto {
@@ -53,7 +53,7 @@ export function parseTimetableBody(body: unknown): TimetableInput {
   const valid_to = attempt(() => parseDate(String(body.valid_to), 'valid_to'), epoch)
   if (valid_to < valid_from) errors.push('valid_to must not be before valid_from')
 
-  if (errors.length) throw new BadRequestException(errors)
+  if (errors.length) throw new UnprocessableEntityException(errors)
   return {
     route_id,
     flight_number,

@@ -33,7 +33,7 @@ export function ReceiptTable({ receipts, onOpen }: ReceiptTableProps) {
             <TableHead>Trip</TableHead>
             <TableHead>Booking</TableHead>
             <TableHead>Paid with</TableHead>
-            <TableHead className="text-right">Total (USD)</TableHead>
+            <TableHead className="text-right">Total (THB)</TableHead>
             <TableHead>Status</TableHead>
           </TableRow>
         </TableHeader>

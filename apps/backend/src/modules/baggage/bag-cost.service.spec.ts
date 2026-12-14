@@ -66,16 +66,17 @@ function makeSvc() {
 const input = { staffId: STAFF_ID, actor: ACTOR, reportId: REPORT_ID, kind: 'forwarding' as const, amount: 1250.5 }
 
 describe('BagCostService.add', () => {
-  it("has Feature 4 write an 'other' expense on the simulated day, in the cost's transaction, and ties it to the case", async () => {
+  it("has Feature 4 write an 'other' expense on the simulated Bangkok day, in the cost's transaction, and ties it to the case", async () => {
     const { svc, db, expenses } = makeSvc()
 
     const cost = await svc.add({ ...input, note: ' TG640 BKK-NRT ' })
 
+    // SIM_NOW is 20:00 UTC on the 30th, which is already 03:00 on the 31st in Bangkok.
     expect(expenses.create).toHaveBeenCalledWith(
       {
         category: 'other',
         amount: 1250.5,
-        incurred_on: '2026-10-30',
+        incurred_on: '2026-10-31',
         description: 'Forwarding cost for lost bag case LB-2026-000042: TG640 BKK-NRT',
       },
       ACTOR.id,

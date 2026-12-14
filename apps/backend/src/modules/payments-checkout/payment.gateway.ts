@@ -79,7 +79,14 @@ export interface RefundResult {
 }
 
 /** What the service asks a hosted provider for: a payment page the customer is sent to. */
+export interface CheckoutLine {
+  name: string
+  quantity: number
+  unitAmount: number
+}
+
 export interface CheckoutRequest {
+  lines?: CheckoutLine[]
   payment_id: string
   amount: number
   currency: string

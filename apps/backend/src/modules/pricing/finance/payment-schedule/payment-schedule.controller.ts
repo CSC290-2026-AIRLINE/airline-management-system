@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Put, Post, Query, UsePipes } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UsePipes } from '@nestjs/common'
+import { PricingStaffGuard } from '../../pricing.guard'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { CreatePaymentScheduleDto } from './dto/create-payment-schedule.dto'
@@ -8,6 +9,7 @@ import { PaymentScheduleService } from './payment-schedule.service'
 import { pricingValidationPipe } from '../../pricing.pipes'
 
 @Controller('staff/payment-schedules')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class PaymentScheduleController {
   constructor(private readonly paymentScheduleService: PaymentScheduleService) {}

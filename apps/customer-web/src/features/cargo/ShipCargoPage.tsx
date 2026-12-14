@@ -950,7 +950,9 @@ function QuoteCard({
             <span className="text-sm text-muted-foreground">Total due</span>
             <span className="text-3xl font-bold">{hasQuoteValues ? `${quote.currency} ${quote.charge.toFixed(2)}` : '—'}</span>
           </div>
-          <p className="text-xs text-muted-foreground">Minimum charge USD 50. Cancel for free any time before it is loaded. Full refund.</p>
+          <p className="text-xs text-muted-foreground">
+            A minimum charge applies. Cancel for free any time before it is loaded. Full refund.
+          </p>
 
           {quoteError && quoteError.code === 'NO_FLIGHT_AVAILABLE' && (
             <p className="text-xs text-destructive">No flight available on the selected date.</p>

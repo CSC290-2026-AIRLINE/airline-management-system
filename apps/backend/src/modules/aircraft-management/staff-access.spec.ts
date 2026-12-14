@@ -10,6 +10,7 @@ import { FleetController } from './fleet.controller'
 import { FleetService } from './fleet.service'
 import { TurnaroundController } from './turnaround.controller'
 import { TurnaroundService } from './turnaround.service'
+import { ScreenAccessGuard } from '@backend/modules/admin-console/guards/screen-access.guard'
 
 // ESM-only dependencies that Jest cannot load here; the controllers under test never call into them.
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -37,7 +38,11 @@ describe('staff-only access to the aircraft management routes', () => {
         { provide: FleetService, useValue: proxy },
         { provide: CurrentStaffService, useValue: { isStaff: jest.fn().mockResolvedValue(false), resolveStaffId: jest.fn() } },
       ],
-    }).compile()
+    })
+      // Role access is covered in menu-screen-guards.spec.ts; this spec is about what the staff guard and the pipes do.
+      .overrideGuard(ScreenAccessGuard)
+      .useValue({ canActivate: () => true })
+      .compile()
 
     app = moduleRef.createNestApplication()
     // Stands in for the global JwtAuthGuard: the caller is signed in, but has no staff record.

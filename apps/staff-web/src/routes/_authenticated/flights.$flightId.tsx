@@ -10,7 +10,7 @@ function FlightDetailRoute() {
   const { flightId } = Route.useParams()
   return (
     <AuthGate>
-      <FlightDetailPage flightId={flightId} />
+      <FlightDetailPage key={flightId} flightId={flightId} />
     </AuthGate>
   )
 }

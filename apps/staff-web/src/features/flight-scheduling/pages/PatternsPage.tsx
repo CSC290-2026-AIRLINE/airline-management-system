@@ -5,6 +5,7 @@ import { Callout } from '../components/Callout'
 import { Card } from '../components/Card'
 import { DayBadges } from '../components/DayBadges'
 import { FormField } from '../components/FormField'
+import { TimeField } from '../components/TimeField'
 import { DateField } from '../components/DateField'
 import { ListState } from '../components/ListState'
 import { RouteCodes } from '../components/RouteCodes'
@@ -186,9 +187,8 @@ export function PatternsPage() {
             placeholder="XX"
             onChange={(e) => setForm({ ...form, flight_number: e.target.value })}
           />
-          <FormField
+          <TimeField
             label="Departure time (local at origin)"
-            type="time"
             value={form.dep_time_local}
             invalid={invalid('dep_time_local')}
             onChange={(e) => setForm({ ...form, dep_time_local: e.target.value })}

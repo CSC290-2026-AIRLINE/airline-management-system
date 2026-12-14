@@ -66,7 +66,7 @@ export function MyPayPage() {
       <CrewPayHeader
         viewer={pay?.viewer}
         title="My Pay"
-        subtitle={`Only your own pay is shown. Amounts are in ${pay?.currency ?? 'USD'}. Hours come from your roster in feature 8.`}
+        subtitle={`Only your own pay is shown. Amounts are in ${pay?.currency ?? 'THB'}. Hours come from your roster in feature 8.`}
       />
       <p className="rounded-md border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
         Stretch feature. Crew pay is not in the first iteration.

@@ -126,15 +126,43 @@ describe('BagDeliveryService', () => {
   describe('list and getById', () => {
     it('puts bags to send first and delivered ones last', async () => {
       const { svc, db } = makeSvc()
-      db.bag_delivery.findMany.mockResolvedValue([
-        deliveryRow({ id: 'a', status: 'delivered' }),
-        deliveryRow({ id: 'b', status: 'waiting_choice', delivery_type: null, address: null }),
-        deliveryRow({ id: 'c', status: 'preparing' }),
-      ])
+      db.bag_delivery.findMany
+        .mockResolvedValueOnce([
+          deliveryRow({ id: 'b', status: 'waiting_choice', delivery_type: null, address: null }),
+          deliveryRow({ id: 'c', status: 'preparing' }),
+        ])
+        .mockResolvedValueOnce([deliveryRow({ id: 'a', status: 'delivered' })])
 
       const rows = await svc.list()
 
       expect(rows.map((r) => r.status)).toEqual(['preparing', 'waiting_choice', 'delivered'])
+    })
+
+    it('fills the capped list with deliveries to act on first, so newer delivered rows never push one out', async () => {
+      const { svc, db } = makeSvc()
+      db.bag_delivery.findMany.mockResolvedValueOnce([deliveryRow({ id: 'c', status: 'preparing' })]).mockResolvedValueOnce([])
+
+      await svc.list()
+
+      expect(db.bag_delivery.findMany).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ where: { status: { not: 'delivered' } }, take: 500 }),
+      )
+      expect(db.bag_delivery.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({ where: { status: 'delivered' }, take: 499 }))
+    })
+
+    it('filters by case and status, and returns nothing for a malformed case id', async () => {
+      const { svc, db } = makeSvc()
+      db.bag_delivery.findMany.mockResolvedValue([])
+
+      await svc.list({ reportId: REPORT_ID, status: 'in_transit' })
+
+      expect(db.bag_delivery.findMany).toHaveBeenCalledTimes(1)
+      expect(db.bag_delivery.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { report_id: REPORT_ID, status: 'in_transit' } }),
+      )
+      expect(await svc.list({ reportId: 'nope' })).toEqual([])
+      expect(db.bag_delivery.findMany).toHaveBeenCalledTimes(1)
     })
 
     it('adds up the costs and reads where the bag is', async () => {

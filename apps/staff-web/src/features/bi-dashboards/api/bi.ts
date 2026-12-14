@@ -82,6 +82,12 @@ export interface BiDelayCause {
   delay_minutes: number
 }
 
+/** One page of a drill-down list, with the number of rows the filters match in all. */
+export interface BiPageBody<T> {
+  rows: T[]
+  total: number
+}
+
 export interface BiFlight {
   flight_number: string
   flight_date: string
@@ -159,6 +165,11 @@ export function filterQuery(filters: BiFilters, options: { withRoute?: boolean }
   return params.toString()
 }
 
+/** The `limit` and `offset` of a page counted from 0. */
+function pageQuery(page: number, pageSize: number): string {
+  return new URLSearchParams({ limit: String(pageSize), offset: String(page * pageSize) }).toString()
+}
+
 export interface BiNoShowCounts {
   booked: number
   boarded: number
@@ -174,15 +185,9 @@ export interface BiNoShowRoute extends BiNoShowCounts {
   origin: string
   destination: string
 }
-export interface BiNoShowFlight extends BiNoShowCounts {
-  flight_number: string
-  flight_date: string
-  route: string
-}
 export interface BiNoShows {
   weeks: BiNoShowWeek[]
   routes: BiNoShowRoute[]
-  flights: BiNoShowFlight[]
 }
 
 export interface BiExtraRevenuePeriod {
@@ -256,9 +261,11 @@ export function useBiApi() {
     getSeries: (filters: BiFilters) => getJson<BiPeriodRow[]>(`/api/bi/series?${filterQuery(filters)}`),
     getCabins: (filters: BiFilters) => getJson<BiCabinRow[]>(`/api/bi/cabins?${filterQuery(filters)}`),
     getBookingsSeries: (filters: BiFilters) => getJson<BiPeriodBookings[]>(`/api/bi/bookings-series?${filterQuery(filters)}`),
-    getBookingsByRoute: (filters: BiFilters) => getJson<BiBookingRouteRow[]>(`/api/bi/bookings?${filterQuery(filters)}`),
+    getBookingsByRoute: (filters: BiFilters, page: number, pageSize: number) =>
+      getJson<BiPageBody<BiBookingRouteRow>>(`/api/bi/bookings?${filterQuery(filters)}&${pageQuery(page, pageSize)}`),
     getDelayCauses: (filters: BiFilters) => getJson<BiDelayCause[]>(`/api/bi/delay-causes?${filterQuery(filters)}`),
-    getFlights: (filters: BiFilters) => getJson<BiFlight[]>(`/api/bi/flights?${filterQuery(filters)}`),
+    getFlights: (filters: BiFilters, page: number, pageSize: number) =>
+      getJson<BiPageBody<BiFlight>>(`/api/bi/flights?${filterQuery(filters)}&${pageQuery(page, pageSize)}`),
     getNoShows: (filters: BiFilters) => getJson<BiNoShows>(`/api/bi/no-shows?${filterQuery(filters)}`),
     getExtraRevenue: (filters: BiFilters) => getJson<BiExtraRevenuePeriod[]>(`/api/bi/extra-revenue?${filterQuery(filters)}`),
     getAircraftUse: (filters: BiFilters) => getJson<BiAircraftUse>(`/api/bi/aircraft-use?${filterQuery(filters)}`),

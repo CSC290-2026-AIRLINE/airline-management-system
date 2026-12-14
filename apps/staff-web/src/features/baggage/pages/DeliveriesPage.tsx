@@ -76,7 +76,7 @@ export function DeliveriesPage({
             <DeliveryDetailCard
               delivery={deliveries.detail}
               loading={deliveries.detailLoading}
-              error={deliveries.detailError ?? (!deliveries.loading && !deliveries.selectedFound ? 'This case has no delivery yet.' : null)}
+              error={deliveries.detailError ?? (deliveries.selectedMissing ? 'This case has no delivery yet.' : null)}
               onRecordChoice={deliveries.recordChoice}
               onSetStatus={deliveries.setStatus}
               onHandOver={deliveries.handOver}

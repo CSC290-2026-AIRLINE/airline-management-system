@@ -27,7 +27,7 @@ export function formatDateTime(iso: string, timeZone?: string | null): string {
 }
 
 export function formatMoney(amount: number, currency: string): string {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount)
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'code' }).format(amount)
 }
 
 export function capitalise(s: string): string {

@@ -28,12 +28,13 @@ import { BaggageSettingsService } from '@backend/modules/baggage/baggage-setting
 import type { FoundBagClock } from '@backend/modules/baggage/common/found-bag.ports'
 import { FoundBagLifecycleService } from '@backend/modules/baggage/found-bag-lifecycle.service'
 import { LostReportLifecycleService } from '@backend/modules/baggage/lost-report-lifecycle.service'
+import { repositoryMigrationCount } from './repository-migrations'
 
 const TEST_DATABASE = 'feature10_concurrency_test'
 const TEST_USER = 'feature10_test'
 const TEST_HOST = '127.0.0.1'
 const TEST_PORT = '55432'
-const EXPECTED_MIGRATIONS = 16
+const EXPECTED_MIGRATIONS = repositoryMigrationCount()
 const SIMULATION_NOW = new Date('2026-11-08T04:00:00.000Z')
 const DAY_MS = 24 * 60 * 60 * 1000
 const WAIT_TIMEOUT_MS = 10_000

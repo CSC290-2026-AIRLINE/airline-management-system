@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Put, Post, Query, UsePipes } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UsePipes } from '@nestjs/common'
+import { PricingStaffGuard } from '../pricing.guard'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { CreateTaxFeeDto } from './dto/create-tax-fee.dto'
@@ -7,6 +8,7 @@ import { TaxFeeService } from './tax-fee.service'
 import { pricingValidationPipe } from '../pricing.pipes'
 
 @Controller('staff/tax-fees')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class TaxFeeController {
   constructor(private readonly taxFeeService: TaxFeeService) {}

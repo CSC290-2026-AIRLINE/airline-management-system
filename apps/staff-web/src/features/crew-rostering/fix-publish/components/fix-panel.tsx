@@ -326,7 +326,7 @@ function ApplySummary({
       `Add ${name} as ${ROLE_LABELS[item.removed.role].toLowerCase()} on ${flight}.`,
       recheck,
       'Log the sick call and the change to the audit log (Feature 15).',
-      'Crew duties are re-sent through Feature 13 (not connected yet).',
+      `Email ${name} the new duty through Feature 13, if they have an email on file.`,
     ]
   } else if (item.code === 'POLICE_MIN' || item.code === 'NO_LEGAL_CREW') {
     lines = [

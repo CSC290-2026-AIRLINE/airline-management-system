@@ -224,7 +224,7 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
         <Link to="/search">Search flights</Link>
       </PageShell>
     )
-  const tripCurrency = held?.currency ?? itinerary.selections[0]?.fare.currency ?? 'USD'
+  const tripCurrency = held?.currency ?? itinerary.selections[0]?.fare.currency ?? 'THB'
   const tripSummary = (
     <div className="space-y-3 [&_h2]:text-xs [&_h2]:font-medium [&_h2]:text-muted-foreground [&_article]:border-b [&_article]:pb-3 [&_article_p]:mt-1 [&_article_p]:text-xs [&_article_p]:text-muted-foreground">
       <h2>Your trip</h2>

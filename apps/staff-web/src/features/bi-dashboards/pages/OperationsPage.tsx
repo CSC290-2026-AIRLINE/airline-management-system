@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { AlertCircle } from 'lucide-react'
+import { AlertCircle, ChevronDown } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@staff-web/components/ui/alert'
 import { Button } from '@staff-web/components/ui/button'
 import { Card } from '@staff-web/components/ui/card'
+import { cn } from '@staff-web/lib/utils'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@staff-web/components/ui/tooltip'
 import { filterQuery, useBiApi, type BiCabin, type BiFilters } from '../api/bi'
 import { BiFilters as FilterBar } from '../components/BiFilters'
@@ -16,13 +17,14 @@ import { CabinChart, ChartHeading, OnTimeChart, PeriodBarChart } from '../compon
 import { BiErrorBoundary } from '../components/BiErrorBoundary'
 import { useBiDashboard } from '../hooks/useBiDashboard'
 import { useBiLoad } from '../hooks/useBiLoad'
+import { exportPdf } from '../lib-pdf'
 import { useSimulationDefaults } from '../hooks/useSimulationDefaults'
 import { periodEnd } from '../lib-period'
 import { comparison, defaultFilters, previousFilters, relativeChange } from '../lib-comparison'
 import { dataAsOf, formatCompact, formatCount, formatPercent, formatThb } from '../lib-format'
 import { CARD, CHART_GRID, EMPTY_TEXT, FOOTNOTE, KPI_GRID, TOOLTIP } from '../lib-styles'
 
-type Drill = { title: string; description: string; filters: BiFilters; kind: 'period' | 'cabin' | 'cause' | 'bookings' } | null
+type Drill = { title: string; description: string; filters: BiFilters; kind: 'period' | 'cabin' | 'bookings' } | null
 const CAUSE_COLORS = [BI_COLORS.navy, BI_COLORS.blue, BI_COLORS.teal, '#8a94a6', BI_COLORS.yellow, '#b7bfcf', BI_COLORS.red]
 /** The operations dashboard. Mounted only for roles with `f14.operations`, so its requests never run for anyone else. */
 export function OperationsView() {
@@ -30,9 +32,11 @@ export function OperationsView() {
   const [draft, setDraft] = useState<BiFilters>(defaultFilters)
   const [filters, setFilters] = useState<BiFilters>(defaultFilters)
   const [drill, setDrill] = useState<Drill>(null)
+  // The delay causes whose flights are open. Several can be open at once, so they are not the single `drill`.
+  const [openCauses, setOpenCauses] = useState<string[]>([])
   const [exportError, setExportError] = useState<string | null>(null)
   const api = useBiApi()
-  const { data, previousData, loading, error, refresh, refreshing, refreshError, retry } = useBiDashboard(filters)
+  const { data, previousData, stale, loading, error, refresh, refreshing, refreshError, retry } = useBiDashboard(filters)
   const status = data?.status ?? previousData?.status
   const latest = status?.latest_success ?? null
   const lastRun = status?.last_run ?? null
@@ -40,15 +44,19 @@ export function OperationsView() {
     setDraft(next)
     setFilters(next)
   })
-  const kpis = data?.kpis.kpis ?? null
+  const kpis = (data ?? stale)?.kpis.kpis ?? null
   const isRefreshing = refreshing || status?.refreshing === true
   const runKey = latest?.id ?? 'none'
   const key = (name: string) => `${name}|${filterQuery(filters)}|${runKey}`
+  // These figures do not depend on the revenue mode, so switching it must not reload them (or blank their cards).
+  const noMode = { ...filters, revenueMode: 'after_refunds' as const }
+  const modeFree = (name: string) => `${name}|${filterQuery(noMode)}|${runKey}`
   const badDates = Boolean(filters.from && filters.to && filters.from > filters.to)
-  const series = useBiLoad(key('series'), () => (badDates ? Promise.resolve([]) : api.getSeries(filters)))
-  const cabins = useBiLoad(key('cabins'), () => (badDates ? Promise.resolve([]) : api.getCabins(filters)))
-  const causes = useBiLoad(key('causes'), () => (badDates ? Promise.resolve([]) : api.getDelayCauses(filters)))
-  const bookings = useBiLoad(key('bookings'), () => (badDates ? Promise.resolve([]) : api.getBookingsSeries(filters)))
+  const series = useBiLoad(key('series'), () => (badDates ? Promise.resolve([]) : api.getSeries(filters)), modeFree('series'))
+  const cabins = useBiLoad(modeFree('cabins'), () => (badDates ? Promise.resolve([]) : api.getCabins(noMode)))
+  const causes = useBiLoad(modeFree('causes'), () => (badDates ? Promise.resolve([]) : api.getDelayCauses(noMode)))
+  const bookings = useBiLoad(modeFree('bookings'), () => (badDates ? Promise.resolve([]) : api.getBookingsSeries(noMode)))
+  const seriesRows = series.data ?? series.stale
   const before = previousFilters(filters)
   const previous = useBiLoad(`previous|${before ? filterQuery(before) : 'none'}|${runKey}`, async () => {
     if (!before) return null
@@ -76,9 +84,12 @@ export function OperationsView() {
   const empty = !loading && kpis?.flight_count === 0 && bookingSum?.bookings === 0 && bookingSum.cancellations === 0
 
   function changeFilters(next: BiFilters) {
+    // Only the revenue mode changed (the switch sits mid-page): stay where the reader is.
+    const modeOnly = filterQuery({ ...next, revenueMode: filters.revenueMode }) === filterQuery(filters)
     setFilters(next)
     setDrill(null)
-    window.scrollTo({ top: 0, behavior: 'instant' })
+    setOpenCauses([])
+    if (!modeOnly) window.scrollTo({ top: 0, behavior: 'instant' })
   }
   function drillPeriod(period: string, metric = 'Flights') {
     const end = periodEnd(period, filters.group)
@@ -107,13 +118,8 @@ export function OperationsView() {
       filters: { ...filters, cabin: cabin as BiCabin },
     })
   }
-  function drillCause(cause: string) {
-    setDrill({
-      kind: 'cause',
-      title: `Delay cause: ${cause.replaceAll('_', ' ')}`,
-      description: 'Flights with at least one announced delay from this cause.',
-      filters: { ...filters, cause },
-    })
+  function toggleCause(cause: string) {
+    setOpenCauses((open) => (open.includes(cause) ? open.filter((item) => item !== cause) : [...open, cause]))
   }
   async function exportCsv() {
     setExportError(null)
@@ -153,7 +159,7 @@ export function OperationsView() {
           onChange={setDraft}
           onApply={() => changeFilters(draft)}
           onExportCsv={() => void exportCsv()}
-          onPrint={() => window.print()}
+          onPrint={() => void exportPdf()}
           exportDisabled={badDates || empty}
         />
       }
@@ -237,8 +243,8 @@ export function OperationsView() {
           </BiErrorBoundary>
           <BiErrorBoundary label="Charts">
             <section aria-label="Operations charts" className={CHART_GRID}>
-              {series.data ? (
-                <OnTimeChart rows={series.data} group={filters.group} onPick={(period) => drillPeriod(period, 'On-time performance')} />
+              {seriesRows ? (
+                <OnTimeChart rows={seriesRows} group={filters.group} onPick={(period) => drillPeriod(period, 'On-time performance')} />
               ) : series.error ? (
                 <SectionError label="On-time performance" onRetry={series.retry} />
               ) : (
@@ -255,10 +261,10 @@ export function OperationsView() {
               ) : (
                 <SectionLoading />
               )}
-              {series.data ? (
+              {seriesRows ? (
                 <PeriodBarChart
                   kind="revenue"
-                  rows={series.data}
+                  rows={seriesRows}
                   bookings={[]}
                   group={filters.group}
                   mode={filters.revenueMode}
@@ -287,7 +293,7 @@ export function OperationsView() {
               )}
             </section>
           </BiErrorBoundary>
-          {drill && drill.kind !== 'cause' && (
+          {drill && (
             <BiErrorBoundary label="Flight details">
               {drill.kind === 'bookings' ? (
                 <BookingDrillPanel key={`${filterQuery(drill.filters)}|${runKey}`} {...drill} onClose={() => setDrill(null)} />
@@ -298,7 +304,10 @@ export function OperationsView() {
           )}
           <BiErrorBoundary label="Delay causes">
             <Card className={CARD}>
-              <ChartHeading title="Top delay causes" subtitle="Announced delay minutes by category, ranked. Click a cause for flights." />
+              <ChartHeading
+                title="Top delay causes"
+                subtitle="Announced delay minutes by category, ranked. Open a cause for its flights; several can stay open."
+              />
               {causes.data ? (
                 causes.data.length === 0 ? (
                   <p className={EMPTY_TEXT}>No delays in this period.</p>
@@ -312,10 +321,18 @@ export function OperationsView() {
                               <button
                                 type="button"
                                 className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-page focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:grid-cols-[12rem_minmax(0,1fr)_9rem]"
-                                onClick={() => drillCause(cause.category)}
-                                aria-label={`${cause.category.replaceAll('_', ' ')}: ${formatCount(cause.delay_minutes)} minutes across ${formatCount(cause.events)} delays. Show flights.`}
+                                onClick={() => toggleCause(cause.category)}
+                                aria-expanded={openCauses.includes(cause.category)}
+                                aria-label={`${cause.category.replaceAll('_', ' ')}: ${formatCount(cause.delay_minutes)} minutes across ${formatCount(cause.events)} delays. ${openCauses.includes(cause.category) ? 'Hide' : 'Show'} flights.`}
                               >
                                 <span className="flex items-center gap-2.5 text-sm capitalize">
+                                  <ChevronDown
+                                    aria-hidden="true"
+                                    className={cn(
+                                      'size-4 shrink-0 text-muted-foreground transition-transform',
+                                      !openCauses.includes(cause.category) && '-rotate-90',
+                                    )}
+                                  />
                                   <span className="w-4 text-muted-foreground">{index + 1}.</span>
                                   <strong className="font-semibold">{cause.category.replaceAll('_', ' ')}</strong>
                                 </span>
@@ -341,6 +358,19 @@ export function OperationsView() {
                               <span>{formatCount(cause.events)} announced delay events. Click to see the flights.</span>
                             </TooltipContent>
                           </Tooltip>
+                          {openCauses.includes(cause.category) && (
+                            <BiErrorBoundary label="Delay cause flight details">
+                              <div className="px-2.5 pt-2 pb-3">
+                                <DrillPanel
+                                  key={`${cause.category}|${runKey}`}
+                                  title={`Delay cause: ${cause.category.replaceAll('_', ' ')}`}
+                                  description="Flights with at least one announced delay from this cause."
+                                  filters={{ ...filters, cause: cause.category }}
+                                  onClose={() => toggleCause(cause.category)}
+                                />
+                              </div>
+                            </BiErrorBoundary>
+                          )}
                         </li>
                       ))}
                     </ol>
@@ -350,11 +380,6 @@ export function OperationsView() {
                 <SectionError label="Delay causes" onRetry={causes.retry} />
               ) : (
                 <SectionLoading className="h-[260px]" />
-              )}
-              {drill?.kind === 'cause' && (
-                <BiErrorBoundary label="Delay cause flight details">
-                  <DrillPanel key={`${filterQuery(drill.filters)}|${runKey}`} {...drill} onClose={() => setDrill(null)} />
-                </BiErrorBoundary>
               )}
             </Card>
           </BiErrorBoundary>

@@ -25,6 +25,6 @@ export class CateringSettingsService {
   async baseCurrency(): Promise<string> {
     const row = await this.db.pricing_setting.findUnique({ where: { key: 'base_currency' } })
     const value = row?.value?.trim()
-    return value && value.length > 0 ? value.toUpperCase() : 'USD'
+    return value && value.length > 0 ? value.toUpperCase() : 'THB'
   }
 }

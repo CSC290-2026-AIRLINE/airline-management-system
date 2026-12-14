@@ -54,6 +54,8 @@ model aircraft {
   schedule_approval                                   schedule_approval[]
   stock_movement                                      stock_movement[]
   stock_transfer                                      stock_transfer[]
+  aircraft_request_flight  aircraft_request[] @relation("aircraft_request_flight_aircraft")
+  aircraft_request_offered aircraft_request[] @relation("aircraft_request_offered_aircraft")
 
   @@index([base_airport_code], map: "aircraft_base_idx")
   @@index([aircraft_type_id], map: "aircraft_type_idx")
@@ -301,6 +303,7 @@ model cabin_setting {
   order_window_hours     Int?
   premium_meals_allowed  Boolean?
   snacks_enabled         Boolean?
+  snacks_complimentary   Boolean?
   duty_free_enabled      Boolean?
   onboard_buffer_percent Int?
   updated_by_staff_id    String?  @db.Uuid
@@ -581,6 +584,8 @@ model flight {
   seat_inventory                                                  seat_inventory[]
   stock_movement                                                  stock_movement[]
   stock_transfer                                                  stock_transfer[]
+  aircraft_request aircraft_request[] @relation("aircraft_request_flight")
+  aircraft_request_resulting aircraft_request[] @relation("aircraft_request_resulting_flight")
 
   @@unique([flight_number, service_date])
   @@unique([id, route_id], map: "flight_id_route_key")
@@ -1050,6 +1055,7 @@ model route {
   airport_route_destinationToairport airport                   @relation("route_destinationToairport", fields: [destination], references: [iata_code], onDelete: NoAction, onUpdate: NoAction)
   airport_route_originToairport      airport                   @relation("route_originToairport", fields: [origin], references: [iata_code], onDelete: NoAction, onUpdate: NoAction)
   schedule_approval                  schedule_approval[]
+  aircraft_request aircraft_request[]
 
   @@unique([origin, destination])
   @@index([destination])
@@ -1249,6 +1255,9 @@ model staff {
   visa_requirement                                                      visa_requirement[]
   watchlist_entry_watchlist_entry_cleared_by_staff_idTostaff            watchlist_entry[]         @relation("watchlist_entry_cleared_by_staff_idTostaff")
   watchlist_entry_watchlist_entry_created_by_staff_idTostaff            watchlist_entry[]         @relation("watchlist_entry_created_by_staff_idTostaff")
+  aircraft_request_closed aircraft_request[] @relation("aircraft_request_closed_by")
+  aircraft_request_requested aircraft_request[] @relation("aircraft_request_requested_by")
+  aircraft_request_responded aircraft_request[] @relation("aircraft_request_responded_by")
 
   @@index([role_id], map: "staff_role_idx")
 }
@@ -1440,6 +1449,45 @@ model watchlist_entry {
   staff_watchlist_entry_created_by_staff_idTostaff staff             @relation("watchlist_entry_created_by_staff_idTostaff", fields: [created_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([passport_number], map: "watchlist_entry_passport_idx", where: raw("((status = 'active'::text) AND (passport_number IS NOT NULL))"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model aircraft_request {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purpose             String
+  flight_id           String?   @db.Uuid
+  flight_aircraft_id  String?   @db.Uuid
+  route_id            String    @db.Uuid
+  flight_number       String
+  service_date        DateTime  @db.Date
+  dep_at              DateTime  @db.Timestamptz(6)
+  arr_at              DateTime  @db.Timestamptz(6)
+  reason              String[]  @default([])
+  note                String?
+  status              String    @default("pending")
+  offered_aircraft_id String?   @db.Uuid
+  response_note       String?
+  requested_by        String    @db.Uuid
+  requested_at        DateTime  @db.Timestamptz(6)
+  responded_by        String?   @db.Uuid
+  responded_at        DateTime? @db.Timestamptz(6)
+  resulting_flight_id String?   @db.Uuid
+  closed_by           String?   @db.Uuid
+  closed_at           DateTime? @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @db.Timestamptz(6)
+  flight              flight?   @relation("aircraft_request_flight", fields: [flight_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  route               route     @relation(fields: [route_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  flight_aircraft     aircraft? @relation("aircraft_request_flight_aircraft", fields: [flight_aircraft_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "aircraft_request_flight_aircraft_fk")
+  offered_aircraft    aircraft? @relation("aircraft_request_offered_aircraft", fields: [offered_aircraft_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "aircraft_request_offered_aircraft_fk")
+  requester           staff     @relation("aircraft_request_requested_by", fields: [requested_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  responder           staff?    @relation("aircraft_request_responded_by", fields: [responded_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  resulting_flight    flight?   @relation("aircraft_request_resulting_flight", fields: [resulting_flight_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  closer              staff?    @relation("aircraft_request_closed_by", fields: [closed_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([flight_number, service_date], map: "aircraft_request_open_uq", where: raw("(status = ANY (ARRAY['pending'::text, 'offered'::text]))"))
+  @@index([requested_at], map: "aircraft_request_requested_at_idx")
+  @@index([flight_id], map: "aircraft_request_flight_idx", where: raw("(flight_id IS NOT NULL)"))
+  @@index([route_id], map: "aircraft_request_route_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.

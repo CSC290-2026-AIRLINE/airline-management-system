@@ -3,7 +3,13 @@
 // F12 spec and have to be exact, so the tests live next to the
 // implementation and run without booting Nest or Prisma.
 
-import { applyCompletionRule, resolveCabinSetting, shortestOrderWindowHours, type CabinSettingRow } from './mapping'
+import {
+  applyCompletionRule,
+  resolveCabinSetting,
+  resolveCabinSettingWithSources,
+  shortestOrderWindowHours,
+  type CabinSettingRow,
+} from './mapping'
 
 const NETWORK: CabinSettingRow = {
   scope: 'network',
@@ -73,6 +79,18 @@ describe('resolveCabinSetting', () => {
     expect(out.dutyFreeEnabled).toBe(true) // route override
     expect(out.onboardBufferPercent).toBe(15) // flight override
     expect(out.snacksEnabled).toBe(true) // network
+  })
+
+  it('inherits complimentary snacks separately from availability and honors an explicit paid override', () => {
+    const network = { ...NETWORK, snacksComplimentary: true }
+    const route: CabinSettingRow = { ...NETWORK, scope: 'route', routeId: 'r1', snacksComplimentary: null }
+    expect(resolveCabinSetting([network, route], { cabin: 'economy', routeId: 'r1' }).snacksComplimentary).toBe(true)
+    const inherited = resolveCabinSettingWithSources([route, network])
+    expect(inherited.values.snacksComplimentary).toBe(true)
+    expect(inherited.sources.snacksComplimentary).toBe('network')
+    const paid = { ...route, snacksComplimentary: false }
+    expect(resolveCabinSetting([network, paid], { cabin: 'economy', routeId: 'r1' }).snacksComplimentary).toBe(false)
+    expect(resolveCabinSettingWithSources([paid, network]).sources.snacksComplimentary).toBe('route')
   })
 
   it('inherits NULL values from the next level up', () => {

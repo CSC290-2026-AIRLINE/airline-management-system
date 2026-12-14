@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useState } from 'react'
-import { Minus, Plus } from 'lucide-react'
+import { addDays } from 'date-fns'
+import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@staff-web/components/ui/badge'
 import { Button } from '@staff-web/components/ui/button'
@@ -9,13 +10,13 @@ import { Input } from '@staff-web/components/ui/input'
 import { Label } from '@staff-web/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import { cn } from '@staff-web/lib/utils'
-import type { AwardFlight, CabinCode, FlightStatus, StaffLoyaltyApi } from '../api/types'
+import type { AwardFlight, AwardFlightPage, CabinCode, FlightStatus, StaffLoyaltyApi } from '../api/types'
 import { useStaffLoyaltyApi } from '../api/use-staff-loyalty-api'
-import { formatDate, formatMiles, parseWhole } from '../format'
+import { formatDate, formatMiles, parseWhole, toDay } from '../format'
 import { CABINS, STATUS_LABEL } from '../labels'
 import { DESKTOP, useMediaQuery } from '../use-media-query'
 import { errorMessage, useLoad } from '../use-load'
-import { Empty, Modal, Segmented, Stat } from './parts'
+import { DatePicker, Empty, Modal, Segmented, Stat } from './parts'
 import { Loaded, StaffLoyaltyLayout } from './StaffLoyaltyLayout'
 
 const STATUS_TONE: Record<FlightStatus, string> = {
@@ -27,12 +28,32 @@ const STATUS_TONE: Record<FlightStatus, string> = {
 
 type Saved = (flight: AwardFlight, firstRelease: boolean, cabinName: string, released: number) => void
 
+// The range the page opens on: today and the 13 days after it.
+const DEFAULT_DAYS = 14
+
+type Range = { from: string; to: string }
+
 // S7–S9 Award Release: choose how many seats on each flight members can buy with miles, and what they cost. The seats
 // come out of feature 3b's normal inventory, so a cash sale and an award booking never take the same last seat.
 export function AwardReleasePage() {
   const api = useStaffLoyaltyApi()
-  const load = useCallback(() => api.getAwardFlights(), [api])
+  const [range, setRange] = useState<Range>(() => ({ from: toDay(new Date()), to: toDay(addDays(new Date(), DEFAULT_DAYS - 1)) }))
+  const [page, setPage] = useState(1)
+  const load = useCallback(() => api.getAwardFlights(range.from, range.to, page), [api, range, page])
   const [state, reload] = useLoad(load)
+
+  // A start after the end (or an end before the start) moves the other date with it, so the range is never empty.
+  // New dates start again at the first page.
+  const pick = (next: Range) => {
+    setRange(next)
+    setPage(1)
+    reload()
+  }
+
+  const turn = (next: number) => {
+    setPage(next)
+    reload()
+  }
 
   return (
     <StaffLoyaltyLayout
@@ -40,8 +61,18 @@ export function AwardReleasePage() {
       purpose="Choose how many seats on each flight members can buy with miles, and what they cost."
       info="Released seats come out of the flight’s normal inventory (Feature 3b). Seats left for miles = released minus redeemed."
     >
+      <div className="flex flex-wrap items-end gap-4" role="group" aria-label="Departure dates">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="award-from">Departing from</Label>
+          <DatePicker id="award-from" value={range.from} onChange={(from) => pick({ from, to: from > range.to ? from : range.to })} />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="award-to">To</Label>
+          <DatePicker id="award-to" value={range.to} onChange={(to) => pick({ from: to < range.from ? to : range.from, to })} />
+        </div>
+      </div>
       <Loaded state={state} retry={reload}>
-        {(flights) => <AwardFlights api={api} initial={flights} />}
+        {(data) => <AwardFlights api={api} data={data} onPage={turn} />}
       </Loaded>
     </StaffLoyaltyLayout>
   )
@@ -64,8 +95,8 @@ function StatusPill({ flight }: { flight: AwardFlight }) {
   )
 }
 
-function AwardFlights({ api, initial }: { api: StaffLoyaltyApi; initial: AwardFlight[] }) {
-  const [flights, setFlights] = useState(initial)
+function AwardFlights({ api, data, onPage }: { api: StaffLoyaltyApi; data: AwardFlightPage; onPage: (page: number) => void }) {
+  const [flights, setFlights] = useState(data.flights)
   const [openId, setOpenId] = useState<string | null>(null)
   const desktop = useMediaQuery(DESKTOP)
   const open = flights.find((f) => f.flightId === openId) ?? null
@@ -106,7 +137,7 @@ function AwardFlights({ api, initial }: { api: StaffLoyaltyApi; initial: AwardFl
       </CardHeader>
       <CardContent>
         {flights.length === 0 ? (
-          <Empty title="No flights open for sale.">Flights appear here once Feature 2 schedules them.</Empty>
+          <Empty title="No flights open for sale on these dates.">Pick other dates, or wait for Feature 2 to schedule flights.</Empty>
         ) : desktop ? (
           <Table>
             <TableHeader>
@@ -189,13 +220,41 @@ function AwardFlights({ api, initial }: { api: StaffLoyaltyApi; initial: AwardFl
           <ReleaseEditor key={open.flightId} api={api} flight={open} layout="sheet" onClose={() => setOpenId(null)} onSaved={onSaved} />
         )}
       </CardContent>
-      <CardFooter>
+      <CardFooter className="flex flex-col items-stretch gap-3">
+        {data.total > data.pageSize && <Pager data={data} onPage={onPage} />}
         <p className="text-xs text-muted-foreground">
           Seat columns show redeemed / released. Departed and cancelled flights are closed. Within the award cutoff before departure (72
           hours, set in Loyalty Rules) the unredeemed seats go back to cash sale and the release is locked.
         </p>
       </CardFooter>
     </Card>
+  )
+}
+
+// "21–40 of 95 flights" with Previous / Next, 20 flights a page.
+function Pager({ data, onPage }: { data: AwardFlightPage; onPage: (page: number) => void }) {
+  const pages = Math.ceil(data.total / data.pageSize)
+  const first = (data.page - 1) * data.pageSize + 1
+  const last = Math.min(data.total, data.page * data.pageSize)
+  return (
+    <nav className="flex flex-wrap items-center justify-between gap-3" aria-label="Flight pages">
+      <p className="text-sm text-muted-foreground tabular-nums">
+        {first}–{last} of {data.total} flights
+      </p>
+      <div className="flex items-center gap-2">
+        <Button variant="outline" size="sm" disabled={data.page <= 1} onClick={() => onPage(data.page - 1)}>
+          <ChevronLeft />
+          Previous
+        </Button>
+        <span className="text-sm tabular-nums">
+          Page {data.page} of {pages}
+        </span>
+        <Button variant="outline" size="sm" disabled={data.page >= pages} onClick={() => onPage(data.page + 1)}>
+          Next
+          <ChevronRight />
+        </Button>
+      </div>
+    </nav>
   )
 }
 

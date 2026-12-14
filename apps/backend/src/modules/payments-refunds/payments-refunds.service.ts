@@ -58,7 +58,7 @@ import {
 import type { BookingInfo, FlightCancellation, RefundRecord, VoucherRecord } from './refund.types'
 
 const DAY = 24 * 60 * 60 * 1000
-const CURRENCY = 'USD'
+const CURRENCY = 'THB'
 /** The characters a voucher code may use. The schema leaves out the ones that are easy to misread (I, O, 0, 1). */
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -256,6 +256,8 @@ export class PaymentsRefundsService {
 
     /* The decision is saved as "paying to card" before the provider is asked, so a refund is never lost between the two. */
     if (dto.decision === 'approve_card' && refund.status === 'processing') await this.payToCard(refund, actorId)
+    /* A payment the voucher paid in full has no card payout to settle, so it is settled here. */
+    if (dto.decision === 'approve_card' && refund.status === 'succeeded') await this.settleVoucherOnly(refund)
 
     return this.toDetail(refund)
   }
@@ -519,10 +521,29 @@ export class PaymentsRefundsService {
   async handleFlightCancelled(event: FlightCancellation): Promise<{ refunds: number }> {
     const paid = await this.repo.listPaidLinesOnFlight(event.flight_id)
     const now = this.clock.now()
-    const drafts: RefundRecord[] = paid.map(({ booking, lines }) => {
+    const vouchers: VoucherRecord[] = []
+    const drafts: RefundRecord[] = []
+    for (const { booking, lines, amount_total, voucher_amount } of paid) {
       const id = crypto.randomUUID()
       const cents = lines.reduce((sum, line) => sum + Math.round(line.remaining * 100), 0)
-      return {
+      // A payment a voucher helped pay is refunded pro rata: the voucher's share returns as a new voucher, the rest to the card.
+      const voucherShare = amount_total && voucher_amount ? Math.round((cents * voucher_amount) / amount_total) / 100 : 0
+      const cardOwed = cents / 100 - voucherShare > 0
+      let voucherCode: string | null = null
+      if (voucherShare > 0) {
+        const voucher = await this.newVoucher({
+          customerId: booking.customer_id,
+          amount: voucherShare,
+          currency: booking.currency,
+          booking: booking.reference,
+          refundId: id,
+          note: 'Your voucher’s share of a cancelled flight',
+          description: `Returned from the cancelled flight on ${booking.reference}`,
+        })
+        vouchers.push(voucher)
+        voucherCode = voucher.code
+      }
+      drafts.push({
         id,
         reference: '',
         payment_id: booking.payment_id,
@@ -532,9 +553,9 @@ export class PaymentsRefundsService {
         reason: 'flight_cancelled',
         method: 'original',
         /* It is already approved by the airline's own decision; the card is asked next and `processing` says so. */
-        status: 'processing',
+        status: cardOwed ? 'processing' : 'succeeded',
         amount: cents / 100,
-        voucher_amount: 0,
+        voucher_amount: voucherShare,
         fee_withheld: 0,
         provider_refund_id: null,
         requested_by_user_id: null,
@@ -543,7 +564,7 @@ export class PaymentsRefundsService {
         decision_note: 'The airline cancelled the flight',
         failure_reason: null,
         requested_at: now,
-        completed_at: null,
+        completed_at: cardOwed ? null : now,
         created_at: now,
         updated_at: now,
         context: {
@@ -558,16 +579,16 @@ export class PaymentsRefundsService {
           card_brand: booking.card_brand,
           card_last4: booking.card_last4,
           credit_note_number: null,
-          voucher_code: null,
+          voucher_code: voucherCode,
           decided_at: now,
           decided_by: null,
           override: false,
           older: false,
         },
-      }
-    })
+      })
+    }
 
-    const created = await this.repo.insertFlightRefunds(event.event_id, drafts, now)
+    const created = await this.repo.insertFlightRefunds(event.event_id, drafts, now, vouchers)
     for (const refund of created) {
       await this.writeAudit(null, {
         action: 'create',
@@ -578,7 +599,8 @@ export class PaymentsRefundsService {
         after: { status: refund.status, source_key: refund.source_key, flight_event_id: event.event_id },
       })
       /* A failed payout stays on the refund (and in the staff exception list); one bad card must not stop the others. */
-      if (this.cardRefunds)
+      if (cardShareOf(refund) <= 0) await this.settleVoucherOnly(refund)
+      else if (this.cardRefunds)
         await this.payToCard(refund, null).catch((error: unknown) => this.logger.error(`Refund ${refund.id}: ${String(error)}`))
       else {
         refund.provider_refund_id = providerRefundOf(refund)
@@ -776,8 +798,33 @@ export class PaymentsRefundsService {
         saved.provider_refund_id = providerRefundOf(saved)
         await this.repo.updateRefund(saved)
       }
+    } else {
+      await this.settleVoucherOnly(saved)
     }
     return saved
+  }
+
+  /**
+   * A refund the voucher paid in full has nothing to send to a card, so no payout ever settles it. It is settled here the
+   * way a card payout is on success: it gets its credit note, and the payment is `reversed` once nothing is left on it.
+   * Like a card payout, a failure stays on the log and does not undo the refund, which is already saved as `succeeded`.
+   */
+  private async settleVoucherOnly(refund: RefundRecord): Promise<void> {
+    const port = this.cardRefunds
+    if (!port) return
+    try {
+      const note = await port.recordRefundSucceeded({
+        payment_id: refund.payment_id,
+        refund_id: refund.id,
+        amount: refund.amount,
+        fully_refunded: await this.leavesNothing(refund),
+      })
+      refund.context.credit_note_number = note.credit_note_number
+      refund.updated_at = this.clock.now()
+      await this.repo.updateRefund(refund)
+    } catch (error: unknown) {
+      this.logger.error(`Refund ${refund.id}: ${String(error)}`)
+    }
   }
 
   /**

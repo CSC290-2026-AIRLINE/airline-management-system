@@ -176,17 +176,44 @@ describe('BagMatchReviewService.getById', () => {
 describe('BagMatchReviewService.list', () => {
   it('puts open matches first, strong on top, then confirmed, then rejected', async () => {
     const { svc, db } = makeSvc()
-    db.bag_match.findMany.mockResolvedValue([
-      matchRow({ id: 'a1', status: 'rejected' }),
-      matchRow({ id: 'a2', status: 'confirmed' }),
-      matchRow({ id: 'a3', match_level: 'possible' }),
-      matchRow({ id: 'a4', match_level: 'manual', status: 'under_review' }),
-      matchRow({ id: 'a5' }),
-    ])
+    db.bag_match.findMany
+      .mockResolvedValueOnce([
+        matchRow({ id: 'a3', match_level: 'possible' }),
+        matchRow({ id: 'a4', match_level: 'manual', status: 'under_review' }),
+        matchRow({ id: 'a5' }),
+      ])
+      .mockResolvedValueOnce([matchRow({ id: 'a1', status: 'rejected' }), matchRow({ id: 'a2', status: 'confirmed' })])
 
     const ids = (await svc.list()).map((m) => m.id)
 
     expect(ids).toEqual(['a5', 'a3', 'a4', 'a2', 'a1'])
+  })
+
+  it('fills the capped list with open matches first, so newer reviewed rows never push a pending suggestion out', async () => {
+    const { svc, db } = makeSvc()
+    db.bag_match.findMany.mockResolvedValueOnce([matchRow({ id: 'old-pending' })]).mockResolvedValueOnce([])
+
+    await svc.list({ reportId: REPORT_ID })
+
+    expect(db.bag_match.findMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({ status: { in: ['suggested', 'under_review'] }, report_id: REPORT_ID }),
+        take: 500,
+      }),
+    )
+    expect(db.bag_match.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ where: expect.objectContaining({ status: { notIn: ['suggested', 'under_review'] } }), take: 499 }),
+    )
+  })
+
+  it('skips the reviewed query when open matches already fill the cap', async () => {
+    const { svc, db } = makeSvc()
+    db.bag_match.findMany.mockResolvedValueOnce(Array.from({ length: 500 }, (_, i) => matchRow({ id: `open-${i}` })))
+
+    expect(await svc.list()).toHaveLength(500)
+    expect(db.bag_match.findMany).toHaveBeenCalledTimes(1)
   })
 
   it('filters by status, case and bag, and returns nothing for a malformed id', async () => {
@@ -237,8 +264,10 @@ describe('BagMatchReviewService.list', () => {
         ? !clause.status.notIn.includes(row.status)
         : (clause.lost_bag_report?.status.in.includes(row.lost_bag_report.status) ?? false) &&
           (clause.found_bag === undefined || clause.found_bag.status === row.found_bag.status)
-    db.bag_match.findMany.mockImplementation(({ where }: { where: { OR: Clause[] } }) =>
-      Promise.resolve(rows.filter((row) => where.OR.some((clause) => holds(clause, row)))),
+    const statusHolds = (status: { in?: string[]; notIn?: string[] }, row: (typeof rows)[number]) =>
+      status.in ? status.in.includes(row.status) : !status.notIn!.includes(row.status)
+    db.bag_match.findMany.mockImplementation(({ where }: { where: { OR: Clause[]; status: { in?: string[]; notIn?: string[] } } }) =>
+      Promise.resolve(rows.filter((row) => statusHolds(where.status, row) && where.OR.some((clause) => holds(clause, row)))),
     )
 
     const ids = (await svc.list()).map((m) => m.id).sort()

@@ -6,6 +6,7 @@ import { simNow } from '@backend/modules/pricing/fare-quote/sim-clock'
 import { CargoBookingService } from './cargo-booking.service'
 import { CargoClaimsService } from './cargo-claims.service'
 import { CargoEventsService } from './cargo-events.service'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 // MOCK: replace with Feature 2 / Feature 9 data
 const TEST_AIRCRAFT_TYPE = {
@@ -19,7 +20,7 @@ const TEST_AIRCRAFT_TYPE = {
   max_range_km: 6100,
   min_turnaround_minutes: 45,
   operating_cost_per_hour: 3500,
-  cost_currency: 'USD',
+  cost_currency: 'THB',
 }
 
 const TEST_TAIL = 'HS-TEST'
@@ -50,6 +51,7 @@ class CreateTestBookingsDto {
 }
 
 @Controller('staff/cargo/test')
+@RequireScreen('f17.cargo_desk')
 @UseGuards(CargoStaffGuard)
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 export class CargoTestToolsController {
@@ -185,7 +187,7 @@ export class CargoTestToolsController {
             idempotency_key: `test-cargo-${booking.booking_ref}`,
             status: 'captured',
             provider: 'fake',
-            currency: 'USD',
+            currency: 'THB',
             amount_total: charge,
             voucher_amount: 0,
             card_amount: charge,

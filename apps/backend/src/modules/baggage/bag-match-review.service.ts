@@ -209,7 +209,6 @@ export class BagMatchReviewService {
     const reportId = filter.reportId?.trim()
     const foundBagId = filter.foundBagId?.trim()
 
-    if (filter.status) where.status = filter.status
     if (reportId) {
       if (!UUID_PATTERN.test(reportId)) return []
       where.report_id = reportId
@@ -227,13 +226,23 @@ export class BagMatchReviewService {
       { lost_bag_report: { status: { in: MATCHABLE_REPORT_STATUSES } }, found_bag: { status: 'held' } },
     ]
 
-    // The newest rows; reviewOrder then puts open and strong matches first.
-    const rows = await this.db.bag_match.findMany({
-      where,
-      include: MATCH_INCLUDE,
-      orderBy: [{ updated_at: 'desc' }, { id: 'asc' }],
-      take: MAX_LIST_ROWS,
-    })
+    // The list is capped, so open matches take the cap first and reviewed history fills what is left: an old pending
+    // suggestion must not drop out behind newer reviewed rows. reviewOrder then puts open and strong matches first.
+    const find = (statusWhere: Prisma.bag_matchWhereInput['status'], take: number) =>
+      this.db.bag_match.findMany({
+        where: { ...where, status: statusWhere },
+        include: MATCH_INCLUDE,
+        orderBy: [{ updated_at: 'desc' }, { id: 'asc' }],
+        take,
+      })
+    let rows: Awaited<ReturnType<typeof find>>
+    if (filter.status) {
+      rows = await find(filter.status, MAX_LIST_ROWS)
+    } else {
+      const open = await find({ in: OPEN_MATCH_STATUSES }, MAX_LIST_ROWS)
+      const reviewed = open.length < MAX_LIST_ROWS ? await find({ notIn: OPEN_MATCH_STATUSES }, MAX_LIST_ROWS - open.length) : []
+      rows = [...open, ...reviewed]
+    }
 
     return rows.map(toBagMatch).sort(reviewOrder)
   }

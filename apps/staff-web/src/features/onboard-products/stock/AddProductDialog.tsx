@@ -187,7 +187,7 @@ export function AddProductDialog({ onClose, onSaved, onError }: Props) {
           </FormField>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <FormField id="apd-cost" label="Unit cost (USD)" error={errors.unitCost}>
+            <FormField id="apd-cost" label="Unit cost (THB)" error={errors.unitCost}>
               <Input
                 id="apd-cost"
                 type="number"
@@ -200,7 +200,7 @@ export function AddProductDialog({ onClose, onSaved, onError }: Props) {
                 aria-invalid={errors.unitCost ? true : undefined}
               />
             </FormField>
-            <FormField id="apd-price" label="Selling price (USD)" error={errors.sellingPrice}>
+            <FormField id="apd-price" label="Selling price (THB)" error={errors.sellingPrice}>
               <Input
                 id="apd-price"
                 type="number"

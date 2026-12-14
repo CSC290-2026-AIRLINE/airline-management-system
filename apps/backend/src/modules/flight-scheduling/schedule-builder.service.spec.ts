@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { ScheduleBuilderService } from './schedule-builder.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -25,8 +25,9 @@ describe('ScheduleBuilderService.preview', () => {
   const db = {
     flight_pattern: { findUnique: jest.fn() },
     route: { findUnique: jest.fn() },
+    flight_setting: { findUnique: jest.fn() },
     airport: { findMany: jest.fn() },
-    flight: { findMany: jest.fn() },
+    flight: { findMany: jest.fn(), count: jest.fn() },
   }
   const service = new ScheduleBuilderService(db as never)
 
@@ -34,6 +35,7 @@ describe('ScheduleBuilderService.preview', () => {
     jest.resetAllMocks()
     db.flight_pattern.findUnique.mockResolvedValue(timetable())
     db.route.findUnique.mockResolvedValue(route)
+    db.flight_setting.findUnique.mockResolvedValue(null)
     db.airport.findMany.mockResolvedValue(airports())
     db.flight.findMany.mockResolvedValue([])
   })
@@ -59,6 +61,14 @@ describe('ScheduleBuilderService.preview', () => {
     db.route.findUnique.mockResolvedValue(route)
     db.airport.findMany.mockResolvedValue(airports({ is_active: false }))
     await expect(service.preview({ timetable_id: TT })).rejects.toBeInstanceOf(BadRequestException)
+  })
+
+  it('refuses a one-off flight whose number does not use the airline code', async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    db.flight.count.mockResolvedValue(0)
+    const body = { route_id: TT, dep_at: '2026-11-02T03:00:00.000Z' }
+    await expect(service.preview({ ...body, flight_number: 'SD232' })).rejects.toBeInstanceOf(UnprocessableEntityException)
+    await expect(service.preview({ ...body, flight_number: 'XX232' })).resolves.toBeDefined()
   })
 
   it('generates only the operating weekdays, in UTC, with arrival from block time', async () => {

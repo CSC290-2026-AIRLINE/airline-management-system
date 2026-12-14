@@ -24,7 +24,7 @@ export function PaymentLookupTable({ payments, onOpen }: PaymentLookupTableProps
           <TableHead>Payment</TableHead>
           <TableHead>Booking</TableHead>
           <TableHead>Customer</TableHead>
-          <TableHead className="text-right">Amount (USD)</TableHead>
+          <TableHead className="text-right">Amount (THB)</TableHead>
           <TableHead>Paid with</TableHead>
           <TableHead>Status</TableHead>
         </TableRow>

@@ -289,7 +289,7 @@ function IssueDialog({ open, onClose, onIssued }: { open: boolean; onClose: () =
             </NativeSelect>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="comp-amount">Amount (USD)</Label>
+            <Label htmlFor="comp-amount">Amount (THB)</Label>
             <Input
               id="comp-amount"
               type="number"

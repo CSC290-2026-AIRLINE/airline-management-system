@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common'
+import { NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { ApprovalPolicyService } from './approval-policy.service'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -90,8 +90,8 @@ describe('ApprovalPolicyService', () => {
       ['a zero cap', { max_departure_per_hour: 0 }],
       ['a fractional cap', { max_departure_per_hour: 2.5 }],
       ['an unknown offer style', { offer_style: 'list' }],
-    ])('rejects %s with 400', async (_name, body) => {
-      await expect(service.save('BKK', body)).rejects.toThrow(BadRequestException)
+    ])('rejects %s with 422', async (_name, body) => {
+      await expect(service.save('BKK', body)).rejects.toThrow(UnprocessableEntityException)
       expect(db.airport_approval_policy.upsert).not.toHaveBeenCalled()
     })
 

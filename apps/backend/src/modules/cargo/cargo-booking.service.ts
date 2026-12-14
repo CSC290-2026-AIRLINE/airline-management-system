@@ -8,7 +8,7 @@ import { chargeableKg, freightCharge, availableKg, awbNumber } from './cargo-cal
 import { getAircraftCapacity, seatsTakenOnFlight, awbPrefix } from './cargo-deps'
 import { committedKgOnFlight } from './cargo-weight'
 
-const CARGO_CURRENCY = 'USD'
+const CARGO_CURRENCY = 'THB'
 /** The statuses a booking can have between its confirm and its capture and still be the shipper's: they get the Air Waybill. */
 const WAYBILL_STATUSES = new Set(['booked', 'rebook_required'])
 /** How many times a hold re-assigns a flight when the room it was quoted is taken before it gets the flight lock. */

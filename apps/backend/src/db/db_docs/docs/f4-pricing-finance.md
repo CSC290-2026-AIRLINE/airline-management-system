@@ -32,6 +32,8 @@ Fare product, cabin, and refund/change restrictions and fees.
 
 **Indexes:** `fare_class_code_uq` (unique; `(code) WHERE deleted_at IS NULL`).
 
+**Cross-feature linkage:** Part 18 adds `fare_class_id_cabin_key UNIQUE (id, cabin)` so a Feature 3 `booking_segment` can prove its cabin through a composite FK; it changes no row. Feature 3 `booking_segment`, Feature 11 `loyalty_earn_rule` and `loyalty_transaction` reference this table.
+
 <a id="table-base_fare"></a>
 
 ### `base_fare`
@@ -52,7 +54,7 @@ Starting fare for a particular route and fare class.
 
 **Indexes:** `base_fare_route_class_uq` (unique; `(route_id, fare_class_id) WHERE deleted_at IS NULL`); `base_fare_class_idx` (index; `(fare_class_id)`).
 
-**Cross-feature linkage:** `route_id` → `route(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `route_id` → `route(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-pricing_rule"></a>
 
@@ -127,7 +129,7 @@ Free baggage allowance and overweight rates by fare class, optionally route-spec
 
 **Indexes:** `overweight_baggage_rate_uq` (unique; `(fare_class_id, route_id) NULLS NOT DISTINCT WHERE deleted_at IS NULL`); `overweight_baggage_rate_route_idx` (index; `(route_id) WHERE route_id IS NOT NULL`).
 
-**Cross-feature linkage:** `route_id` → `route(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `route_id` → `route(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-tax_fee"></a>
 
@@ -236,7 +238,7 @@ Time-limited, immutable price snapshot for a flight, fare class, discount, and s
 
 **Indexes:** `fare_quote_lookup_ix` (index; `(flight_id, fare_class_id, expires_at DESC)`).
 
-**Cross-feature linkage:** `flight_id` → `flight(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `flight_id` → `flight(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-fare_quote_line"></a>
 
@@ -263,21 +265,24 @@ Itemized fare components that explain how a quoted total was calculated.
 
 ### `promo_redemption`
 
-One-time redemption that associates a confirmed quote with its promo code.
+One promo-code use per booking, linked to the confirmed quote that carried the promo.
 
-**Important behavior:** Unique quote reference prevents duplicate redemptions; composite FK ensures the promo matches the one on that quote.
+**Important behavior:** Changed by `20261111090000_promo_redemption_booking_ref`. A use is counted once per **booking**, not per quote: quotes are shared, so two bookings can redeem the same quote, and a multi-leg booking has several quotes but spends one use. Redeem is `INSERT ... ON CONFLICT (promo_code_id, booking_ref) DO NOTHING`, then `promo_code.used_count` is incremented only if a row was inserted (and `max_uses` allows it). A refunded or failed booking releases its use: `status = 'released'`, `released_at` set and `used_count` decremented. The composite FK still ensures the promo matches the one on the quote. The migration back-filled `booking_ref = 'quote:<fare_quote_id>'` for earlier rows and dropped the old one-row-per-quote unique constraint.
 
-| Column          | SQL type      | Constraints / linkage                                              | Meaning                               |
-| --------------- | ------------- | ------------------------------------------------------------------ | ------------------------------------- |
-| `id`            | `UUID`        | PK; required; default `gen_random_uuid()`                          | Unique identifier for this record.    |
-| `promo_code_id` | `UUID`        | FK → `fare_quote(id, promo_code_id) (composite)`; required         | Identifier of the related promo code. |
-| `fare_quote_id` | `UUID`        | FK → `fare_quote(id, promo_code_id) (composite)`; required; unique | Identifier of the related fare quote. |
-| `redeemed_at`   | `TIMESTAMPTZ` | required                                                           | Simulation clock.                     |
-| `created_at`    | `TIMESTAMPTZ` | required; default `now()`                                          | Actual database creation timestamp.   |
+| Column          | SQL type      | Constraints / linkage                                              | Meaning                                                               |
+| --------------- | ------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `id`            | `UUID`        | PK; required; default `gen_random_uuid()`                          | Unique identifier for this record.                                    |
+| `promo_code_id` | `UUID`        | FK → `promo_code(id)`; composite FK with `fare_quote_id`; required | Identifier of the related promo code.                                 |
+| `booking_ref`   | `TEXT`        | required                                                           | Feature 3b booking reference; no cross-module FK.                     |
+| `fare_quote_id` | `UUID`        | composite FK → `fare_quote(id, promo_code_id)`; required           | Quote that carried the promo (no longer unique).                      |
+| `status`        | `TEXT`        | required; default `'redeemed'`; Allowed: redeemed, released        | Whether the use is still counted.                                     |
+| `redeemed_at`   | `TIMESTAMPTZ` | required                                                           | Time of redemption (simulation clock).                                |
+| `released_at`   | `TIMESTAMPTZ` | nullable                                                           | Time the use was released (simulation clock); set only when released. |
+| `created_at`    | `TIMESTAMPTZ` | required; default `now()`                                          | Actual database creation timestamp.                                   |
 
-**Table-level SQL constraints:** `FOREIGN KEY (fare_quote_id, promo_code_id) REFERENCES fare_quote (id, promo_code_id)`
+**Table-level SQL constraints:** `CONSTRAINT promo_redemption_released_ck CHECK ((status = 'released') = (released_at IS NOT NULL))` · `FOREIGN KEY (fare_quote_id, promo_code_id) REFERENCES fare_quote (id, promo_code_id)`
 
-**Indexes:** `promo_redemption_promo_idx` (index; `(promo_code_id)`).
+**Indexes:** `promo_redemption_booking_uq` (unique; `(promo_code_id, booking_ref)`); `promo_redemption_promo_idx` (index; `(promo_code_id)`).
 
 <a id="table-payment_schedule"></a>
 

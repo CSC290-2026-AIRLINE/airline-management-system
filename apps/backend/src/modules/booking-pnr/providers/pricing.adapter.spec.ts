@@ -403,12 +403,12 @@ describe('PricingAdapter', () => {
       expect(quote).toEqual({ currency: 'USD', fee: 10, refund: 90 })
     })
 
-    it('falls back to USD when the booking has no currency', async () => {
+    it('falls back to THB when the booking has no currency', async () => {
       findBooking.mockResolvedValue(null)
 
       const quote = await adapter.cancelQuote({ bookingId: 'booking-1' })
 
-      expect(quote).toEqual({ currency: 'USD', fee: 0, refund: 0 })
+      expect(quote).toEqual({ currency: 'THB', fee: 0, refund: 0 })
     })
   })
 })

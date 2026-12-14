@@ -3,6 +3,7 @@ import { Link, useSearch } from '@tanstack/react-router'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { Badge } from '@staff-web/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@staff-web/components/ui/tabs'
+import { CONNECTED } from '../connected'
 import { useOnChange } from '../hooks/fsChange'
 import { useOpenConflicts } from '../hooks/useOpenConflicts'
 import { useResource } from '../hooks/useResource'
@@ -45,7 +46,11 @@ const LABELS: Record<Section, string> = { airports: 'Airport data', routes: 'Rou
 type TabProps =
   | { to: '/airports'; tab?: 'fees' | 'policy'; children: ReactNode }
   | { to: '/routes'; tab?: 'patterns'; children: ReactNode }
-  | { to: '/schedule-board'; tab?: 'approvals' | 'conflicts' | 'disruptions' | 'settings' | 'console'; children: ReactNode }
+  | {
+      to: '/schedule-board'
+      tab?: 'approvals' | 'conflicts' | 'disruptions' | 'settings' | 'console' | 'aircraft-requests'
+      children: ReactNode
+    }
 
 function Tab({ to, tab, children }: TabProps) {
   const current = useSearch({ strict: false }) as { tab?: string }
@@ -72,6 +77,11 @@ function BoardTabs() {
         <Tab to="/schedule-board" tab="approvals">
           Approvals
         </Tab>
+        {CONNECTED.aircraftRequests && (
+          <Tab to="/schedule-board" tab="aircraft-requests">
+            Aircraft requests
+          </Tab>
+        )}
         <Tab to="/schedule-board" tab="conflicts">
           Conflicts
           {count !== null && count > 0 && (

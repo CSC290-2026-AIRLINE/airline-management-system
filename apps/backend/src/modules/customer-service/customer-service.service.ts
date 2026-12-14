@@ -230,8 +230,18 @@ export interface StaffTemplateItemView {
   pushBody?: string
 }
 
-/** Notification types the customer cannot see or switch off: they go to the security authority, not the customer. */
-const HIDDEN_PREFERENCE_TYPES = ['security_alert', 'security_alert_withdrawn'] as const
+/**
+ * Notification types the customer cannot see or switch off: they go to the security authority (Feature 7) or to crew
+ * (Feature 8), not the customer.
+ */
+const HIDDEN_PREFERENCE_TYPES = [
+  'security_alert',
+  'security_alert_withdrawn',
+  'roster_published',
+  'crew_duty_added',
+  'crew_duty_removed',
+  'crew_pairing_cancelled',
+] as const
 
 /** The status as the customer reads it in an update message, for example `with_supervisor` -> `With supervisor`. */
 function statusLabel(status: string): string {

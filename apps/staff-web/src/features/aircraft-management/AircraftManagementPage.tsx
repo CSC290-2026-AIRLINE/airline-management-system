@@ -15,6 +15,7 @@ import {
 } from './api/aircraft'
 import { listAircraftTypes } from './api/aircraftType'
 import { errorMessage } from './api/http'
+import { Badge } from '@staff-web/components/ui/badge'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardContent } from '@staff-web/components/ui/card'
 import { Input } from '@staff-web/components/ui/input'
@@ -296,6 +297,10 @@ export function AircraftManagementPage() {
     }
     if (statusEnd && statusEnd < statusStart) {
       setActionError('The end date cannot be before the start date')
+      return
+    }
+    if (statusValue === 'grounded' && !statusReason.trim()) {
+      setActionError('A reason is required when grounding an aircraft')
       return
     }
 
@@ -580,7 +585,10 @@ export function AircraftManagementPage() {
                         <TableCell>{item.base_airport_code}</TableCell>
                         <TableCell>{formatDate(item.retired_on)}</TableCell>
                         <TableCell>
-                          <StatusBadge status={item.current_status} />
+                          <span className="flex flex-wrap items-center gap-1">
+                            <StatusBadge status={item.current_status} />
+                            {(item.pending_requests ?? 0) > 0 && <Badge variant="outline">Request pending</Badge>}
+                          </span>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -908,12 +916,13 @@ export function AircraftManagementPage() {
                 ))}
               </NativeSelect>
             </Field>
-            <Field label="Reason" htmlFor="status-reason">
+            <Field label={statusValue === 'grounded' ? 'Reason' : 'Reason (optional)'} htmlFor="status-reason">
               <Input
                 id="status-reason"
                 placeholder="Scheduled inspection"
                 value={statusReason}
                 onChange={(event) => setStatusReason(event.target.value)}
+                required={statusValue === 'grounded'}
               />
             </Field>
             <div className="flex gap-3">

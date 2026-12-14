@@ -18,7 +18,7 @@ import { CASE_NUMBER_PATTERN, formatCaseNumber } from './common/case-number.util
 import { lockLostReport } from './common/case-locks'
 import { FOUND_BAG_ERROR_CODES, FoundBagError } from './common/found-bag.errors'
 import { FOUND_BAG_CLOCK, type FoundBagClock } from './common/found-bag.ports'
-import { hasFlown, type BookingLookup, type LostReportCase } from './common/lost-report.types'
+import { hasFlown, type BookingLookup, type LostReportCase, type LostReportSummary } from './common/lost-report.types'
 import { UUID_PATTERN, prismaErrorCode } from './common/patterns'
 import { formatPhoneNumber, phoneNumberProblem } from './common/phone-number'
 
@@ -591,6 +591,23 @@ export class StaffLostReportService {
     })
 
     return this.withCancelReasons(rows.map(toLostReportCase))
+  }
+
+  /** The Lost bag cases KPIs. The list is capped, so these are counted here rather than from its rows. */
+  async summary(): Promise<LostReportSummary> {
+    // A pending match counts only while it is offered for review: its case can be matched and its bag is still held.
+    const reviewable: Prisma.bag_matchWhereInput = { status: { in: OPEN_MATCH_STATUSES }, found_bag: { status: 'held' } }
+
+    const [openNoMatch, matchesToReview, delivering, lost] = await Promise.all([
+      this.db.lost_bag_report.count({
+        where: { status: 'open', bag_match: { none: { OR: [{ status: 'confirmed' }, reviewable] } } },
+      }),
+      this.db.bag_match.count({ where: { ...reviewable, lost_bag_report: { status: { in: MATCHABLE_REPORT_STATUSES } } } }),
+      this.db.lost_bag_report.count({ where: { status: 'delivering' } }),
+      this.db.lost_bag_report.count({ where: { status: 'lost' } }),
+    ])
+
+    return { openNoMatch, matchesToReview, delivering, lost }
   }
 
   private async insert(report: NewReport): Promise<LostReportCase> {

@@ -75,7 +75,7 @@ describe('BI staff access', () => {
     ['refresh', BI_OPERATIONS_SCREEN],
     ['refresh', BI_FINANCE_SCREEN],
   ])('opens the shared %s with only %s', async (route, screen) => {
-    const { guard, context, getMyScreens } = setup(STAFF, route)
+    const { guard, context, getMyScreens } = setup(STAFF, route as Route)
     getMyScreens.mockResolvedValue({ screen_codes: [screen], provisioned: true, role: null })
     await expect(guard.canActivate(context)).resolves.toBe(true)
   })

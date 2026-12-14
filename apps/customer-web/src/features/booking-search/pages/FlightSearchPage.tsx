@@ -214,8 +214,8 @@ function FlightSearchContent({ onContinue, initialItinerary, tripLink, urlState,
   }, [])
   const party = (submitted?.adults ?? 0) + (submitted?.children ?? 0)
   const total = selected.reduce((sum, selection) => sum + (selection?.fare.pricePerPassenger ?? 0), 0) * party
-  // Before anything is picked, the total shows in the results' currency rather than a fixed USD.
-  const tripCurrency = selected.find((selection) => !!selection)?.fare.currency ?? result?.legs[0]?.options[0]?.cabins[0]?.currency ?? 'USD'
+  // Before anything is picked, the total shows in the results' currency rather than a fixed THB.
+  const tripCurrency = selected.find((selection) => !!selection)?.fare.currency ?? result?.legs[0]?.options[0]?.cabins[0]?.currency ?? 'THB'
   const picked = selected.filter(Boolean).length
   const complete = !!submitted && picked === submitted.legs.length
   const noResults = result?.legs.some((leg) => leg.options.length === 0)

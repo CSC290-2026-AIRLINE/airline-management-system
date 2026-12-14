@@ -54,7 +54,7 @@ Individual registered aircraft and its type, service dates, and base airport.
 
 **Indexes:** `aircraft_tail_number_uq` (unique; `(tail_number) WHERE deleted_at IS NULL`); `aircraft_type_idx` (index; `(aircraft_type_id)`); `aircraft_base_idx` (index; `(base_airport_code)`).
 
-**Cross-feature linkage:** `base_airport_code` → `airport(iata_code)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `base_airport_code` → `airport(iata_code)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-aircraft_status_period"></a>
 
@@ -80,30 +80,32 @@ Date-ranged aircraft availability or grounding/maintenance status.
 
 **Table-level SQL constraints:** `CHECK (end_date IS NULL OR end_date >= start_date)` · `EXCLUDE USING gist ( aircraft_id WITH =, daterange(start_date, end_date, '[]') WITH && ) WHERE (deleted_at IS NULL)`
 
+**Triggers:** `aircraft_maintenance_availability_lock` (BEFORE INSERT OR UPDATE) calls `lock_aircraft_for_maintenance()`, which takes a `FOR NO KEY UPDATE` lock on the aircraft row for an `in_maintenance` period. This serializes maintenance changes with Feature 2 flight assignments and Feature 3 ticket sales, which take a `FOR SHARE` lock on the same row. An `in_maintenance` period blocks flights and sales only from its `start_date` to its `end_date`; an overrun is handled by moving `end_date`. See [maintenance availability lock](./relationships-and-migrations.md#maintenance-availability-lock).
+
 <a id="table-aircraft_maintenance"></a>
 
 ### `aircraft_maintenance`
 
 Planned and actual maintenance windows linked to the aircraft status period.
 
-**Important behavior:** Links exactly one availability status period; status/timing synchronization with that period is backend-managed.
+**Important behavior:** Maintenance now goes through approval (`20261125120000_aircraft_maintenance_approval`). A request starts as `pending_approval` and is either `rejected` or approved into `planned`. Requests that are `pending_approval` or `rejected` have no status period. From `planned` onward, each row links exactly one availability status period (`aircraft_maintenance_status_period_check`). Status and timing synchronization with that period is backend-managed.
 
-| Column               | SQL type      | Constraints / linkage                                                              | Meaning                                                             |
-| -------------------- | ------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `id`                 | `UUID`        | PK; required; default `gen_random_uuid()`                                          | Unique identifier for this record.                                  |
-| `aircraft_id`        | `UUID`        | FK → `aircraft(id)`; required                                                      | Related aircraft identifier.                                        |
-| `maintenance_type`   | `TEXT`        | required; Allowed: a_check, b_check, c_check, d_check, unscheduled                 | Type of inspection or maintenance check.                            |
-| `planned_start_date` | `DATE`        | required                                                                           | Calendar date of planned start.                                     |
-| `planned_end_date`   | `DATE`        | required                                                                           | Last day the aircraft is unavailable.                               |
-| `actual_end_date`    | `DATE`        | nullable                                                                           | Actual completion date; required for completed maintenance.         |
-| `status`             | `TEXT`        | required; default `'planned'`; Allowed: planned, in_progress, completed, cancelled | Current lifecycle status.                                           |
-| `status_period_id`   | `UUID`        | FK → `aircraft_status_period(id)`; required; unique                                | Matching availability/status period representing maintenance dates. |
-| `created_by`         | `UUID`        | FK → `staff(id)`; required                                                         | Staff member responsible for creating this record.                  |
-| `created_at`         | `TIMESTAMPTZ` | required; default `now()`                                                          | Actual database creation timestamp.                                 |
-| `updated_at`         | `TIMESTAMPTZ` | required; default `now()`                                                          | Last modification timestamp (application-maintained).               |
-| `deleted_at`         | `TIMESTAMPTZ` | nullable                                                                           | Soft-delete timestamp; NULL means not deleted.                      |
+| Column               | SQL type      | Constraints / linkage                                                                                          | Meaning                                                                       |
+| -------------------- | ------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `id`                 | `UUID`        | PK; required; default `gen_random_uuid()`                                                                      | Unique identifier for this record.                                            |
+| `aircraft_id`        | `UUID`        | FK → `aircraft(id)`; required                                                                                  | Related aircraft identifier.                                                  |
+| `maintenance_type`   | `TEXT`        | required; Allowed: a_check, b_check, c_check, d_check, unscheduled                                             | Type of inspection or maintenance check.                                      |
+| `planned_start_date` | `DATE`        | required                                                                                                       | Calendar date of planned start.                                               |
+| `planned_end_date`   | `DATE`        | required                                                                                                       | Last day the aircraft is unavailable.                                         |
+| `actual_end_date`    | `DATE`        | nullable                                                                                                       | Actual completion date; required for completed maintenance.                   |
+| `status`             | `TEXT`        | required; default `'planned'`; Allowed: pending_approval, rejected, planned, in_progress, completed, cancelled | Current lifecycle status.                                                     |
+| `status_period_id`   | `UUID`        | FK → `aircraft_status_period(id)`; nullable; unique                                                            | Matching availability/status period; NULL while pending approval or rejected. |
+| `created_by`         | `UUID`        | FK → `staff(id)`; required                                                                                     | Staff member responsible for creating this record.                            |
+| `created_at`         | `TIMESTAMPTZ` | required; default `now()`                                                                                      | Actual database creation timestamp.                                           |
+| `updated_at`         | `TIMESTAMPTZ` | required; default `now()`                                                                                      | Last modification timestamp (application-maintained).                         |
+| `deleted_at`         | `TIMESTAMPTZ` | nullable                                                                                                       | Soft-delete timestamp; NULL means not deleted.                                |
 
-**Table-level SQL constraints:** `CHECK (planned_end_date >= planned_start_date)` · `CHECK (status <> 'completed' OR actual_end_date IS NOT NULL)`
+**Table-level SQL constraints:** `CHECK (planned_end_date >= planned_start_date)` · `CHECK (status <> 'completed' OR actual_end_date IS NOT NULL)` · `CONSTRAINT aircraft_maintenance_status_period_check CHECK ((status_period_id IS NULL) = (status IN ('pending_approval', 'rejected')))`
 
 **Indexes:** `aircraft_maintenance_aircraft_idx` (index; `(aircraft_id, planned_start_date DESC)`).
 
@@ -142,7 +144,7 @@ Ground-service session that starts when an aircraft lands after a flight.
 
 **Indexes:** `aircraft_turnaround_flight_uq` (unique; `(flight_id) WHERE deleted_at IS NULL`); `aircraft_turnaround_latest_idx` (index; `(aircraft_id, arrived_at DESC) WHERE deleted_at IS NULL`).
 
-**Cross-feature linkage:** `flight_id` → `flight(id)`; `airport_code` → `airport(iata_code)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `flight_id` → `flight(id)`; `airport_code` → `airport(iata_code)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-aircraft_turnaround_task"></a>
 
@@ -177,6 +179,12 @@ Fleet configuration key/value settings, including reserve ratio.
 | `value`      | `TEXT`        | required                             | Setting or measured value.                            |
 | `updated_at` | `TIMESTAMPTZ` | required; default `now()`            | Last modification timestamp (application-maintained). |
 | `updated_by` | `UUID`        | FK → `staff(id)`; nullable           | Staff member who last changed this setting.           |
+
+## Other feature integration
+
+- **F2 aircraft requests:** `aircraft_request.flight_aircraft_id` and `offered_aircraft_id` reference `aircraft(id)` (Part 18). See [F2](./f2-flight-scheduling.md#table-aircraft_request).
+- **F14 reporting copy:** `bi_aircraft` and `bi_aircraft_downtime` copy aircraft and grounded/maintenance periods without FKs. See [F14](./f14-bi-dashboards.md).
+- **F12 stock:** `stock_transfer`, `aircraft_stock` and `stock_movement` reference `aircraft(id)`.
 
 ## F8 integration
 

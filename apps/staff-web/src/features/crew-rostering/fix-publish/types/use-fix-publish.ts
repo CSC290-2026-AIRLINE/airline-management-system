@@ -9,7 +9,7 @@
  * which item is selected, and the sentences about the edit just made.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearch } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useAppAuth } from '../../../../auth/AuthProvider'
 import { createBuildPairingsApi } from '../../build-pairings/types/api'
 import { formatDateRange, todayAndTomorrow } from '../../build-pairings/types/format'
@@ -116,7 +116,12 @@ export function useFixPublish(): FixPublishState {
   }))
   // A run named in the URL (a published roster reopened from the history page) wins over the window, which could
   // hold a newer draft beside it.
-  const [{ runId, fix: startInFix = false }] = useState(() => parseWindowSearch(search))
+  const [{ runId: runIdFromUrl, fix: startInFix = false }] = useState(() => parseWindowSearch(search))
+  // Publishing can leave the uncrewed pairings in a new draft run for the same window, and a lookup by window opens a draft
+  // first. So after a publish the page stays on the run it published: coming back to the tab must not swap it for that draft.
+  // A ref, not state: the publish answer is already on screen, so setting it must not start a reload of its own.
+  const publishedRunIdRef = useRef<string | undefined>(undefined)
+  const navigate = useNavigate()
   // Opened without dates or a run (from the sidebar), the page first looks for a draft run in today's window and opens it
   // on its own dates, the same as Build pairings and Assign crew, before loading anything.
   const [windowReady, setWindowReady] = useState(() => {
@@ -128,6 +133,8 @@ export function useFixPublish(): FixPublishState {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [loadError, setLoadError] = useState<string | null>(null)
+  // Kept apart from `loadError`, so the reload on coming back to the tab does not wipe why the last edit was refused.
+  const [editError, setEditError] = useState<string | null>(null)
   const [isBusy, setIsBusy] = useState(false)
   const [fixNotice, setFixNotice] = useState<string | null>(null)
   const [updateNote, setUpdateNote] = useState<string | null>(null)
@@ -135,6 +142,9 @@ export function useFixPublish(): FixPublishState {
   // new times and the new person are in the list without a reload. Never in the middle of an edit, which reloads by itself.
   const [returnedAt, setReturnedAt] = useState(0)
   const busyRef = useRef(false)
+  // Bumped by every load and every edit. A load answers only if nothing started after it, so a reload still on its way when an
+  // edit (such as Publish) starts cannot overwrite the edit's answer with the roster as it was before.
+  const loadSeqRef = useRef(0)
   useEffect(() => {
     busyRef.current = isBusy
   }, [isBusy])
@@ -173,25 +183,30 @@ export function useFixPublish(): FixPublishState {
   useEffect(() => {
     if (!signedIn || !windowReady) return
     let cancelled = false
+    const seq = ++loadSeqRef.current
+    const stale = () => cancelled || seq !== loadSeqRef.current
     const api = getApi()
+    const runId = runIdFromUrl ?? publishedRunIdRef.current
     ;(runId ? api.getRun(runId) : api.getState(params))
       // Opening the page re-checks every rule first, so the breaks shown are what the rules say
       // about the roster as it is now, and a run nobody has crewed yet cannot look ready to publish.
       .then((loaded) => (loaded.rosterRun ? api.check(loaded.rosterRun.id) : loaded))
       .then((loaded) => {
-        if (cancelled) return
+        if (stale()) return
         setData(loaded)
+        // A reload that works clears the error an earlier failed one left, so a passing blip does not stay on screen.
+        setLoadError(null)
         setLoadState('idle')
       })
       .catch((error: unknown) => {
-        if (cancelled) return
+        if (stale()) return
         setLoadError(error instanceof Error ? error.message : 'Could not load the roster.')
         setLoadState('error')
       })
     return () => {
       cancelled = true
     }
-  }, [getApi, signedIn, windowReady, params, runId, returnedAt])
+  }, [getApi, signedIn, windowReady, params, runIdFromUrl, returnedAt])
 
   const breaks = useMemo(() => [...(data?.breaks ?? [])].sort((a, b) => a.position - b.position), [data])
   const openBreaks = useMemo(() => breaks.filter((item) => item.resolution === undefined), [breaks])
@@ -203,12 +218,16 @@ export function useFixPublish(): FixPublishState {
   const edit = useCallback(async (write: () => Promise<FixOutcome | FixPublishData>): Promise<FixOutcome | FixPublishData | null> => {
     setIsBusy(true)
     setLoadError(null)
+    setEditError(null)
+    loadSeqRef.current += 1
     try {
       const answer = await write()
       setData('state' in answer ? answer.state : answer)
       return answer
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Something went wrong. Try again.')
+      setEditError(error instanceof Error ? error.message : 'Something went wrong. Try again.')
+      // A refused edit brings no new roster, and it made any reload still on its way count as stale, so load again.
+      setReturnedAt(Date.now())
       return null
     } finally {
       setIsBusy(false)
@@ -239,7 +258,7 @@ export function useFixPublish(): FixPublishState {
         }
         return last as FixOutcome
       }).then((answer) => {
-        if (stoppedBy) setLoadError(stoppedBy)
+        if (stoppedBy) setEditError(stoppedBy)
         if (!answer || !('banner' in answer)) return
         const names = added.length > 1 ? `${added.slice(0, -1).join(', ')} and ${added[added.length - 1]}` : (added[0] ?? 'A replacement')
         // One person: the backend's notice already says it. Several: each swap's notice names only its own person.
@@ -319,8 +338,14 @@ export function useFixPublish(): FixPublishState {
   const publish = useCallback(() => {
     const runId = data?.rosterRun?.id
     if (!runId || !canPublish) return
-    void edit(() => getApi().publish(runId)).then(() => setSelectedId(null))
-  }, [canPublish, data, edit, getApi])
+    void edit(() => getApi().publish(runId)).then((outcome) => {
+      setSelectedId(null)
+      if (!outcome) return
+      // Keep this run on screen when the tab is shown again, and in the URL so a full reload stays on it too.
+      publishedRunIdRef.current = runId
+      void navigate({ to: '.', search: (previous: Record<string, unknown>) => ({ ...previous, runId }), replace: true })
+    })
+  }, [canPublish, data, edit, getApi, navigate])
 
   const recheck = useCallback(() => {
     const runId = data?.rosterRun?.id
@@ -356,7 +381,7 @@ export function useFixPublish(): FixPublishState {
         tone: 'success',
         text: `Roster published · ${range} · ${data.assignments.length} legs.${
           left > 0 ? ` ${left} ${left === 1 ? 'pairing is' : 'pairings are'} still to crew: continue in Assign crew.` : ''
-        } Crew notification (Feature 13) is not connected yet.`,
+        } Crew with an email on file have been emailed their duties (Feature 13).`,
       }
     }
 
@@ -394,7 +419,7 @@ export function useFixPublish(): FixPublishState {
     limits: data?.limits ?? null,
     // Without a token the load effect never runs, so say why instead of loading forever.
     loadState: signedIn ? loadState : authLoading ? 'loading' : 'error',
-    loadError: signedIn ? loadError : authLoading ? null : NOT_SIGNED_IN,
+    loadError: signedIn ? (editError ?? loadError) : authLoading ? null : NOT_SIGNED_IN,
     isBusy,
     assignments: data?.assignments ?? [],
     breaks,

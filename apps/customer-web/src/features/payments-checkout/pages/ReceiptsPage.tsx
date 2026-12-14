@@ -22,7 +22,7 @@ function csvCell(value: string): string {
 
 /** Downloads the receipts on screen as a CSV, so the customer can keep a copy. */
 function exportReceipts(receipts: ReceiptSummaryDto[]) {
-  const header = ['Receipt', 'Trip', 'Flight', 'Booking', 'Paid with', 'Total (USD)', 'Status']
+  const header = ['Receipt', 'Trip', 'Flight', 'Booking', 'Paid with', 'Total (THB)', 'Status']
   const rows = receipts.map((receipt) => [
     receipt.document_number,
     receipt.route ?? '',
@@ -131,7 +131,7 @@ export function ReceiptsPage() {
           <ReceiptTable receipts={list.receipts} onOpen={(receipt) => setOpenReceiptId(receipt.id)} />
           <p className="text-sm text-muted-foreground">
             Select a receipt to see its details. A credit note is a separate document; the original receipt never changes. Miles-only
-            bookings get a receipt too, showing 0.00 USD.
+            bookings get a receipt too, showing 0.00 THB.
           </p>
         </>
       )}

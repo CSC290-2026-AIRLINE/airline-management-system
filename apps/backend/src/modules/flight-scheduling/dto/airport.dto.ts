@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common'
+import { BadRequestException, UnprocessableEntityException } from '@nestjs/common'
 
 export interface ListAirportsQueryDto {
   q?: string // matches IATA, ICAO, name or city (case-insensitive)
@@ -78,6 +78,6 @@ export function parseAirportBody(body: unknown, requireIata: boolean): AirportIn
     min_turnaround_min: min as number,
     is_active: body.is_active as boolean | undefined,
   }
-  if (errors.length) throw new BadRequestException(errors)
+  if (errors.length) throw new UnprocessableEntityException(errors)
   return result
 }

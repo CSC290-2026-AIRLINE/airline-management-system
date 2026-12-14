@@ -26,7 +26,7 @@ Airport warehouse for incoming stock and departures.
 
 **Indexes:** `warehouse_airport_uq` (unique; `(airport_code) WHERE deleted_at IS NULL`).
 
-**Cross-feature linkage:** `airport_code` → `airport(iata_code)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `airport_code` → `airport(iata_code)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-supplier"></a>
 
@@ -44,7 +44,7 @@ Supplier contact and associated airport.
 | `created_at`   | `TIMESTAMPTZ` | required; default `now()`                 | Actual database creation timestamp.            |
 | `deleted_at`   | `TIMESTAMPTZ` | nullable                                  | Soft-delete timestamp; NULL means not deleted. |
 
-**Cross-feature linkage:** `airport_code` → `airport(iata_code)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `airport_code` → `airport(iata_code)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-purchase_receipt"></a>
 
@@ -131,7 +131,7 @@ One catering preparation and loading order for a flight.
 | `created_at`            | `TIMESTAMPTZ` | required; default `now()`                                                 | Actual database creation timestamp.                          |
 | `updated_at`            | `TIMESTAMPTZ` | required; default `now()`                                                 | Last modification timestamp (application-maintained).        |
 
-**Cross-feature linkage:** `flight_id` → `flight(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `flight_id` → `flight(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-catering_order_line"></a>
 
@@ -172,7 +172,7 @@ Warehouse-to-aircraft stock movement associated with a flight.
 | `staff_id`       | `UUID`        | FK → `staff(id)`; required                | Related staff member identifier.    |
 | `created_at`     | `TIMESTAMPTZ` | required; default `now()`                 | Actual database creation timestamp. |
 
-**Cross-feature linkage:** `flight_id` → `flight(id)`; `aircraft_id` → `aircraft(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `flight_id` → `flight(id)`; `aircraft_id` → `aircraft(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-stock_transfer_line"></a>
 
@@ -209,7 +209,7 @@ Inventory kept onboard a particular aircraft, tracked by stock batch.
 
 **Table-level SQL constraints:** `UNIQUE (aircraft_id, stock_batch_id)` · `FOREIGN KEY (stock_batch_id, product_id) REFERENCES stock_batch (id, product_id)`
 
-**Cross-feature linkage:** `aircraft_id` → `aircraft(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `aircraft_id` → `aircraft(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-flight_report"></a>
 
@@ -226,7 +226,7 @@ Cabin-crew inventory/consumption report for a flight.
 | `submitted_at`          | `TIMESTAMPTZ` | required                                                  | Simulation clock.                             |
 | `created_at`            | `TIMESTAMPTZ` | required; default `now()`                                 | Actual database creation timestamp.           |
 
-**Cross-feature linkage:** `flight_id` → `flight(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `flight_id` → `flight(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-flight_report_line"></a>
 
@@ -268,7 +268,7 @@ Paid onboard product sales, with price and batch-cost snapshots.
 | `unit_cost_amount`  | `NUMERIC(12,2)` | nullable; CHECK                           | Per-unit cost snapshot; timing pending F12 decision. |
 | `total_amount`      | `NUMERIC(12,2)` | required; CHECK                           | Quantity multiplied by unit selling price.           |
 | `currency`          | `TEXT`          | required                                  | Currency code associated with the amount.            |
-| `payment_id`        | `UUID`          | required                                  | F5 payment reference; no database FK yet.            |
+| `payment_id`        | `UUID`          | required; cross-FK → `payment(id)`        | Feature 5 payment for the sale.                      |
 | `sold_at`           | `TIMESTAMPTZ`   | required                                  | Simulation clock.                                    |
 | `created_at`        | `TIMESTAMPTZ`   | required; default `now()`                 | Actual database creation timestamp.                  |
 
@@ -276,7 +276,7 @@ Paid onboard product sales, with price and batch-cost snapshots.
 
 **Indexes:** `product_sale_flight_idx` (index; `(flight_id)`).
 
-**Cross-feature linkage:** `flight_id` → `flight(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `flight_id` → `flight(id)`; `payment_id` → `payment(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-stock_movement"></a>
 
@@ -308,7 +308,7 @@ Immutable signed warehouse/aircraft inventory ledger entries.
 
 **Indexes:** `stock_movement_order_once_uq` (unique; `(product_order_id, product_id, type) WHERE type IN ('reserve', 'release')`); `stock_movement_product_idx` (index; `(product_id, occurred_at)`); `stock_movement_flight_idx` (index; `(flight_id) WHERE flight_id IS NOT NULL`).
 
-**Cross-feature linkage:** `flight_id` → `flight(id)`; `aircraft_id` → `aircraft(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `flight_id` → `flight(id)`; `aircraft_id` → `aircraft(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 ---
 

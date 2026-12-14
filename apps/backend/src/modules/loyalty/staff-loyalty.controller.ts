@@ -28,6 +28,7 @@ import {
 } from './dto/requests'
 import type {
   AwardFlightDto,
+  AwardFlightPageDto,
   EarnRuleDto as EarnRuleRow,
   JobRunResultDto,
   LoungeResultDto,
@@ -145,8 +146,8 @@ export class StaffLoyaltyController {
 
   /** Award Release: flights in the window with their award seats per cabin. */
   @Get('awards')
-  awardFlights(@Query() query: AwardFlightsQueryDto): Promise<AwardFlightDto[]> {
-    return this.awards.listFlights(query.from ? new Date(query.from) : undefined, query.to ? new Date(query.to) : undefined)
+  awardFlights(@Query() query: AwardFlightsQueryDto): Promise<AwardFlightPageDto> {
+    return this.awards.listFlights(query.from ? new Date(query.from) : undefined, query.to ? new Date(query.to) : undefined, query.page)
   }
 
   /** Release award seats on a flight and cabin: writes the miles price and raises `award_limit` in one transaction. */

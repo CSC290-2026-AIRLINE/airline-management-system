@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Post, Query, UsePipes, ValidationPipe } from '@nestjs/common'
+import { Controller, Get, Query, UsePipes, ValidationPipe } from '@nestjs/common'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import { Public } from '@backend/auth/decorators/public.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
@@ -39,13 +39,6 @@ export class LoyaltyController {
   @Get('tier-benefits')
   tierBenefits(): Promise<TierInfoDto[]> {
     return this.rules.tiers()
-  }
-
-  /** Kept for old clients. Every customer is a member already, so this returns the existing (or newly enrolled) member. */
-  @Post('members')
-  @HttpCode(201)
-  join(@CurrentUser() user: AuthenticatedUser): Promise<MemberSummaryDto> {
-    return this.members.join(user.id)
   }
 
   @Get('members/me')

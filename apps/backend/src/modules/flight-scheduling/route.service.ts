@@ -42,7 +42,19 @@ export class RouteService {
       ...(cursor && { cursor: { id: cursor }, skip: 1 }),
     })
     const data = rows.slice(0, limit)
-    return { data: data.map(view), nextCursor: rows.length > limit ? data[data.length - 1].id : null }
+    // Flights that still depend on the route; the server refuses to disable a route while any exist.
+    const live = data.length
+      ? await this.db.flight.groupBy({
+          by: ['route_id'],
+          where: { route_id: { in: data.map((x) => x.id) }, status: { in: LIVE_FLIGHT_STATUSES } },
+          _count: { _all: true },
+        })
+      : []
+    const liveBy = new Map(live.map((l) => [l.route_id, l._count._all]))
+    return {
+      data: data.map((x) => ({ ...view(x), live_flights: liveBy.get(x.id) ?? 0 })),
+      nextCursor: rows.length > limit ? data[data.length - 1].id : null,
+    }
   }
 
   async get(id: string) {

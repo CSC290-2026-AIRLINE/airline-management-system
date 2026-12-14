@@ -127,7 +127,7 @@ describe('SearchService', () => {
     baseCurrency.mockRejectedValueOnce(new Error('pricing settings unavailable'))
     quote.mockRejectedValueOnce(new BookingError('BOOKING_CLOSED', 'Advance purchase window closed'))
     const option = (await service.search(request)).legs[0].options[0]
-    expect(option.cabins[0].currency).toBe('USD')
+    expect(option.cabins[0].currency).toBe('THB')
     expect(option.cabins[0].unavailableReason).toBe('Advance purchase window closed')
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()

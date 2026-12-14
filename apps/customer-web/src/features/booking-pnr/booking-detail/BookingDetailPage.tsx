@@ -115,9 +115,8 @@ function BookingDetailView({ booking, onReload }: { booking: BookingDetail; onRe
         title={
           <span className="inline-flex flex-wrap items-center gap-3">
             Booking {booking.reference}
-            <span className="rounded-md bg-white">
-              <StatusChip label={chip.label} tone={chip.tone} />
-            </span>
+            {/* The tones are translucent tints, so on the dark header the chip gets a solid fill of its own. */}
+            <StatusChip label={chip.label} tone={chip.tone} className="bg-white" />
           </span>
         }
         subtitle={

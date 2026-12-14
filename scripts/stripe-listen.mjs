@@ -7,6 +7,7 @@
 //   - the Stripe CLI is not installed (it is the @stripe/cli dev dependency, so `npm install` gets it): says so, and skips.
 // It reads apps/backend/.env the way the backend does (a variable already set in the shell wins) and never prints a key.
 import { spawn, spawnSync } from "node:child_process";
+import { createInterface } from "node:readline";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,8 +17,9 @@ const envFile = path.join(root, "apps", "backend", ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 // The project's own copy (@stripe/cli, installed by `npm install`), or one already on the PATH.
-const local = path.join(root, "node_modules", ".bin", "stripe");
-const stripe = existsSync(local) ? local : "stripe";
+const local = path.join(root, "node_modules", "@stripe", "cli", "bin", "shim.js");
+const stripe = existsSync(local) ? process.execPath : "stripe";
+const cliArgs = existsSync(local) ? [local] : [];
 
 const say = (text) => console.log(`[stripe] ${text}`);
 const events = [
@@ -43,7 +45,7 @@ if (!key.startsWith("sk_test_")) {
   process.exit(0);
 }
 
-if (spawnSync(stripe, ["--version"], { stdio: "ignore" }).error) {
+if (spawnSync(stripe, [...cliArgs, "--version"], { stdio: "ignore" }).status !== 0) {
   say(
     "skipped: the Stripe CLI is not installed. Run `npm install` (it is the @stripe/cli dev dependency), then rerun `npm run dev`.",
   );
@@ -54,7 +56,7 @@ if (spawnSync(stripe, ["--version"], { stdio: "ignore" }).error) {
 const env = { ...process.env, STRIPE_API_KEY: key };
 
 // The signing secret is the same every time for one account and machine. Say so if .env holds a different one.
-const printed = spawnSync(stripe, ["listen", "--print-secret"], {
+const printed = spawnSync(stripe, [...cliArgs, "listen", "--print-secret"], {
   env,
   encoding: "utf8",
 });
@@ -76,6 +78,7 @@ const port = process.env.PORT ?? "8080";
 const child = spawn(
   stripe,
   [
+    ...cliArgs,
     "listen",
     "--events",
     events,
@@ -84,9 +87,12 @@ const child = spawn(
   ],
   {
     env,
-    stdio: "inherit",
+    stdio: ["ignore", "pipe", "pipe"],
   },
 );
+for (const stream of [child.stdout, child.stderr]) {
+  createInterface({ input: stream }).on("line", (line) => say(line.replace(/whsec_[A-Za-z0-9_]+/g, "[redacted]")));
+}
 child.on("error", (error) => {
   say(`could not start the Stripe CLI: ${error.message}`);
   process.exit(0);

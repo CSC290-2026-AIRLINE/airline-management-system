@@ -313,7 +313,7 @@ export class DevCrewPayService {
           max_range_km: 6100,
           min_turnaround_minutes: 45,
           operating_cost_per_hour: '3500.00',
-          cost_currency: 'USD',
+          cost_currency: 'THB',
         },
       }))
     return (

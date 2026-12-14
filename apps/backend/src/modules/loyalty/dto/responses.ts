@@ -8,7 +8,7 @@ export interface TierInfoDto extends TierRule {
   benefits: TierBenefits
 }
 
-/** `GET /loyalty/members/me`, `POST /loyalty/members`. */
+/** `GET /loyalty/members/me`. */
 export interface MemberSummaryDto {
   memberNumber: string
   name: string
@@ -104,10 +104,10 @@ export type LoungeResultDto =
   | { outcome: 'admitted'; member: LoungeMemberDto; flightNumber: string; guests: number }
   | { outcome: 'refused'; reason: 'too_many_guests' | 'no_ticket' | 'no_tier' | 'already_visited'; member: LoungeMemberDto }
 
-/** `GET /staff/loyalty/lounge-visits`: visits on the current simulated day, newest first. */
+/** `GET /staff/loyalty/lounge-visits`: visits on the current simulated Bangkok day, newest first. */
 export interface LoungeVisitDto {
   id: string
-  time: string // HH:mm, UTC
+  time: string // HH:mm, Bangkok
   memberName: string
   tierName: string
   flightNumber: string
@@ -192,6 +192,14 @@ export interface AwardFlightDto {
   releases: Record<string, CabinReleaseDto>
   /** The cutoff passed on a flight still for sale: unredeemed seats went back to cash and the release is locked. */
   returnedToCash: boolean
+}
+
+/** `GET /staff/loyalty/awards`: one page of the flights in the date range, and how many there are in all. */
+export interface AwardFlightPageDto {
+  flights: AwardFlightDto[]
+  page: number
+  pageSize: number
+  total: number
 }
 
 /** `awardAvailability` (feature 3a): the miles price and award seats left for one flight and cabin. */

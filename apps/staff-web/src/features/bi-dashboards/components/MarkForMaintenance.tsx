@@ -29,7 +29,7 @@ export function MarkForMaintenance({ aircraft }: { aircraft: { aircraft_id: stri
       const tail = aircraft.find((a) => a.aircraft_id === aircraftId)?.tail_number ?? aircraftId
       const label = MAINTENANCE_TYPES.find((x) => x.value === type)?.label ?? type
       setMessage(
-        `Requested ${label} for ${tail}, ${formatDateRange(start, end)}. Review it in Operations → Fleet & Aircraft → Maintenance.`,
+        `Requested ${label} for ${tail}, ${formatDateRange(start, end)}. It waits in Fleet & Aircraft, under ${tail}'s Maintenance, for approval.`,
       )
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not send the maintenance request.')

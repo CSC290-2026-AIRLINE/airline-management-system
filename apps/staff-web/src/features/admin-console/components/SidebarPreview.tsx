@@ -1,28 +1,16 @@
-import type { LucideIcon } from 'lucide-react'
-import { cn } from '@staff-web/lib/utils'
 import flythonLogo from '../assets/flython-logo.svg'
 import sidebarPattern from '../assets/sidebar-pattern.png'
-import { ADMIN_ITEMS, BAGGAGE_ITEMS, CHECKIN_ITEMS, CREW_ITEMS, GROUPS, PRICING_ITEMS } from '../nav-items'
+import { NAV_ENTRIES } from '../nav-entries'
+import { groupEntries, visibleEntries, type NavEntry } from '../nav-search'
 import type { ScreenDto } from '../types'
 
-interface PreviewItem {
-  label: string
-  icon: LucideIcon
-  visible: boolean
-}
-
-function Group({ label, items, indent = true }: { label?: string; items: PreviewItem[]; indent?: boolean }) {
-  const shown = items.filter((i) => i.visible)
-  if (shown.length === 0) return null
+function Group({ label, items }: { label: string; items: NavEntry[] }) {
   return (
     <div className="px-2 py-1">
-      {label && <p className="px-2 py-1.5 text-sm font-semibold text-sidebar-foreground">{label}</p>}
+      <p className="px-2 py-1.5 text-sm font-semibold text-sidebar-foreground">{label}</p>
       <ul className="flex flex-col gap-1">
-        {shown.map((item) => (
-          <li
-            key={item.label}
-            className={cn('flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground', indent && 'pl-4')}
-          >
+        {items.map((item) => (
+          <li key={`${item.to}:${item.label}`} className="flex h-8 items-center gap-2 rounded-md px-2 pl-4 text-sm text-sidebar-foreground">
             <item.icon className="size-4 shrink-0" aria-hidden="true" />
             <span className="truncate">{item.label}</span>
           </li>
@@ -34,14 +22,16 @@ function Group({ label, items, indent = true }: { label?: string; items: Preview
 
 /**
  * A non-interactive copy of the live sidebar (same groups, icons, colours and texture) showing only what `screens` lets
- * a role open. A pricing/admin/crew/check-in/baggage item matches by its registered screen code; the other teams' items have no code yet, so
- * they match a registered screen of the same name.
+ * a role open. It reads the same `NAV_ENTRIES` and the same `visibleEntries` rule as `AppSidebar`, so a group a team adds
+ * to the sidebar shows here too, and a link with no registered screen shows for every role, as it does in the sidebar.
  */
 export function SidebarPreview({ screens, roleName }: { screens: ScreenDto[]; roleName: string }) {
-  const codes = new Set(screens.map((s) => s.code))
-  const names = new Set(screens.map((s) => s.name.toLowerCase()))
-  const byCode = (code: string) => codes.has(code)
-  const byName = (label: string) => names.has(label.toLowerCase())
+  const groups = groupEntries(
+    visibleEntries(
+      NAV_ENTRIES,
+      screens.map((s) => s.code),
+    ),
+  )
 
   return (
     <div
@@ -62,13 +52,8 @@ export function SidebarPreview({ screens, roleName }: { screens: ScreenDto[]; ro
         <p className="px-2 text-xs text-[#b7c1d1] uppercase">Admin workspace</p>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" aria-hidden="true">
-        <Group label="Administration" items={ADMIN_ITEMS.map((i) => ({ ...i, visible: byCode(i.code) }))} />
-        <Group label="Pricing & Fare Rules" items={PRICING_ITEMS.map((i) => ({ ...i, visible: byCode(i.code) }))} />
-        <Group label="Crew & Rostering" items={CREW_ITEMS.map((i) => ({ ...i, visible: byCode(i.code) }))} />
-        <Group label="Check-in & Boarding" items={CHECKIN_ITEMS.map((i) => ({ ...i, visible: byCode(i.code) }))} />
-        <Group label="Lost & Found Baggage" items={BAGGAGE_ITEMS.map((i) => ({ ...i, visible: byCode(i.code) }))} />
-        {GROUPS.map((g) => (
-          <Group key={g.label} label={g.label} items={g.items.map((i) => ({ ...i, visible: byName(i.label) }))} />
+        {groups.map(({ group, items }) => (
+          <Group key={group} label={group} items={items} />
         ))}
       </div>
       <div className="border-t border-white/10 px-4 py-3">

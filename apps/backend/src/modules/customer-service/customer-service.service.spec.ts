@@ -621,7 +621,7 @@ describe('CustomerServiceService', () => {
   })
 
   describe('getPreferencesForCustomer', () => {
-    it('defaults to email on, SMS and push off, and hides the security types', async () => {
+    it('defaults to email on, SMS and push off, and hides the security and crew types', async () => {
       db.notification_type.findMany.mockResolvedValue([
         { code: 'complaint_received', name: 'Complaint received', source_feature: '13', is_mandatory: true },
         { code: 'gate_changed', name: 'Gate changed', source_feature: '6', is_mandatory: false },
@@ -631,7 +631,20 @@ describe('CustomerServiceService', () => {
       const prefs = await service.getPreferencesForCustomer(USER_ID)
 
       expect(db.notification_type.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { code: { notIn: ['security_alert', 'security_alert_withdrawn'] } } }),
+        expect.objectContaining({
+          where: {
+            code: {
+              notIn: [
+                'security_alert',
+                'security_alert_withdrawn',
+                'roster_published',
+                'crew_duty_added',
+                'crew_duty_removed',
+                'crew_pairing_cancelled',
+              ],
+            },
+          },
+        }),
       )
       expect(db.notification_preference.findMany).toHaveBeenCalledWith({ where: { customer_id: CUSTOMER.id } })
       expect(prefs).toEqual([

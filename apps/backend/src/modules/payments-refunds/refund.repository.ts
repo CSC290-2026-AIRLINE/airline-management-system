@@ -75,12 +75,14 @@ export class InMemoryRefundRepository implements RefundRepository {
     return Promise.resolve(this.paidPayments.get(paymentId))
   }
 
-  async insertFlightRefunds(eventId: string, refunds: RefundRecord[]): Promise<RefundRecord[]> {
+  async insertFlightRefunds(eventId: string, refunds: RefundRecord[], _at?: Date, vouchers: VoucherRecord[] = []): Promise<RefundRecord[]> {
     const known = new Set([...this.refunds.values()].map((refund) => refund.source_key))
     const created: RefundRecord[] = []
     for (const refund of refunds) {
       if (known.has(refund.source_key)) continue
       created.push(await this.insertRefund(refund))
+      const voucher = vouchers.find((candidate) => candidate.refund_id === refund.id)
+      if (voucher) this.vouchers.set(voucher.id, voucher)
     }
     this.handledEvents.add(eventId)
     return created
@@ -129,7 +131,7 @@ export class InMemoryRefundRepository implements RefundRepository {
 
   findBooking(reference: string): Promise<BookingInfo | undefined> {
     const found = MOCK_BOOKINGS[reference]
-    return Promise.resolve(found ? { ...found, currency: 'USD', total: 1000 } : undefined)
+    return Promise.resolve(found ? { ...found, currency: 'THB', total: 1000 } : undefined)
   }
 
   resolveCustomerId(userId: string): Promise<string | undefined> {
@@ -141,7 +143,7 @@ export class InMemoryRefundRepository implements RefundRepository {
     const mine = Object.values(MOCK_BOOKINGS).filter((booking) => booking.customer_id === customerId)
     return Promise.resolve(
       mine.map((booking) => ({
-        booking: { ...booking, currency: 'USD', total: 1000 },
+        booking: { ...booking, currency: 'THB', total: 1000 },
         total: 1000,
         lines: [
           { payment_line_id: null, description: 'Seat 12A', amount: 18, remaining: 18 },
@@ -177,7 +179,7 @@ function voucherId(suffix: string): string {
 function bookingOf(reference: string): BookingInfo {
   const found = MOCK_BOOKINGS[reference]
   if (!found) throw new Error(`The seed names booking ${reference}, which the mock does not know`)
-  return { ...found, currency: 'USD', total: 1000 }
+  return { ...found, currency: 'THB', total: 1000 }
 }
 
 type SeedRefund = Omit<Partial<RefundRecord>, 'context'> &
@@ -396,7 +398,7 @@ export function buildSeedVouchers(now: Date): VoucherRecord[] {
       code: 'VCH-7K2M-91QD',
       customer_id: DEMO_CUSTOMER_ID,
       amount: 150,
-      currency: 'USD',
+      currency: 'THB',
       status: 'active',
       case_compensation_id: null,
       refund_id: refundId(98),
@@ -416,7 +418,7 @@ export function buildSeedVouchers(now: Date): VoucherRecord[] {
       code: 'VCH-3D8A-55TR',
       customer_id: DEMO_CUSTOMER_ID,
       amount: 40,
-      currency: 'USD',
+      currency: 'THB',
       status: 'active',
       case_compensation_id: 'cc_00000000-0000-4000-8000-000000000001',
       refund_id: null,
@@ -436,7 +438,7 @@ export function buildSeedVouchers(now: Date): VoucherRecord[] {
       code: 'VCH-1B6E-20WK',
       customer_id: DEMO_CUSTOMER_ID,
       amount: 75,
-      currency: 'USD',
+      currency: 'THB',
       status: 'redeemed',
       case_compensation_id: null,
       refund_id: refundId(96),

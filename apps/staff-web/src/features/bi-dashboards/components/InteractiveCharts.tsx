@@ -20,16 +20,19 @@ export function ChartFrame({
   subtitle,
   legend,
   toolbar,
+  breakable,
   children,
 }: {
   title: string
   subtitle?: string
   legend?: { label: string; color: string }[]
   toolbar?: ReactNode
+  /** A long list card may continue on the next printed page instead of jumping to it whole. */
+  breakable?: boolean
   children: ReactNode
 }) {
   return (
-    <Card className={cn(CARD, 'overflow-hidden')}>
+    <Card className={cn(CARD, 'overflow-hidden', breakable && 'print:overflow-visible print:break-inside-auto')}>
       <ChartHeading title={title} subtitle={subtitle} />
       {(legend || toolbar) && (
         <div className="flex flex-wrap items-center justify-between gap-2">

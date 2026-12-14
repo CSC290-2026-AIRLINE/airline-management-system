@@ -222,7 +222,7 @@ describe('PaymentsRefundsService — the customer', () => {
     const ask = (item: string, amount: number) =>
       svc.requestRefund(USER, Object.assign(new CreateRefundRequestDto(), { booking_reference: 'K7QF2M', item, amount, reason: 'x' }))
 
-    await expect(ask('Seat 12A', 19)).rejects.toThrow(/at most 18.00 USD/)
+    await expect(ask('Seat 12A', 19)).rejects.toThrow(/at most 18.00 THB/)
     await expect(ask('Business lounge', 10)).rejects.toBeInstanceOf(NotFoundException)
   })
 

@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Put, Post, Query, UsePipes } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UsePipes } from '@nestjs/common'
+import { PricingStaffGuard } from '../pricing.guard'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { CreatePricingRuleDto } from './dto/create-pricing-rule.dto'
@@ -11,6 +12,7 @@ import { PricingSimulatorService } from './pricing-simulator.service'
 import { pricingValidationPipe } from '../pricing.pipes'
 
 @Controller('staff/pricing-rules')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class PricingRuleController {
   constructor(private readonly pricingRuleService: PricingRuleService) {}
@@ -44,6 +46,7 @@ export class PricingRuleController {
 
 // Returns the group's rules in their new order, for the drag-and-drop list.
 @Controller('staff/pricing-rule-order')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class PricingRuleOrderController {
   constructor(private readonly pricingRuleService: PricingRuleService) {}
@@ -56,6 +59,7 @@ export class PricingRuleOrderController {
 
 // Dry run for the Price simulator panel: saves nothing.
 @Controller('staff/pricing-simulations')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class PricingSimulationController {
   constructor(private readonly pricingSimulatorService: PricingSimulatorService) {}

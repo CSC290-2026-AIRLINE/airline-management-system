@@ -3,6 +3,7 @@ import { DbService } from '@backend/db/db.service'
 import { AuditService, type AuditActor } from '@backend/modules/admin-console/audit/audit.service'
 import { ExpenseService } from '@backend/modules/pricing/finance/expense/expense.service'
 import { AUDIT_SOURCE_FEATURE } from './common/baggage.constants'
+import { bangkokDate } from './common/bangkok-date.util'
 import { FOUND_BAG_ERROR_CODES, FoundBagError } from './common/found-bag.errors'
 import { FOUND_BAG_CLOCK, type FoundBagClock } from './common/found-bag.ports'
 import { BAG_COST_KINDS, MAX_COST_AMOUNT, type BagCost, type BagCostKind, type BagCostSummary } from './common/lost-report.types'
@@ -124,15 +125,15 @@ export class BagCostService {
       throw new FoundBagError(FOUND_BAG_ERROR_CODES.INVALID_STATUS, 'A cancelled case cannot have costs')
     }
 
-    // incurred_on decides the finance month, so it follows the simulation clock like other business dates.
-    const today = this.clock.now()
-    const incurredOn = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()))
+    // incurred_on decides the finance month, so it follows the simulation clock like other business dates. It is the
+    // Bangkok day: before 07:00 Bangkok time the UTC date is still the previous day.
+    const incurredOn = bangkokDate(this.clock.now())
     const description = `${KIND_LABELS[input.kind]} cost for lost bag case ${report.case_number}${note ? `: ${note}` : ''}`
 
     try {
       const row = await this.db.$transaction(async (tx) => {
         const expense = await this.expenses.create(
-          { category: 'other', description, amount: cents / 100, incurred_on: incurredOn.toISOString().slice(0, 10) },
+          { category: 'other', description, amount: cents / 100, incurred_on: incurredOn },
           userId,
           tx,
         )
