@@ -113,6 +113,7 @@ describe('GateService.passengerList', () => {
       const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
 
       expect(list.rosteredOfficers).toEqual([{ crewId: 'crew-1', name: 'Arthit Pongsa', possibleDuplicate: false }])
+      expect(list.rosterUnavailable).toBe(false)
       expect(passengerRows(list).some((row) => row.passengerName === 'Arthit Pongsa')).toBe(false)
       expect(passengerRows(list)).toHaveLength(passengerRows(plain).length)
       expect(list.boardedCount).toBe(plain.boardedCount)
@@ -151,12 +152,14 @@ describe('GateService.passengerList', () => {
       const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
 
       expect(list.rosteredOfficers).toEqual([])
+      expect(list.rosterUnavailable).toBe(true)
       expect(list.police.map((p) => p.passengerName)).toEqual(['Narong Sukjai'])
     })
 
     it('has none when the police provider has no roster (memory mode)', async () => {
       const list = await build().gate.passengerList(staff, 'gate-a1', 'flt-fy204')
       expect(list.rosteredOfficers).toEqual([])
+      expect(list.rosterUnavailable).toBe(false)
     })
   })
 

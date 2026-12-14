@@ -658,6 +658,12 @@ export function GateBoarding({ api, airportCode, gateSlot }: GateBoardingProps) 
                   Police board first. Then 1 special assistance, 2 First, Business and top tier, 3 Premium Economy and other tiers, 4
                   everyone else.
                 </p>
+                {list?.rosterUnavailable ? (
+                  <Message tone="warn" role="alert">
+                    The rostered police for this flight could not be loaded, so none are listed. Ask Crew Rostering who is on the flight
+                    before boarding, and reload this page.
+                  </Message>
+                ) : null}
                 {entries.length === 0 && rosteredOfficers.length === 0 ? (
                   <p className={MUTED}>{flight ? 'Nobody is checked in on this flight yet.' : 'No flight at this gate.'}</p>
                 ) : (

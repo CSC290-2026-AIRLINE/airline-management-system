@@ -213,6 +213,7 @@ export interface GateListInput {
   boardedCount: number
   entries: GateListEntry[]
   rosteredOfficers: GateList['rosteredOfficers']
+  rosterUnavailable: boolean
 }
 
 /** The air marshals board first, so they are listed apart and never repeated in a group. */
@@ -234,6 +235,7 @@ export function toGateList(input: GateListInput): GateList {
     police,
     groups,
     rosteredOfficers: input.rosteredOfficers,
+    rosterUnavailable: input.rosterUnavailable,
   }
 }
 

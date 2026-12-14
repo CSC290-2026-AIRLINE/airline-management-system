@@ -192,6 +192,8 @@ export interface GateList {
   groups: Record<'1' | '2' | '3' | '4', GateListEntry[]>
   /** Feature 8's rostered air marshals: crew with no seat, pass or check-in, so they are not passenger rows. */
   rosteredOfficers: RosteredOfficer[]
+  /** Feature 8's roster could not be read: `rosteredOfficers` is empty because of the failure, not because nobody is rostered. */
+  rosterUnavailable: boolean
 }
 export interface RosteredOfficer {
   crewId: string

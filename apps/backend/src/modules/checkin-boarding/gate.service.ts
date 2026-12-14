@@ -245,33 +245,41 @@ export class GateService {
     }
     entries.sort((a, b) => a.boardingGroup - b.boardingGroup || surnameOf(a.passengerName).localeCompare(surnameOf(b.passengerName)))
 
+    const roster = await this.rosteredOfficersOf(flightId, entries)
     return toGateList({
       gate: { id: gate.id, code: gate.code },
       flight: await this.flightSummaryOf(flight),
       closedAt: boarding.closed_at?.toISOString() ?? null,
       boardedCount: boarded.size,
       entries,
-      rosteredOfficers: await this.rosteredOfficersOf(flightId, entries),
+      rosteredOfficers: roster.officers,
+      rosterUnavailable: roster.unavailable,
     })
   }
 
   /**
    * Feature 8's rostered marshals for the flight, apart from the passenger rows: they are crew, with no check-in, seat or pass.
    * Every officer is listed. Crew share no id or passport with passengers, so a police passenger with the same full name only
-   * marks the officer as a possible duplicate for the agent to check. A failed roster lookup is logged and answers none, so
-   * the gate list still loads.
+   * marks the officer as a possible duplicate for the agent to check. A failed roster lookup is logged and the gate list still
+   * loads, but flagged `unavailable`, so the page can tell the agent the roster is unknown instead of showing it as empty.
    */
-  private async rosteredOfficersOf(flightId: string, entries: GateListEntry[]): Promise<GateList['rosteredOfficers']> {
-    if (!this.police.rosteredOfficers) return []
+  private async rosteredOfficersOf(
+    flightId: string,
+    entries: GateListEntry[],
+  ): Promise<{ officers: GateList['rosteredOfficers']; unavailable: boolean }> {
+    if (!this.police.rosteredOfficers) return { officers: [], unavailable: false }
     let officers: RosteredOfficer[]
     try {
       officers = await this.police.rosteredOfficers(flightId)
     } catch (error) {
       this.logger.warn(`Feature 8 roster lookup failed for flight ${flightId}: ${error instanceof Error ? error.message : String(error)}`)
-      return []
+      return { officers: [], unavailable: true }
     }
     const passengerPolice = new Set(entries.filter((entry) => entry.isPolice).map((entry) => personKey(entry.passengerName)))
-    return officers.map((officer) => ({ ...officer, possibleDuplicate: passengerPolice.has(personKey(officer.name)) }))
+    return {
+      officers: officers.map((officer) => ({ ...officer, possibleDuplicate: passengerPolice.has(personKey(officer.name)) })),
+      unavailable: false,
+    }
   }
 
   /** Scans a boarding pass at the gate: the passenger boards, or the agent is told why not. */

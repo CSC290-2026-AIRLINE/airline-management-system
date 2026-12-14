@@ -205,6 +205,8 @@ export interface GateList {
   groups: Record<'1' | '2' | '3' | '4', GateListEntry[]>
   /** Feature 8's rostered officers. Apart from the passenger rows, so they never count as boarded, not boarded or no-show. */
   rosteredOfficers: RosteredOfficerView[]
+  /** Feature 8's roster could not be read, so `rosteredOfficers` is empty because of the failure, not because nobody is rostered. */
+  rosterUnavailable: boolean
 }
 export interface ScanResult {
   event: 'boarded' | 'rejected'
