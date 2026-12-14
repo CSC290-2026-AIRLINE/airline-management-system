@@ -2109,6 +2109,111 @@ async function seedOperationalFlights(
 
 // ── F4: Pricing Catalog, Base Fares, Pricing Rules, Quotes & Finance ─────────────────────────────────────────
 
+// F2: aircraft requests, one or more per status, so the staff "Aircraft requests" screen has something to answer. Reruns put the
+// rows back to these states with dates counted from today.
+async function seedAircraftRequests(
+  routeMap: Map<string, { id: string; distance_km: number; block_time_min: number }>,
+  aircraftByTail: Map<string, string>,
+  opsStaffId: string,
+) {
+  // HS-XT2 (ATR) has few flights and BKK-CNX is in its range, so an offer of it can be accepted.
+  const newFlight = (flightNumber: string, dayOffset: number, routeKey = 'BKK-CNX') => {
+    const route = routeMap.get(routeKey)!
+    const depAt = utcDateTime(dayOffset, 7)
+    return {
+      purpose: 'new_flight',
+      flight_id: null,
+      flight_aircraft_id: null,
+      route_id: route.id,
+      flight_number: flightNumber,
+      service_date: utcDate(dayOffset),
+      dep_at: depAt,
+      arr_at: addMinutes(depAt, route.block_time_min),
+    }
+  }
+  const savedFlight = async (flightNumber: string, dayOffset: number) => {
+    const flight = await prisma.flight.findFirstOrThrow({
+      where: { flight_number: flightNumber, status: 'scheduled', service_date: { gte: utcDate(dayOffset) } },
+      orderBy: { service_date: 'asc' },
+    })
+    const { id, route_id, flight_number, service_date, dep_at, arr_at, aircraft_id } = flight
+    return { id, aircraft_id, fields: { route_id, flight_number, service_date, dep_at, arr_at } }
+  }
+  const replacement = async (flightNumber: string, dayOffset: number) => {
+    const flight = await savedFlight(flightNumber, dayOffset)
+    return { purpose: 'replacement', flight_id: flight.id, flight_aircraft_id: flight.aircraft_id, ...flight.fields }
+  }
+
+  const answered = { responded_by: opsStaffId, responded_at: utcDateTime(-1, 4) }
+  const closed = { closed_by: opsStaffId, closed_at: utcDateTime(-1, 5) }
+  const consumed = await savedFlight('XX401', 12)
+  const requests = [
+    { ...newFlight('XX901', 6), status: 'pending', reason: ['No aircraft of this type is free at BKK'], note: 'Extra holiday service' },
+    { ...newFlight('XX902', 8), status: 'pending', reason: ['Turnaround at BKK is 25 min, short by 25 min (needs 50)'] },
+    { ...(await replacement('XX103', 7)), status: 'pending', reason: ['Cabin fault reported on the assigned aircraft'] },
+    {
+      ...newFlight('XX903', 3),
+      status: 'offered',
+      reason: ['Previous flight ends at CNX, not BKK'],
+      offered_aircraft_id: aircraftByTail.get('HS-XT2'),
+      response_note: 'ATR is parked and free that day',
+      ...answered,
+    },
+    {
+      ...(await replacement('XX101', 9)),
+      status: 'offered',
+      reason: ['Assigned aircraft is due for an inspection'],
+      offered_aircraft_id: aircraftByTail.get('HS-XT2'),
+      ...answered,
+    },
+    {
+      ...newFlight('XX904', 10),
+      status: 'accepted',
+      reason: ['No aircraft of this type is free at BKK'],
+      offered_aircraft_id: aircraftByTail.get('HS-XT2'),
+      ...answered,
+    },
+    {
+      ...newFlight('XX905', 14, 'BKK-HKT'),
+      status: 'rejected',
+      reason: ['No aircraft of this type is free at BKK'],
+      response_note: 'The fleet is fully booked that afternoon',
+      ...answered,
+      ...closed,
+    },
+    { ...newFlight('XX906', 16, 'BKK-SIN'), status: 'cancelled', reason: ['Demand forecast was revised down'], ...closed },
+    { ...newFlight('XX907', -3), status: 'expired', reason: ['No aircraft of this type is free at BKK'] },
+    {
+      purpose: 'new_flight',
+      flight_id: null,
+      flight_aircraft_id: null,
+      ...consumed.fields,
+      status: 'consumed',
+      reason: ['No aircraft of this type is free at BKK'],
+      offered_aircraft_id: consumed.aircraft_id,
+      resulting_flight_id: consumed.id,
+      ...answered,
+      ...closed,
+    },
+  ]
+
+  const empty = {
+    note: null,
+    offered_aircraft_id: null,
+    response_note: null,
+    responded_by: null,
+    responded_at: null,
+    resulting_flight_id: null,
+    closed_by: null,
+    closed_at: null,
+  }
+  for (const [i, request] of requests.entries()) {
+    const id = sid('f02-aircraft-request', i + 1)
+    const data = { ...empty, ...request, requested_by: opsStaffId, requested_at: utcDateTime(-2, i) }
+    await prisma.aircraft_request.upsert({ where: { id }, update: data, create: { id, ...data } })
+  }
+}
+
 async function seedPricingSettings() {
   for (const setting of PRICING_SETTINGS) {
     await prisma.pricing_setting.upsert({ where: { key: setting.key }, update: {}, create: setting })
@@ -9461,6 +9566,7 @@ async function main() {
   const flights = await seedOperationalFlights(routeMap, aircraftByTail, patternByNumber, opsStaffId)
   const generatedFlights = await seedGeneratedFlights(routeMap, aircraftByTail, patternByNumber)
   console.log(`Generated ${generatedFlights} upcoming pattern flights`)
+  await seedAircraftRequests(routeMap, aircraftByTail, opsStaffId)
 
   // F4: Pricing Settings, Catalog, Currency Rates, Base Fares, Pricing Rules, Quotes & Finance
   await seedPricingSettings()

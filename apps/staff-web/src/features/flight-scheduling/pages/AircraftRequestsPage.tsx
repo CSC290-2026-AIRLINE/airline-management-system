@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { Button } from '@staff-web/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@staff-web/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import type { AircraftRequestRow, AircraftRequestStatus } from '../aircraft-requests'
 import { FormField } from '../components/FormField'
@@ -32,13 +33,14 @@ const PILL: Record<AircraftRequestStatus, { status: string; label: string }> = {
 // are not enforced yet.
 export function AircraftRequestsPage() {
   const { fetchWithAuth } = useAppAuth()
-  const { aircraft: fleet } = useAircraft(fetchWithAuth)
+  const { aircraft: fleet, error: fleetError } = useAircraft(fetchWithAuth)
   const [status, setStatus] = useState('')
   const list = usePagedList<AircraftRequestRow>(`/aircraft-requests?limit=100${status && `&status=${status}`}`, fetchWithAuth)
   const [answering, setAnswering] = useState<AircraftRequestRow | null>(null)
   const [aircraft, setAircraft] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [notice, say] = useNotice()
 
   if (!CONNECTED.aircraftRequests) return <NotConnected>Aircraft requests are hidden until the aircraft_request table exists.</NotConnected>
@@ -46,19 +48,24 @@ export function AircraftRequestsPage() {
   const tailOf = (id: string | null) => (id ? (fleet.find((a) => a.id === id)?.label.split(' · ')[0] ?? id.slice(0, 8)) : '—')
 
   async function act(id: string, action: 'respond' | 'accept' | 'cancel', body: object, done: string) {
+    // An answer is refused inside its dialog: a toast does not show the same message twice in a row.
+    const refuse = action === 'respond' ? setError : say
     setBusy(true)
+    setError(null)
     try {
       const res = await fetchWithAuth(`${BASE}/aircraft-requests/${id}/${action}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       })
-      say(res.ok ? done : await errorMessage(res))
-      if (res.ok) setAnswering(null)
+      if (res.ok) {
+        say(done)
+        setAnswering(null)
+      } else refuse(await errorMessage(res))
       // Also after a refusal: the status on screen may be what is out of date.
       list.reload()
     } catch (e) {
-      say(e instanceof Error ? e.message : String(e))
+      refuse(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
@@ -123,6 +130,7 @@ export function AircraftRequestsPage() {
                             setAnswering(r)
                             setAircraft('')
                             setNote('')
+                            setError(null)
                           }}
                         >
                           Answer
@@ -167,10 +175,12 @@ export function AircraftRequestsPage() {
       )}
 
       {answering && (
-        <div className="fs-oneoff">
-          <h3>Answer the request for {answering.flight_number}</h3>
-          <p className="fs-sub">An offer does not reserve the aircraft, so accepting it can still fail.</p>
-          <div className="fs-form-grid fs-form-grid-top">
+        <Dialog open onOpenChange={(open) => !open && !busy && setAnswering(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Answer the request for {answering.flight_number}</DialogTitle>
+              <DialogDescription>An offer does not reserve the aircraft, so accepting it can still fail.</DialogDescription>
+            </DialogHeader>
             <SelectField label="Aircraft to offer" value={aircraft} onChange={(e) => setAircraft(e.target.value)}>
               <option value="">Choose an aircraft</option>
               {fleet.map((a) => (
@@ -180,35 +190,40 @@ export function AircraftRequestsPage() {
               ))}
             </SelectField>
             <FormField label="Note (required to reject)" value={note} onChange={(e) => setNote(e.target.value)} />
-          </div>
-          <div className="fs-form-actions">
-            <Button
-              type="button"
-              disabled={busy || !aircraft}
-              onClick={() =>
-                void act(
-                  answering.id,
-                  'respond',
-                  { answer: 'offer', aircraft_id: aircraft, ...(note.trim() && { note }) },
-                  'Aircraft offered.',
-                )
-              }
-            >
-              Offer
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={busy || !note.trim()}
-              onClick={() => void act(answering.id, 'respond', { answer: 'reject', note }, 'Request rejected.')}
-            >
-              Reject
-            </Button>
-            <Button type="button" variant="ghost" onClick={() => setAnswering(null)}>
-              Close
-            </Button>
-          </div>
-        </div>
+            {(error ?? fleetError) && (
+              <p role="alert" className="text-sm text-destructive">
+                {error ?? fleetError}
+              </p>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setAnswering(null)}>
+                Close
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={busy || !note.trim()}
+                onClick={() => void act(answering.id, 'respond', { answer: 'reject', note }, 'Request rejected.')}
+              >
+                Reject
+              </Button>
+              <Button
+                type="button"
+                disabled={busy || !aircraft}
+                onClick={() =>
+                  void act(
+                    answering.id,
+                    'respond',
+                    { answer: 'offer', aircraft_id: aircraft, ...(note.trim() && { note }) },
+                    'Aircraft offered.',
+                  )
+                }
+              >
+                Offer
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
       <Toast message={notice} />
     </>
