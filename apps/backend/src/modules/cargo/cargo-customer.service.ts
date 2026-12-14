@@ -441,6 +441,13 @@ export class CargoCustomerService {
       },
     })
 
+    // What a compensation voucher paid of the live payment, so a cancel can say how much comes back as a voucher. The booking
+    // only carries `payment_id` once its waybill is issued, so the payment is found by the booking it was made for.
+    const payment = await this.db.payment.findFirst({
+      where: { cargo_booking_id: booking.id, status: { in: ['authorised', 'captured'] } },
+      select: { voucher_amount: true },
+    })
+
     return {
       id: booking.id,
       bookingRef: booking.booking_ref,
@@ -465,6 +472,7 @@ export class CargoCustomerService {
         minCharge: Number(booking.min_charge),
         charge: Number(booking.quoted_charge),
         currency: booking.currency,
+        voucherAmount: payment ? Number(payment.voucher_amount) : 0,
       },
       flight: {
         id: booking.flight.id,

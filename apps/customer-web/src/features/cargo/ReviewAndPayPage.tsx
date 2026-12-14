@@ -130,6 +130,18 @@ export function CancelDialog({ detail, onClose, onDone }: { detail: BookingDetai
     }
   }
 
+  // A voucher that paid part of the booking comes back as a new voucher; only the rest goes back to the card.
+  const { currency, charge, voucherAmount } = detail.quote
+  const toVoucher = isHeld ? 0 : Math.min(voucherAmount, charge)
+  const toCard = Math.round((charge - toVoucher) * 100) / 100
+  const released = `the ${detail.goods.declaredWeightKg} kg held on ${detail.flight.flightNumber} · ${fmtDateShort(detail.flight.depAt)} is released`
+  const refundWords =
+    toVoucher === 0
+      ? `${fmtMoney(currency, charge)} is refunded in full`
+      : toCard === 0
+        ? `${fmtMoney(currency, charge)} is returned in full as a new voucher`
+        : `${fmtMoney(currency, charge)} is refunded in full: ${fmtMoney(currency, toCard)} to your card and ${fmtMoney(currency, toVoucher)} as a new voucher`
+
   return (
     <Dialog open onOpenChange={(open) => !open && !loading && onClose()}>
       <DialogContent showCloseButton={false} className="sm:max-w-md">
@@ -138,8 +150,8 @@ export function CancelDialog({ detail, onClose, onDone }: { detail: BookingDetai
           <DialogTitle>Cancel this booking?</DialogTitle>
           <DialogDescription>
             {isHeld
-              ? `Cancelling is free. Nothing has been charged, and the ${detail.goods.declaredWeightKg} kg held on ${detail.flight.flightNumber} · ${fmtDateShort(detail.flight.depAt)} is released.`
-              : `Cancelling is free. ${fmtMoney(detail.quote.currency, detail.quote.charge)} is refunded in full, and the ${detail.goods.declaredWeightKg} kg held on ${detail.flight.flightNumber} · ${fmtDateShort(detail.flight.depAt)} is released.`}
+              ? `Cancelling is free. Nothing has been charged, and ${released}.`
+              : `Cancelling is free. ${refundWords}, and ${released}.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -148,8 +160,9 @@ export function CancelDialog({ detail, onClose, onDone }: { detail: BookingDetai
             { label: 'Booking', value: `${detail.bookingRef}${isHeld ? ' · not paid' : ''}` },
             {
               label: isHeld ? 'Charged' : 'Refund',
-              value: isHeld ? 'Nothing' : `${fmtMoney(detail.quote.currency, detail.quote.charge)} (full amount)`,
+              value: isHeld ? 'Nothing' : `${fmtMoney(currency, charge)} (full amount)`,
             },
+            ...(toVoucher > 0 ? [{ label: 'Returned as a voucher', value: fmtMoney(currency, toVoucher) }] : []),
           ]}
         />
 

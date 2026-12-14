@@ -199,6 +199,8 @@ export interface BookingDetail {
     minCharge: number
     charge: number
     currency: string
+    /** What a voucher paid of the charge. It comes back as a new voucher on a cancel, the rest goes to the card. */
+    voucherAmount: number
   }
   flight: {
     id: string
