@@ -1,4 +1,5 @@
 import { Body, Controller, HttpCode, Post, UseFilters } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { ScheduleBuilderService } from './schedule-builder.service'
 import { FlightErrorFilter } from './flight-error.filter'
 
@@ -10,6 +11,7 @@ export class ScheduleBuilderController {
   // A preview from patterns or one one-off flight; nothing is saved.
   @Post()
   @HttpCode(200)
+  @RequireScreen('f02.schedule_flight')
   generate(@Body() body: unknown) {
     return this.scheduleBuilderService.preview(body)
   }

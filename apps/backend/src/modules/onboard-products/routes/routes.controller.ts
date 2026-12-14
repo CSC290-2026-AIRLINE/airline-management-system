@@ -4,6 +4,7 @@
 // are F1's domain. The response is intentionally minimal.
 
 import { Controller, Get, NotFoundException, Param } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { DbService } from '../../../db/db.service'
 import { StaffAuth } from '../common/staff-auth.decorator'
 
@@ -24,6 +25,7 @@ interface RouteFlightDto {
   status: string
 }
 
+@RequireScreen('f12.offered_menu')
 @StaffAuth()
 @Controller('staff/routes')
 export class RoutesController {

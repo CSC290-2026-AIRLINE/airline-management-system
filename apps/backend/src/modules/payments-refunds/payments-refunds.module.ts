@@ -1,5 +1,6 @@
 import { Logger, Module, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common'
 import { AdminConsoleModule } from '@backend/modules/admin-console/admin-console.module'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
 import { CustomerServiceModule } from '@backend/modules/customer-service/customer-service.module'
 import { CustomerServiceService } from '@backend/modules/customer-service/customer-service.service'
@@ -9,7 +10,6 @@ import { PaymentsRefundsService } from './payments-refunds.service'
 import { CustomerRefundsController, RefundRequestsController, RefundsController, VouchersController } from './refunds.controller'
 import { StaffRefundsController } from './staff-refunds.controller'
 import { F5_SCREENS } from '@backend/modules/payments-checkout/guards/f5-screens'
-import { ScreenAccessGuard } from '@backend/modules/payments-checkout/guards/screen-access.guard'
 import { PrismaRefundRepository } from './prisma-refund.repository'
 import { BookingRefundAdapter } from './booking-refund.adapter'
 import { CargoRefundAdapter } from './cargo-refund.adapter'
@@ -40,11 +40,10 @@ import { CARD_REFUND_PORT } from './card-refund.port'
 const FLIGHT_CANCEL_POLL_MS = 30_000
 
 @Module({
-  imports: [AdminConsoleModule, CustomerServiceModule, PaymentsCheckoutModule],
+  imports: [AdminConsoleModule, AuditModule, CustomerServiceModule, PaymentsCheckoutModule],
   controllers: [RefundsController, VouchersController, RefundRequestsController, CustomerRefundsController, StaffRefundsController],
   providers: [
     PaymentsRefundsService,
-    ScreenAccessGuard,
     // The real tables. The in-memory repository is only for the unit tests.
     PrismaRefundRepository,
     { provide: REFUND_REPOSITORY, useExisting: PrismaRefundRepository },

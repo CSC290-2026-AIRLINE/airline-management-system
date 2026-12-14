@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Post, Query } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { ApiErrorException } from '../common/api-error'
 import { StaffAuth } from '../common/staff-auth.decorator'
 import { CurrentStaff } from '../common/staff.decorator'
@@ -6,11 +7,14 @@ import type { StaffContext } from '../common/staff.guard'
 import { StockBatchesService } from './stock-batches.service'
 
 @Controller('staff/stock-batches')
+@RequireScreen('f12.stock')
 @StaffAuth()
 export class StockBatchesController {
   constructor(private readonly batches: StockBatchesService) {}
 
+  // The catering orders page reads the batches of a warehouse to show what is available.
   @Get()
+  @RequireScreen('f12.stock', 'f12.catering_orders')
   async list(
     @Query('warehouseId') warehouseId?: string,
     @Query('productId') productId?: string,

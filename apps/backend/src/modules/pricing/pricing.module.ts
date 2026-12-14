@@ -31,9 +31,10 @@ import { SettingController } from './setting/setting.controller'
 import { SettingService } from './setting/setting.service'
 import { TaxFeeController } from './tax-fee/tax-fee.controller'
 import { TaxFeeService } from './tax-fee/tax-fee.service'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 
 @Module({
-  imports: [AdminConsoleModule, BookingSeatAvailabilityModule],
+  imports: [AdminConsoleModule, AuditModule, BookingSeatAvailabilityModule],
   controllers: [
     FareClassController,
     PublicFareClassController,

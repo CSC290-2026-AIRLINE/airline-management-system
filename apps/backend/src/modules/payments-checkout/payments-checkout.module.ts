@@ -2,6 +2,7 @@ import { Logger, Module, type OnApplicationShutdown, type OnModuleInit } from '@
 import { ConfigService } from '@nestjs/config'
 import type { EnvConfig } from '@backend/config/env.validation'
 import { AdminConsoleModule } from '@backend/modules/admin-console/admin-console.module'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
 import { BookingChargeAdapter } from './booking-charge.adapter'
 import { PaymentsCheckoutService } from './payments-checkout.service'
@@ -10,7 +11,6 @@ import { CustomerPaymentsController, PaymentsController } from './payments.contr
 import { PaymentWebhookController } from './stripe-webhook.controller'
 import { StaffPaymentsController } from './staff-payments.controller'
 import { F5_SCREENS } from './guards/f5-screens'
-import { ScreenAccessGuard } from './guards/screen-access.guard'
 import { PAYMENT_REPOSITORY } from './payment.repository'
 import { PrismaPaymentRepository } from './prisma-payment.repository'
 import { FakePaymentGateway, PAYMENT_GATEWAY, type PaymentGateway } from './payment.gateway'
@@ -36,15 +36,12 @@ import { StripePaymentGateway } from './stripe.gateway'
 const MAINTENANCE_INTERVAL_MS = 30_000
 
 @Module({
-  imports: [AdminConsoleModule],
+  imports: [AdminConsoleModule, AuditModule],
   controllers: [ReceiptsController, PaymentsController, CustomerPaymentsController, StaffPaymentsController, PaymentWebhookController],
   providers: [
     PaymentsCheckoutService,
     // Feature 3's checkout port: a paid seat or insurance charged inside its own transaction.
     BookingChargeAdapter,
-    // The server half of the Role access matrix: it refuses a request whose caller was not granted the screen the
-    // route needs, and records the refusal in the audit log.
-    ScreenAccessGuard,
     // The fake provider, also exported so a demo or a test can force an outcome.
     FakePaymentGateway,
     // `PAYMENT_PROVIDER=stripe` (test-mode keys) selects Stripe; the default is the fake provider, which needs no account.

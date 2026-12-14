@@ -13,6 +13,7 @@
 // flight) is in the flights controller.
 
 import { Body, Controller, Get, Put, Query } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { ApiErrorException } from '../common/api-error'
 import { StaffAuth } from '../common/staff-auth.decorator'
 import { CurrentStaff } from '../common/staff.decorator'
@@ -114,6 +115,7 @@ function parseInput(body: unknown): CabinSettingInput {
 }
 
 @Controller('staff/cabin-settings')
+@RequireScreen('f12.offered_menu')
 @StaffAuth()
 export class CabinSettingsController {
   constructor(private readonly settings: CabinSettingsService) {}

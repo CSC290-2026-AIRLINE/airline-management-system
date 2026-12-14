@@ -9,6 +9,9 @@ import type { StaffCheckInView } from '../api/types.ts'
 import { ErrorBanner } from './ErrorBanner.tsx'
 import { MRZ_LENGTH, mrzLine, seatOptions } from './counter-steps.ts'
 import { messageOf } from './errors.ts'
+import { type MrzLines, sameRead } from './mrz-ocr.ts'
+import { PassportScan } from './PassportScan.tsx'
+import { Message } from './pills.tsx'
 import { formatCabin } from '../domain/format.ts'
 import { INPUT_LABEL, MUTED, PANEL, PANEL_TITLE, PRIMARY_BUTTON, SECONDARY_BUTTON, TEXT_INPUT } from './styles.ts'
 
@@ -27,6 +30,9 @@ export function CheckInSteps({ api, view, onUpdated }: Props) {
   const [line1, setLine1] = useState('')
   const [line2, setLine2] = useState('')
   const [visaNumber, setVisaNumber] = useState('')
+  const [scanning, setScanning] = useState(false)
+  /** The lines the camera read, while the inputs still hold them. */
+  const [scanned, setScanned] = useState<MrzLines | null>(null)
   const [seats, setSeats] = useState<Array<{ code: string; label: string }> | null>(null)
   const [seatCode, setSeatCode] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -94,9 +100,33 @@ export function CheckInSteps({ api, view, onUpdated }: Props) {
         >
           <p className={MUTED}>
             {checkIn.document
-              ? `Passport on file (•••••${checkIn.document.numberLast4}). Enter the lines again to replace it.`
-              : 'Passport: type the two lines at the bottom of the photo page, 44 characters each.'}
+              ? `Passport on file (•••••${checkIn.document.numberLast4}). Scan it or enter the lines again to replace it.`
+              : 'Passport: scan the photo page, or type the two lines at the bottom of it, 44 characters each.'}
           </p>
+          {scanning ? (
+            <PassportScan
+              onRead={(lines) => {
+                setLine1(lines.line1)
+                setLine2(lines.line2)
+                setScanned(lines)
+                setScanning(false)
+              }}
+              onCancel={() => setScanning(false)}
+            />
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              className={`${SECONDARY_BUTTON} self-start`}
+              disabled={busy}
+              onClick={() => {
+                setScanned(null)
+                setScanning(true)
+              }}
+            >
+              Scan passport
+            </Button>
+          )}
           <div className="flex flex-col gap-1">
             <Label htmlFor="mrz-line-1" className={INPUT_LABEL}>
               Passport line 1
@@ -138,6 +168,11 @@ export function CheckInSteps({ api, view, onUpdated }: Props) {
               onChange={(event) => setVisaNumber(event.target.value)}
             />
           </div>
+          {sameRead(scanned, { line1, line2 }) ? (
+            <Message tone="success" role="status">
+              Passport read. Check the lines, then press Check passport.
+            </Message>
+          ) : null}
           <Button type="submit" variant="outline" className={`${SECONDARY_BUTTON} self-start`} disabled={!passportReady || busy}>
             Check passport
           </Button>

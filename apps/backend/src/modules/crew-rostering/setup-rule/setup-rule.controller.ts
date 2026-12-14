@@ -14,6 +14,7 @@ import {
   type LanguageOptionRow,
   type RuleSetRow,
 } from './setup-rule.service'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 /**
  * Feature 8 · Step 2 — legality rules.
@@ -22,6 +23,7 @@ import {
  * country code is a plain segment the service looks up (and 404s when it is unknown).
  */
 @Controller('crew-rostering/setup-rule')
+@RequireScreen('f08.rules')
 @UseGuards(StaffOnlyGuard)
 @UseFilters(RosteringExceptionFilter)
 @UsePipes(rosteringValidationPipe)

@@ -6,6 +6,7 @@ import { RosteringExceptionFilter } from '@backend/modules/crew-rostering/roster
 import { StaffOnlyGuard } from '@backend/modules/crew-rostering/staff-only.guard'
 import { AssignCrewService, type CommittedPairingResult, type RunResult } from './assign-crew.service'
 import { AutoAssignDto, AutoAssignQueryDto } from './dto/assign-crew.dto'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 /**
  * Feature 8 · Step 3 — assign crew.
@@ -14,6 +15,7 @@ import { AutoAssignDto, AutoAssignQueryDto } from './dto/assign-crew.dto'
  * auto-assign on a selection, and can re-check a run without changing who is crewed.
  */
 @Controller('crew-rostering/assign-crew')
+@RequireScreen('f08.roster_runs')
 @UseGuards(StaffOnlyGuard)
 @UseFilters(RosteringExceptionFilter)
 @UsePipes(rosteringValidationPipe)

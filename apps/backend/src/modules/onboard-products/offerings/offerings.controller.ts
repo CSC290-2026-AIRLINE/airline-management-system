@@ -4,6 +4,7 @@
 // via DELETE.
 
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { ApiErrorException } from '../common/api-error'
 import { StaffAuth } from '../common/staff-auth.decorator'
 import { OfferingsService, type OfferingInput } from './offerings.service'
@@ -60,6 +61,7 @@ function parseToggle(body: unknown): { isActive?: boolean; isDefault?: boolean }
 }
 
 @Controller('staff/product-offerings')
+@RequireScreen('f12.offered_menu')
 @StaffAuth()
 export class OfferingsController {
   constructor(private readonly offerings: OfferingsService) {}

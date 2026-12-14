@@ -6,9 +6,11 @@ import { ParseCurrencyCodePipe } from './currency-code.pipe'
 import { CurrencyRateService } from './currency-rate.service'
 import { UpdateCurrencyRateDto } from './dto/update-currency-rate.dto'
 import { pricingValidationPipe } from '../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 // No DELETE: the table has no deleted_at, and staff change a rate instead of removing it.
 @Controller('staff/currency-rates')
+@RequireScreen('f04.taxes_promos')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class CurrencyRateController {

@@ -5,7 +5,7 @@ import { JwtService } from '@nestjs/jwt'
 import { Test } from '@nestjs/testing'
 import { AppModule } from '@backend/app.module'
 import { DbService } from '@backend/db/db.service'
-import { ScreenAccessGuard } from '@backend/modules/payments-checkout/guards/screen-access.guard'
+import { ScreenAccessGuard } from '@backend/modules/admin-console/guards/screen-access.guard'
 
 /**
  * TODO(F5-dev): delete with the rest of `payments-dev-tools` before the PR merges.
