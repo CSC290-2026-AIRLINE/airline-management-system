@@ -144,8 +144,13 @@ export class StaffController {
     return this.gate.gates(requireString(query, 'airport', { max: 8 }), query.all === 'true')
   }
 
+  /**
+   * The gate counts are read by the Gate page and by the Flight scheduling Airports page, which shows the gate column
+   * beside the airports — so either screen opens it. A role that holds only the airports screen would otherwise get a
+   * dash in that column and an `access_denied` row on every page load.
+   */
   @Get('gates/counts')
-  @RequireScreen('f06.gate')
+  @RequireScreen('f06.gate', 'f02.airports')
   async gateCounts(@CurrentActor() actor: Actor | null): Promise<AirportGateCount[]> {
     requireActor(actor)
     return this.gate.gateCounts()

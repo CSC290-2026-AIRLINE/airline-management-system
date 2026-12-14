@@ -247,6 +247,16 @@ describe('every staff route names a screen', () => {
   })
 
   /**
+   * The gate counts are read by the Gate page and by the Flight scheduling Airports page, which shows the gate column
+   * beside the airports. A role that holds only the airports screen would see a dash in that column and write an
+   * `access_denied` row on every page load, so the airports screen opens that read too.
+   */
+  it('opens the gate counts to the airports page as well', () => {
+    const checkin = CheckinStaffController.prototype as unknown as Record<string, object>
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, checkin.gateCounts)).toEqual(['f06.gate', 'f02.airports'])
+  })
+
+  /**
    * The Monthly report reads the bills; it must not be able to change them. A role that holds only the report screen
    * can list the bills and nothing more, so the class names the expenses screen alone and only the list GET adds the
    * report — a screen on the class would open the writes too.

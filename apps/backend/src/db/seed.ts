@@ -783,6 +783,23 @@ async function seedAdminConsole(
     }
   }
 
+  /**
+   * The seed is the truth for the roles it manages: a grant the list no longer names is removed, so re-seeding takes the
+   * database back to the state above. Without this a screen that was dropped from a role's list stayed granted forever —
+   * the `upsert` above only ever adds — and the database drifted away from the seed.
+   */
+  for (const g of grants) {
+    const roleId = roleByCode.get(g.role)
+    if (!roleId) continue
+    const wanted = g.screens
+      .map((code) => screenByCode.get(code))
+      .filter((screen): screen is { id: string } => !!screen && screen.kind === 'assignable')
+      .map((screen) => screen.id)
+    await prisma.role_screen.deleteMany({
+      where: wanted.length > 0 ? { role_id: roleId, screen_id: { notIn: wanted } } : { role_id: roleId },
+    })
+  }
+
   const admin = staffByRole.get('admin')!
   const finance = staffByRole.get('finance')!
   const security = staffByRole.get('security')!
