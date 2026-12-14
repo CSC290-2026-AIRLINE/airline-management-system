@@ -394,9 +394,8 @@ export class CateringOrdersService {
     await this.db.$transaction(async (tx) => {
       let row
       if (existing) {
-        await tx.catering_order_line.deleteMany({ where: { catering_order_id: existing.id } })
-        row = await tx.catering_order.update({
-          where: { id: existing.id },
+        const updated = await tx.catering_order.updateMany({
+          where: { id: existing.id, status: 'generated' },
           data: {
             status: 'generated',
             cutoff_at: cutoffAt,
@@ -405,6 +404,11 @@ export class CateringOrdersService {
             warehouse_id: warehouse.id,
           },
         })
+        if (updated.count === 0) {
+          throw new ApiErrorException('CATERING_CLOSED', 'Catering order is no longer available for refresh.', 409)
+        }
+        await tx.catering_order_line.deleteMany({ where: { catering_order_id: existing.id } })
+        row = existing
       } else {
         row = await tx.catering_order.create({
           data: {
@@ -453,6 +457,10 @@ export class CateringOrdersService {
     if (order.status === 'loaded') return this.get(flightId)
     if (order.status === 'closed' || order.status === 'void') {
       throw new ApiErrorException('CATERING_CLOSED', 'Catering order is already closed or voided.', 409)
+    }
+    const transfer = await this.db.stock_transfer.findFirst({ where: { flight_id: flightId }, select: { id: true } })
+    if (!transfer) {
+      throw new ApiErrorException('CATERING_CLOSED', 'Transfer the catering order before marking it loaded.', 409)
     }
     const now = this.clock.now()
     await this.db.catering_order.update({

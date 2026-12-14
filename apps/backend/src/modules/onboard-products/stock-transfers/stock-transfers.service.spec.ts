@@ -30,6 +30,8 @@ function setup(
     alreadyTransferred?: unknown[]
     onboard?: unknown[]
     openFlight?: unknown
+    laterFlight?: unknown
+    departed?: boolean
     warehouseBatches?: unknown[]
     warehouseStock?: unknown
   } = {},
@@ -37,14 +39,25 @@ function setup(
   const tx = {
     $queryRaw: jest.fn(),
     flight: {
-      findUniqueOrThrow: jest
+      findUniqueOrThrow: jest.fn().mockResolvedValue({
+        id: 'flight-1',
+        aircraft_id: 'aircraft-1',
+        scheduled_dep_at: new Date('2026-11-23T11:00:00Z'),
+        dep_at: opts.departed ? NOW : new Date('2026-11-23T11:00:00Z'),
+        status: 'scheduled',
+      }),
+      findFirst: jest
         .fn()
-        .mockResolvedValue({ id: 'flight-1', aircraft_id: 'aircraft-1', scheduled_dep_at: new Date('2026-11-23T11:00:00Z') }),
-      // An earlier loaded flight on the aircraft that has no report yet.
-      findFirst: jest.fn().mockResolvedValue(opts.openFlight ?? null),
+        .mockResolvedValueOnce(opts.openFlight ?? null)
+        .mockResolvedValue(opts.laterFlight ?? null),
+    },
+    catering_order: {
+      findUnique: jest.fn().mockResolvedValue({ status: 'generated' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     $executeRaw: jest.fn().mockResolvedValue(1),
     stock_transfer: {
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({
         id: 'transfer-1',
         flight_id: 'flight-1',
@@ -151,6 +164,33 @@ describe('StockTransfersService reservation release', () => {
     )
     expect(result?.lines.map((line) => line.quantity)).toEqual([15])
     expect(tx.stock_batch.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { quantity_remaining: { decrement: 15 } } }))
+  })
+
+  it('marks the order loaded within the aircraft transaction when carryover covers everything', async () => {
+    const { service, tx } = setup({
+      onboard: [
+        {
+          product_id: 'meal-a',
+          quantity: 5,
+          stock_batch: { product: { name: 'Chocolate', category: 'snack' }, is_damaged: false, expires_at: null },
+        },
+      ],
+    })
+    await expect(service.transferToAircraft(INPUT, new Date('2026-11-23T12:00:00Z'))).resolves.toBeNull()
+    expect(tx.catering_order.updateMany).toHaveBeenCalledWith({
+      where: { flight_id: INPUT.flightId, status: 'generated' },
+      data: { status: 'loaded', loaded_at: NOW },
+    })
+    expect(tx.stock_transfer.create).not.toHaveBeenCalled()
+  })
+
+  it.each([{ departed: true }, { laterFlight: { flight_number: 'FL402' } }])('blocks loading out of flight order (%j)', async (options) => {
+    const { service, tx } = setup(options)
+    await expect(service.transferToAircraft(INPUT, new Date('2026-11-23T12:00:00Z'))).rejects.toMatchObject({
+      response: { error: { code: 'CATERING_CLOSED' } },
+    })
+    expect(tx.aircraft_stock.findMany).not.toHaveBeenCalled()
+    expect(tx.stock_transfer.create).not.toHaveBeenCalled()
   })
 
   it('moves and releases nothing on a retry once everything is on the aircraft', async () => {

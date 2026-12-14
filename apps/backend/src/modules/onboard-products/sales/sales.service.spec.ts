@@ -11,7 +11,8 @@ import { SalesService } from './sales.service'
 jest.mock('../../../db/db.service', () => ({ DbService: class {} }))
 
 function setup(opts: { onBoard?: number; sold?: number; reported?: boolean } = {}) {
-  const db = {
+  const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
     flight: { findUnique: jest.fn().mockResolvedValue({ id: 'flight-1', aircraft_id: 'aircraft-1' }) },
     flight_report: { findUnique: jest.fn().mockResolvedValue(opts.reported ? { id: 'report-1' } : null) },
     product: { findFirst: jest.fn().mockResolvedValue({ id: 'snack-a', name: 'Chips' }) },
@@ -46,13 +47,14 @@ function setup(opts: { onBoard?: number; sold?: number; reported?: boolean } = {
       delete: jest.fn(),
     },
   }
+  const db = { $transaction: jest.fn((run: (client: typeof tx) => unknown) => run(tx)) }
   const payments = { collect: jest.fn().mockResolvedValue({ status: 'paid', paymentId: 'pay-1' }) }
   const service = new SalesService(
     db as unknown as DbService,
     payments as unknown as StubPaymentsService,
     { baseCurrency: jest.fn().mockResolvedValue('THB') } as unknown as CateringSettingsService,
   )
-  return { service, db, payments }
+  return { service, db: tx, payments }
 }
 
 describe('SalesService on-board limits', () => {
@@ -83,6 +85,30 @@ describe('SalesService on-board limits', () => {
 })
 
 describe('SalesService after the flight report', () => {
+  it('reads report status and stock only after taking the aircraft lock', async () => {
+    const { service, db } = setup()
+    const steps: string[] = []
+    db.$queryRaw.mockImplementation(async () => {
+      await Promise.resolve()
+      steps.push('lock')
+    })
+    db.flight_report.findUnique.mockImplementation(() => {
+      steps.push('report')
+      return Promise.resolve(null)
+    })
+    db.product_sale.create.mockImplementationOnce(() => {
+      steps.push('sale')
+      return Promise.resolve({
+        product: { name: 'Chips' },
+        sold_at: new Date(),
+        unit_price_amount: 50,
+        total_amount: 50,
+      })
+    })
+    await service.create('flight-1', { productId: 'snack-a', quantity: 1, unitPriceAmount: 50 })
+    expect(steps).toEqual(['lock', 'report', 'sale'])
+  })
+
   it('refuses new, changed and deleted sales once the report is submitted', async () => {
     const { service, db, payments } = setup({ reported: true })
     const locked = { response: { error: { code: 'REPORT_ALREADY_SUBMITTED' } } }

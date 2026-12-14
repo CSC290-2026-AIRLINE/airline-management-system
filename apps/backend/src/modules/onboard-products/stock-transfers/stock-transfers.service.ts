@@ -73,7 +73,6 @@ export class StockTransfersService {
       return this.listByFlight(flightId)
     }
     if (order.status !== 'generated') throw new ApiErrorException('CATERING_CLOSED', 'Catering order is unavailable for loading.', 409)
-    if (order.catering_order_line.length === 0) return []
     const grouped = new Map<string, number>()
     for (const line of order.catering_order_line) {
       grouped.set(line.product_id, (grouped.get(line.product_id) ?? 0) + line.quantity_required)
@@ -104,14 +103,39 @@ export class StockTransfersService {
         await tx.$queryRaw`SELECT id FROM aircraft WHERE id = ${input.aircraftId}::uuid FOR UPDATE`
         const flight = await tx.flight.findUniqueOrThrow({
           where: { id: input.flightId },
-          select: { id: true, aircraft_id: true, scheduled_dep_at: true },
+          select: { id: true, aircraft_id: true, scheduled_dep_at: true, dep_at: true, status: true },
         })
+        const order = await tx.catering_order.findUnique({ where: { flight_id: input.flightId }, select: { status: true } })
+        if (order?.status === 'loaded' || order?.status === 'closed') return null
+        if (order?.status !== 'generated') {
+          throw new ApiErrorException('CATERING_CLOSED', 'Catering order is unavailable for loading.', 409)
+        }
+        const existing = await this.listByFlight(input.flightId, tx)
+        if (existing.length > 0) return existing[0]
+        if (
+          flight.aircraft_id !== input.aircraftId ||
+          flight.dep_at <= input.occurredAt ||
+          ['cancelled', 'departed', 'holding', 'diverted', 'arrived', 'closed'].includes(flight.status)
+        ) {
+          throw new ApiErrorException('CATERING_CLOSED', 'This flight is no longer available for loading.', 409)
+        }
         const blocking = await blockingEarlierFlight(tx, flight, input.occurredAt)
         if (blocking) {
           throw new ApiErrorException('PREVIOUS_FLIGHT_OPEN', blockingFlightMessage(blocking), 409, {
             flightId: blocking.flightId,
             waitingFor: blocking.waitingFor,
           })
+        }
+        const later = await tx.flight.findFirst({
+          where: {
+            aircraft_id: input.aircraftId,
+            scheduled_dep_at: { gt: flight.scheduled_dep_at },
+            OR: [{ stock_transfer: { some: {} } }, { catering_order: { is: { status: { in: ['loaded', 'closed'] } } } }],
+          },
+          select: { flight_number: true },
+        })
+        if (later) {
+          throw new ApiErrorException('CATERING_CLOSED', `Flight ${later.flight_number} has already loaded this aircraft.`, 409)
         }
       }
       const through = usableThrough && usableThrough > input.occurredAt ? usableThrough : input.occurredAt
@@ -127,6 +151,13 @@ export class StockTransfersService {
       if (pending.length === 0) {
         if (usableThrough) {
           await this.releasePaidReservations(tx, input)
+          const loaded = await tx.catering_order.updateMany({
+            where: { flight_id: input.flightId, status: 'generated' },
+            data: { status: 'loaded', loaded_at: input.occurredAt },
+          })
+          if (loaded.count === 0) {
+            throw new ApiErrorException('CATERING_CLOSED', 'Catering order is unavailable for loading.', 409)
+          }
           return null
         }
         const existing = await this.listByFlight(input.flightId)
@@ -299,8 +330,8 @@ export class StockTransfersService {
     })
   }
 
-  async listByFlight(flightId: string): Promise<StockTransferDto[]> {
-    const rows = await this.db.stock_transfer.findMany({
+  async listByFlight(flightId: string, db: Prisma.TransactionClient = this.db): Promise<StockTransferDto[]> {
+    const rows = await db.stock_transfer.findMany({
       where: { flight_id: flightId },
       include: { stock_transfer_line: true },
       orderBy: { transferred_at: 'desc' },
