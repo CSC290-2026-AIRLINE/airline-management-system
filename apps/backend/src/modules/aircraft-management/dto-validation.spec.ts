@@ -4,8 +4,8 @@ import { plainToInstance } from 'class-transformer'
 import { CreateAircraftTypeDto, UpdateAircraftTypeDto } from './dto/aircraft-type.dto'
 import { CreateAircraftStatusDto } from './dto/aircraft.dto'
 
-describe('Feature 9 — DTO Validation (Fix 4 & Fix 6)', () => {
-  describe('Fix 4: Aircraft Type numbers must be >= 1 (not 0)', () => {
+describe('Feature 9 DTO validation', () => {
+  describe('aircraft type limits must be at least 1', () => {
     it('rejects zero values for physical limit fields on create with validation error', async () => {
       const dto = plainToInstance(CreateAircraftTypeDto, {
         code: 'A320-TEST',
@@ -64,7 +64,7 @@ describe('Feature 9 — DTO Validation (Fix 4 & Fix 6)', () => {
     })
   })
 
-  describe('Fix 6: Grounded status requires a reason', () => {
+  describe('a grounded status requires a reason', () => {
     it('rejects status grounded when reason is missing or empty', async () => {
       const dto = plainToInstance(CreateAircraftStatusDto, {
         status: 'grounded',
@@ -89,6 +89,41 @@ describe('Feature 9 — DTO Validation (Fix 4 & Fix 6)', () => {
       const reasonError = errors.find((e) => e.property === 'reason')
 
       expect(reasonError).toBeUndefined()
+    })
+
+    it('rejects status grounded when reason is only spaces', async () => {
+      const dto = plainToInstance(CreateAircraftStatusDto, {
+        status: 'grounded',
+        reason: '   ',
+        start_date: '2026-11-10',
+      })
+
+      const errors = await validate(dto)
+      const reasonError = errors.find((e) => e.property === 'reason')
+
+      expect(reasonError?.constraints?.isNotEmpty).toBe('reason is required when status is grounded')
+    })
+
+    it('trims the reason of a grounded status', async () => {
+      const dto = plainToInstance(CreateAircraftStatusDto, {
+        status: 'grounded',
+        reason: '  Hydraulic leak  ',
+        start_date: '2026-11-10',
+      })
+
+      expect(await validate(dto)).toHaveLength(0)
+      expect(dto.reason).toBe('Hydraulic leak')
+    })
+
+    it('ignores a blank reason on in_service instead of asking for a grounded reason', async () => {
+      const dto = plainToInstance(CreateAircraftStatusDto, {
+        status: 'in_service',
+        reason: '',
+        start_date: '2026-11-10',
+      })
+
+      expect(await validate(dto)).toHaveLength(0)
+      expect(dto.reason).toBeUndefined()
     })
 
     it('allows in_service status without a reason', async () => {

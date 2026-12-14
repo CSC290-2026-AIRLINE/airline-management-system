@@ -566,31 +566,6 @@
   background: var(--f9-red);
 }
 
-.f9-turnaround__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.f9-turnaround__tail {
-  color: var(--f9-ink);
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.f9-turnaround__meta {
-  color: var(--f9-muted);
-  font-size: 14px;
-}
-
-.f9-turnaround__tasks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 13px;
-}
-
 .f9-crash {
   margin: 24px;
   padding: 24px;

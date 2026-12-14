@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer'
+import { Transform, Type } from 'class-transformer'
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -80,7 +80,12 @@ export class CreateAircraftStatusDto {
   /**
    * Required when status is 'grounded'; optional for 'in_service'.
    * Without a reason a grounded aircraft's availability message is uninformative.
+   * The text is trimmed, so a blank reason counts as missing; a blank reason on an in_service change is dropped.
    */
+  @Transform(({ value, obj }: { value: unknown; obj: { status?: unknown } }) => {
+    const text = typeof value === 'string' ? value.trim() : value
+    return text === '' && obj.status !== 'grounded' ? undefined : text
+  })
   @ValidateIf((o: CreateAircraftStatusDto) => o.status === 'grounded' || o.reason !== undefined)
   @IsString()
   @IsNotEmpty({ message: 'reason is required when status is grounded' })
