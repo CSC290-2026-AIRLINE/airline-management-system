@@ -20,6 +20,9 @@ export interface SearchItinerary {
   request: FlightSearchRequest
   selections: SelectedFlight[]
   expectedTotal: number
+  /** Set for award seats (Feature 11): paid with `miles`, and `expectedTotal` is only the taxes. */
+  paymentType?: 'miles'
+  miles?: number
 }
 interface SearchProps {
   tripLink?: { href: string; label: string }

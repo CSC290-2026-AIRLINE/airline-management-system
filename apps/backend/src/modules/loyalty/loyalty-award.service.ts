@@ -480,6 +480,20 @@ export class LoyaltyAwardService {
     }
   }
 
+  /** The miles spent on these coupons and not yet given back (feature 3b's cancellation preview). Read-only. */
+  async spentMiles(couponIds: readonly string[]): Promise<number> {
+    const redeems = await this.db.loyalty_transaction.findMany({
+      where: { type: 'redeem', booking_coupon_id: { in: [...couponIds] } },
+      select: { id: true, miles: true },
+    })
+    const reversals = await this.db.loyalty_transaction.findMany({
+      where: { type: 'redeem_reversal', reversed_transaction_id: { in: redeems.map((r) => r.id) } },
+      select: { reversed_transaction_id: true },
+    })
+    const reversed = new Set(reversals.map((r) => r.reversed_transaction_id))
+    return redeems.filter((r) => !reversed.has(r.id)).reduce((sum, r) => sum - r.miles, 0)
+  }
+
   /**
    * Gives back the miles of award coupons feature 3b has expired or cancelled (a lapsed hold, a cancellation by the
    * customer or staff, or a cancelled flight), inside 3b's transaction `tx`, after it has set the coupons' status. One

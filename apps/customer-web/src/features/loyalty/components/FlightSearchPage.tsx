@@ -18,7 +18,7 @@ import { BODY, cx } from './ui'
 
 // C03f Flight search with miles (mobile first, also on desktop), with H2 (nothing released) and H3 (not a member).
 // The miles price beside each flight is Feature 11's; cash fares and the booking itself are features 3a and 3b, so the
-// trip summary hands over to them once they exist. Nothing is held or spent on this page.
+// trip summary hands over to the booking flow. Nothing is held or spent on this page.
 
 const CABIN_LABEL: Record<string, string> = {
   economy: 'Economy',
@@ -59,7 +59,26 @@ function partyLabel(adults: number, children: number) {
   return parts.join(' + ')
 }
 
-export function FlightSearchPage({ search, onSearch }: { search: AwardSearchParams; onSearch: (next: AwardSearchParams) => void }) {
+/** A chosen flight and the cabin whose miles price the summary shows. */
+export interface AwardChoice {
+  flight: AwardFlight
+  date: string
+  cabin: string
+  miles: number
+}
+
+/** Hands the chosen flights to the booking flow; rejects when it cannot start. */
+export type BookWithMiles = (choices: AwardChoice[], party: { adults: number; children: number }) => Promise<void>
+
+export function FlightSearchPage({
+  search,
+  onSearch,
+  onBook,
+}: {
+  search: AwardSearchParams
+  onSearch: (next: AwardSearchParams) => void
+  onBook: BookWithMiles
+}) {
   const api = useLoyaltyApi()
   const loadRoutes = useCallback(() => api.getAwardRoutes(), [api])
   const [routes, retryRoutes] = useLoad(loadRoutes)
@@ -71,7 +90,7 @@ export function FlightSearchPage({ search, onSearch }: { search: AwardSearchPara
           {(list) => <SearchForm routes={list} search={search} onSearch={onSearch} />}
         </Loaded>
         {search.from && search.to && search.date ? (
-          <Results key={JSON.stringify(search)} search={search} from={search.from} to={search.to} date={search.date} />
+          <Results key={JSON.stringify(search)} search={search} from={search.from} to={search.to} date={search.date} onBook={onBook} />
         ) : (
           <p className="text-xs text-muted-foreground">Choose a route and date to see flights and their miles prices.</p>
         )}
@@ -215,7 +234,19 @@ function SearchForm({
   )
 }
 
-function Results({ search, from, to, date }: { search: AwardSearchParams; from: string; to: string; date: string }) {
+function Results({
+  search,
+  from,
+  to,
+  date,
+  onBook,
+}: {
+  search: AwardSearchParams
+  from: string
+  to: string
+  date: string
+  onBook: BookWithMiles
+}) {
   const api = useLoyaltyApi()
   const seats = seatsFor(search)
   const load = useCallback(async () => {
@@ -265,8 +296,12 @@ function Results({ search, from, to, date }: { search: AwardSearchParams; from: 
             <TripSummary
               party={party}
               balance={out.milesBalance}
-              legs={[out.flights.find((f) => f.flightId === picked.out), ret ? ret.flights.find((f) => f.flightId === picked.ret) : null]}
+              legs={[
+                { flight: out.flights.find((f) => f.flightId === picked.out), date },
+                { flight: ret?.flights.find((f) => f.flightId === picked.ret), date: search.back ?? date },
+              ]}
               needsReturn={Boolean(ret)}
+              onBook={(choices) => onBook(choices, { adults: search.adults ?? 1, children: search.children ?? 0 })}
             />
           </>
         )
@@ -385,17 +420,35 @@ function TripSummary({
   balance,
   legs,
   needsReturn,
+  onBook,
 }: {
   party: string
   balance: number | null
-  legs: (AwardFlight | null | undefined)[]
+  legs: { flight: AwardFlight | undefined; date: string }[]
   needsReturn: boolean
+  onBook: (choices: AwardChoice[]) => Promise<void>
 }) {
-  const chosen = legs.filter((l): l is AwardFlight => Boolean(l))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  // The cheapest cabin with enough seats on each chosen flight.
+  const chosen = legs.flatMap(({ flight, date }): AwardChoice[] => {
+    const [cheapest] = flight?.cabins.filter((c) => c.enoughSeats).sort((a, b) => a.totalMiles - b.totalMiles) ?? []
+    return flight && cheapest ? [{ flight, date, cabin: cheapest.cabin, miles: cheapest.totalMiles }] : []
+  })
   const complete = chosen.length === (needsReturn ? 2 : 1)
-  // The cheapest cabin with enough seats on each chosen flight; the cabin itself is picked on Passengers & extras.
-  const miles = chosen.reduce((sum, f) => sum + Math.min(...f.cabins.filter((c) => c.enoughSeats).map((c) => c.totalMiles)), 0)
+  const miles = chosen.reduce((sum, c) => sum + c.miles, 0)
   const shortfall = balance !== null && miles > balance ? miles - balance : 0
+
+  const book = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await onBook(chosen)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'We could not start the booking. Please try again.')
+      setBusy(false)
+    }
+  }
 
   return (
     <Card className="gap-3 border-0 bg-canvas py-4 shadow-none" aria-labelledby="your-trip">
@@ -404,12 +457,15 @@ function TripSummary({
           Your trip
         </CardTitle>
         <CardDescription className="text-[13px]">
-          {chosen.length > 0 ? chosen.map((f) => f.flightNumber).join(' + ') : 'Pick a flight with award seats'} · {party}
+          {chosen.length > 0
+            ? chosen.map((c) => `${c.flight.flightNumber} ${CABIN_LABEL[c.cabin] ?? c.cabin}`).join(' + ')
+            : 'Pick a flight with award seats'}{' '}
+          · {party}
         </CardDescription>
       </CardHeader>
       {complete && (
         <CardContent className="px-4 text-sm">
-          From <strong>{formatMiles(miles)} miles</strong> + taxes by card
+          <strong>{formatMiles(miles)} miles</strong> + taxes by card
           {balance !== null &&
             (shortfall > 0 ? (
               <span className="text-danger"> · {formatMiles(shortfall)} miles short</span>
@@ -419,11 +475,20 @@ function TripSummary({
         </CardContent>
       )}
       <CardFooter className="flex-col items-stretch gap-2.5 px-4">
-        <Button className="h-12 w-full bg-navy text-[15px] hover:bg-navy/90" disabled>
-          Continue
+        <Button
+          className="h-12 w-full bg-navy text-[15px] hover:bg-navy/90"
+          disabled={!complete || balance === null || shortfall > 0 || busy}
+          onClick={() => void book()}
+        >
+          {busy ? 'Opening booking…' : 'Continue'}
         </Button>
+        {error && (
+          <p role="alert" className="text-xs text-danger">
+            {error}
+          </p>
+        )}
         <p className="text-xs text-muted-foreground">
-          Booking with miles opens on Passengers &amp; extras (Feature 3b), which holds the seats and spends the miles. It is not live yet.
+          Next: passenger details. Miles are spent when the seats are held, and you pay the taxes by card.
         </p>
       </CardFooter>
     </Card>

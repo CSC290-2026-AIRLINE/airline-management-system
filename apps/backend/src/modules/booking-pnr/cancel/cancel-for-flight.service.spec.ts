@@ -174,10 +174,12 @@ function makeHarness(bookings: FakeBooking[], coupons: FakeCoupon[]) {
   }
 
   const clock = { now: () => NOW }
-  const service = new CancelForFlightService(new BookingStatusService(clock), clock)
+  const loyalty = { reverse: jest.fn().mockResolvedValue(0) }
+  const service = new CancelForFlightService(new BookingStatusService(clock), clock, loyalty as never)
 
   return {
     service,
+    loyalty,
     tx,
     bookings,
     coupons,
@@ -246,6 +248,8 @@ describe('CancelForFlightService.cancelBookingsForFlight', () => {
       affectedBookingIds: ['booking-1'],
       cancelledCouponIds: ['coupon-1'],
     })
+    // Every coupon of the expired hold goes to Feature 11, the other flight's too.
+    expect(h.loyalty.reverse).toHaveBeenCalledWith(h.tx, ['coupon-1', 'coupon-2'])
     expect(h.couponUpdates).toHaveLength(1)
     expect(h.couponUpdates[0]?.data).toMatchObject({
       status: 'cancelled',

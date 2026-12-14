@@ -272,7 +272,8 @@ function HeldReview({
     setReleaseError(null)
     try {
       await api.cancelBooking(booking.reference)
-      void navigate({ to: '/search', search: searchParamsForBooking(booking) })
+      if (booking.paymentType === 'miles') void navigate({ to: '/loyalty/flights' })
+      else void navigate({ to: '/search', search: searchParamsForBooking(booking) })
     } catch (error) {
       setReleaseError(toApiError(error))
     } finally {

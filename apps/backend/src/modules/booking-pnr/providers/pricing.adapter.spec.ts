@@ -296,6 +296,17 @@ describe('PricingAdapter', () => {
       findBooking.mockResolvedValue({ currency: 'USD' })
     })
 
+    it('refunds all the taxes of a miles booking with no fee', async () => {
+      findBooking.mockResolvedValue({ currency: 'THB', payment_type: 'miles' })
+      findCoupons.mockResolvedValue([
+        { price_total: '25.10', fare_quote_id: null },
+        { price_total: '25.20', fare_quote_id: null },
+      ])
+
+      await expect(adapter.cancelQuote({ bookingId: 'booking-1' })).resolves.toEqual({ currency: 'THB', fee: 0, refund: 50.3 })
+      expect(fee).not.toHaveBeenCalled()
+    })
+
     it('prices a refundable coupon from its quote and refunds the rest', async () => {
       findCoupons.mockResolvedValue([{ price_total: '120.00', fare_quote_id: 'quote-1' }])
       fee.mockResolvedValue({ fare_quote_id: 'quote-1', type: 'cancel', allowed: true, flat: 20, pct: 0, fee: 20, currency: 'USD' })

@@ -3,12 +3,14 @@ import { BookingStatusService } from '../common/booking-status.service'
 import { AIRLINE_TICKET_NUMBER, nextTicketNumber } from '../common/ticket-number'
 import {
   BOOKING_CLOCK,
+  LOYALTY_PORT,
   type BookingClock,
   type BookingTransaction,
   type CancelForFlightPort,
   type CancelForFlightResult,
   type CouponCancelReason,
   type FlightEvent,
+  type LoyaltyPort,
 } from '../contracts'
 
 const ACTIVE_COUPON_STATUSES = ['held', 'confirmed'] as const
@@ -18,13 +20,14 @@ interface LockedBooking {
   status: string
 }
 
-// B14: applies a flight cancellation's booking and coupon policy inside C7's transaction. It never touches inventory,
-// seats, refunds or the event bus; C7 releases the seats, records the receipt and publishes after commit.
+// B14: applies a flight cancellation's booking and coupon policy inside C7's transaction, and has Feature 11 return the
+// miles of award coupons. It never touches inventory, seats, refunds or the event bus; C7 releases the seats, records the receipt and publishes after commit.
 @Injectable()
 export class CancelForFlightService implements CancelForFlightPort {
   constructor(
     private readonly statusService: BookingStatusService,
     @Inject(BOOKING_CLOCK) private readonly clock: BookingClock,
+    @Inject(LOYALTY_PORT) private readonly loyalty: LoyaltyPort,
   ) {}
 
   async cancelBookingsForFlight(tx: BookingTransaction, flightId: string, event: FlightEvent): Promise<CancelForFlightResult> {
@@ -103,6 +106,14 @@ export class CancelForFlightService implements CancelForFlightPort {
         }
       }
     }
+
+    // Miles come back in this transaction for every coupon that just stopped being live, including the other flights
+    // of an expired hold. Live coupons and cash bookings are skipped by Feature 11.
+    const closed = await tx.booking_coupon.findMany({ where: { booking_id: { in: affectedBookingIds } }, select: { id: true } })
+    await this.loyalty.reverse(
+      tx,
+      closed.map((coupon) => coupon.id),
+    )
 
     return this.result(event, affectedBookingIds, cancelledCouponIds)
   }

@@ -11,6 +11,7 @@ import {
   BOOKING_EVENT_BUS,
   INSURANCE_PORT,
   INVENTORY_PORT,
+  LOYALTY_PORT,
   PRICING_PORT,
   REFUND_PORT,
   SEAT_PORT,
@@ -21,6 +22,7 @@ import {
   type CouponCancelReason,
   type InventoryKey,
   type InventoryPort,
+  type LoyaltyPort,
   type PricingPort,
   type RefundPort,
   type SeatPort,
@@ -61,6 +63,7 @@ interface CancelOutcome {
   alreadyClosed: boolean
   status: 'cancelled' | 'expired'
   flightIds: string[]
+  milesReturned: number | null
 }
 
 /** The money of a cancellation: what the customer gets back and what the airline keeps. */
@@ -106,6 +109,7 @@ export class CancelService {
     @Inject(PRICING_PORT) private readonly pricing: PricingPort,
     @Inject(REFUND_PORT) private readonly refunds: RefundPort,
     @Inject(BOOKING_EVENT_BUS) private readonly events: BookingEventBus,
+    @Inject(LOYALTY_PORT) private readonly loyalty: LoyaltyPort,
     @Optional() @Inject(INSURANCE_PORT) private readonly insurance?: InsurancePort,
   ) {}
 
@@ -175,13 +179,14 @@ export class CancelService {
     const now = this.clock.now()
 
     if (detail.status === 'held') {
+      const milesReturned = await this.spentMiles(detail)
       const released = options.audit
         ? await this.release.releaseBooking(reference, {
             onReleased: (tx) => this.writeAudit(tx, options, detail, { fee: 0, refund: 0 }, { status: 'expired', fee: 0, refund: 0 }),
           })
         : await this.release.releaseBooking(reference)
       return {
-        result: { reference, status: released.status, fee: 0, refund: 0, currency: detail.currency, milesReturned: null },
+        result: { reference, status: released.status, fee: 0, refund: 0, currency: detail.currency, milesReturned },
         applied: true,
       }
     }
@@ -204,7 +209,7 @@ export class CancelService {
         throw new NotFoundException(`Booking ${reference} was not found.`)
       }
       if (locked.status === 'cancelled' || locked.status === 'expired') {
-        return { alreadyClosed: true, status: locked.status, flightIds: [] } satisfies CancelOutcome
+        return { alreadyClosed: true, status: locked.status, flightIds: [], milesReturned: null } satisfies CancelOutcome
       }
       if (locked.status !== 'confirmed') {
         throw new BookingError('INVALID_BOOKING_STATE', `Booking ${reference} is ${locked.status}.`, 409, {
@@ -229,6 +234,13 @@ export class CancelService {
       await this.statusService.move(tx, { id: booking.id, status: 'confirmed' }, 'cancelled', {
         cancelReason: options.cancelReason,
       })
+      const milesReturned =
+        booking.payment_type === 'miles'
+          ? await this.loyalty.reverse(
+              tx,
+              coupons.map((coupon) => coupon.id),
+            )
+          : null
       await this.writeAudit(
         tx,
         options,
@@ -245,6 +257,7 @@ export class CancelService {
         alreadyClosed: false,
         status: 'cancelled',
         flightIds: [...new Set(coupons.map((coupon) => coupon.flight_id))],
+        milesReturned,
       } satisfies CancelOutcome
     })
 
@@ -259,7 +272,7 @@ export class CancelService {
         fee: outcome.alreadyClosed ? 0 : amounts.fee,
         refund: outcome.alreadyClosed ? 0 : amounts.refund,
         currency: amounts.currency,
-        milesReturned: null,
+        milesReturned: outcome.milesReturned,
       },
       applied: !outcome.alreadyClosed,
     }
@@ -268,7 +281,7 @@ export class CancelService {
   /** B6: the fee and the refund of a booking, before anything is cancelled. */
   private async previewFor(detail: BookingDetail): Promise<CancellationPreview> {
     if (detail.status === 'held') {
-      return { fee: 0, refund: 0, currency: detail.currency, milesReturned: null }
+      return { fee: 0, refund: 0, currency: detail.currency, milesReturned: await this.spentMiles(detail) }
     }
     if (detail.status !== 'confirmed') {
       throw this.invalidState(detail)
@@ -280,8 +293,14 @@ export class CancelService {
       fee: quote.fee,
       refund: quote.refund,
       currency: quote.currency || detail.currency,
-      milesReturned: null,
+      milesReturned: await this.spentMiles(detail),
     }
+  }
+
+  /** The miles a cancellation gives back; null for a cash booking. */
+  private async spentMiles(detail: BookingDetail): Promise<number | null> {
+    if (detail.paymentType !== 'miles') return null
+    return this.loyalty.spentMiles(detail.coupons.map((coupon) => coupon.couponId))
   }
 
   /**

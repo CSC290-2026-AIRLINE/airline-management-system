@@ -6,11 +6,13 @@ import { BookingStatusService } from '../common/booking-status.service'
 import {
   BOOKING_CLOCK,
   INVENTORY_PORT,
+  LOYALTY_PORT,
   SEAT_PORT,
   type BookingClock,
   type BookingTransaction,
   type InventoryKey,
   type InventoryPort,
+  type LoyaltyPort,
   type ReleaseBookingResult,
   type SeatPort,
 } from '../contracts'
@@ -63,6 +65,7 @@ export class ReleaseService {
     @Inject(BOOKING_CLOCK) private readonly clock: BookingClock,
     @Inject(INVENTORY_PORT) private readonly inventory: InventoryPort,
     @Inject(SEAT_PORT) private readonly seats: SeatPort,
+    @Inject(LOYALTY_PORT) private readonly loyalty: LoyaltyPort,
   ) {}
 
   /** B2: Feature 5a calls this when the customer abandons payment, and B6 on a held cancel. Safe to repeat. */
@@ -143,5 +146,12 @@ export class ReleaseService {
     await this.inventory.release(tx, keys, count, award)
     await this.seats.releaseForBooking(tx, booking.id, now)
     await this.statusService.move(tx, { id: booking.id, status: 'held' }, 'expired')
+    if (award) {
+      const coupons = await tx.booking_coupon.findMany({ where: { booking_id: booking.id }, select: { id: true } })
+      await this.loyalty.reverse(
+        tx,
+        coupons.map((coupon) => coupon.id),
+      )
+    }
   }
 }

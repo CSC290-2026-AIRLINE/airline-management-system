@@ -160,6 +160,9 @@ export class ConfirmService {
 
         await this.inventory.lock(tx, keys)
         if (locked.status === 'expired') {
+          // The miles went back when the hold expired and a coupon can be redeemed only once, so the taxes are refunded.
+          if (award) throw new LatePaymentSeatsGoneError()
+
           // Expiry already gave the held seats back, so take them again before selling. Selling straight from held
           // would move another booking's held seats instead.
           try {
@@ -200,7 +203,9 @@ export class ConfirmService {
         }
         throw new BookingError(
           'HOLD_EXPIRED_REFUNDED',
-          `Booking ${reference} expired and its seats were no longer available; the payment has been refunded.`,
+          award
+            ? `Booking ${reference} expired and its miles were returned; the payment has been refunded.`
+            : `Booking ${reference} expired and its seats were no longer available; the payment has been refunded.`,
           409,
           { status: 'expired' },
         )

@@ -35,7 +35,7 @@ function makeHarness() {
       findUniqueOrThrow: jest.fn().mockResolvedValue(booking),
       update: jest.fn().mockResolvedValue({}),
     },
-    booking_coupon: { updateMany: jest.fn().mockResolvedValue({}) },
+    booking_coupon: { updateMany: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([{ id: 'coupon-1' }]) },
   }
 
   const db = {
@@ -47,7 +47,16 @@ function makeHarness() {
   const seats = { releaseForBooking: jest.fn().mockResolvedValue(undefined) }
   const clock = { now: () => NOW }
 
-  const service = new ReleaseService(db as never, new BookingStatusService(clock), clock, inventory as never, seats as never)
+  const loyalty = { reverse: jest.fn().mockResolvedValue(8000) }
+
+  const service = new ReleaseService(
+    db as never,
+    new BookingStatusService(clock),
+    clock,
+    inventory as never,
+    seats as never,
+    loyalty as never,
+  )
 
   return {
     booking,
@@ -55,6 +64,7 @@ function makeHarness() {
     db,
     inventory,
     seats,
+    loyalty,
     service,
     setLockStatus: (status: string) => {
       lockStatus = status
@@ -90,6 +100,16 @@ describe('ReleaseService.releaseBooking', () => {
       data: expect.objectContaining({ status: 'expired' }),
     })
     expect(result).toEqual({ bookingId: 'booking-1', reference: 'ABC123', status: 'expired' })
+  })
+
+  it('gives the miles back when a miles hold is released', async () => {
+    const h = makeHarness()
+    h.booking.payment_type = 'miles'
+
+    await h.service.releaseBooking('ABC123')
+
+    expect(h.inventory.release).toHaveBeenCalledWith(h.tx, expect.anything(), 2, true)
+    expect(h.loyalty.reverse).toHaveBeenCalledWith(h.tx, ['coupon-1'])
   })
 
   it('is safe to repeat on an already expired booking', async () => {

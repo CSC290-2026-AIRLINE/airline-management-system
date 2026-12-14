@@ -42,8 +42,8 @@ export class HeldSeatChangeService {
     const now = this.clock.now()
     // The booking row is locked first, the same order the confirmation and cancellation paths use.
     return this.db.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ id: string; status: string; hold_expires_at: Date; currency: string }>>`
-        SELECT id, status, hold_expires_at, currency FROM booking WHERE booking_reference = ${reference} FOR UPDATE
+      const rows = await tx.$queryRaw<Array<{ id: string; status: string; hold_expires_at: Date; currency: string; payment_type: string }>>`
+        SELECT id, status, hold_expires_at, currency, payment_type FROM booking WHERE booking_reference = ${reference} FOR UPDATE
       `
       const booking = rows[0]
       if (!booking) throw new BookingError('INVALID_BOOKING_STATE', 'Booking not found', 404)
@@ -61,6 +61,8 @@ export class HeldSeatChangeService {
         },
       })
       if (!coupon) throw new BookingError('INVALID_BOOKING_STATE', 'Booking or coupon not found', 404)
+      if (booking.payment_type === 'miles')
+        throw new BookingError('SEAT_NOT_ALLOWED', 'Seats for a miles booking are chosen after the taxes are paid.', 422)
       if (!coupon.fare_quote) throw new BookingError('SEAT_NOT_ALLOWED', 'This passenger does not travel in a seat of their own.', 422)
 
       const layout = await this.layouts.getSeatMap(coupon.flight_id)

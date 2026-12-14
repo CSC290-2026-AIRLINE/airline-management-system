@@ -37,6 +37,8 @@ interface Props {
   /** What is wrong with the details, with a message for every field that is wrong. */
   issues?: TravellerIssues | null
   error: string | null
+  /** A miles booking takes no promo code. */
+  hidePromo?: boolean
 }
 export function PassengersPage({
   itinerary,
@@ -53,6 +55,7 @@ export function PassengersPage({
   lockDetails,
   renderAssistance,
   issues,
+  hidePromo,
 }: Props) {
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -292,23 +295,25 @@ export function PassengersPage({
           </Field>
         </div>
       </fieldset>
-      <fieldset className="rounded-xl border bg-card text-card-foreground shadow-sm grid min-w-0 gap-4 p-5 sm:p-6 [&>p]:text-sm [&>p]:text-muted-foreground">
-        <legend className="sr-only">Promo code</legend>
-        <h2 className="text-base font-semibold">Promo code</h2>
-        <Field id={contactFieldId('promoCode')} label="Code (optional)">
-          <Input
-            id={contactFieldId('promoCode')}
-            autoComplete="off"
-            maxLength={100}
-            value={contact.promoCode}
-            onChange={(event) => onContactChange({ ...contact, promoCode: event.target.value })}
-          />
-        </Field>
-        <p className="rounded-md border border-link/20 bg-link/5 px-3 py-2 text-xs text-link">
-          The code is checked when you create the booking hold. If the total changes, you can review it before continuing. It is used up
-          only when payment succeeds. <b>Have a voucher? You can use it when you pay.</b>
-        </p>
-      </fieldset>
+      {!hidePromo && (
+        <fieldset className="rounded-xl border bg-card text-card-foreground shadow-sm grid min-w-0 gap-4 p-5 sm:p-6 [&>p]:text-sm [&>p]:text-muted-foreground">
+          <legend className="sr-only">Promo code</legend>
+          <h2 className="text-base font-semibold">Promo code</h2>
+          <Field id={contactFieldId('promoCode')} label="Code (optional)">
+            <Input
+              id={contactFieldId('promoCode')}
+              autoComplete="off"
+              maxLength={100}
+              value={contact.promoCode}
+              onChange={(event) => onContactChange({ ...contact, promoCode: event.target.value })}
+            />
+          </Field>
+          <p className="rounded-md border border-link/20 bg-link/5 px-3 py-2 text-xs text-link">
+            The code is checked when you create the booking hold. If the total changes, you can review it before continuing. It is used up
+            only when payment succeeds. <b>Have a voucher? You can use it when you pay.</b>
+          </p>
+        </fieldset>
+      )}
       {error && (
         <p className="rounded-lg border border-destructive/25 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="alert">
           {error}

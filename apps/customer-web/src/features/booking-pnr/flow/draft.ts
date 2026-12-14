@@ -55,7 +55,8 @@ export function readItinerary(): SearchItinerary | null {
       value.selections.some(
         (selection) =>
           !selection?.flight?.flightId ||
-          !selection.fare?.fareClassId ||
+          (value.paymentType !== 'miles' && !selection.fare?.fareClassId) ||
+          !selection.fare?.cabin ||
           !Array.isArray(selection.flight.cabins) ||
           !Number.isFinite(selection.fare.pricePerPassenger),
       )
