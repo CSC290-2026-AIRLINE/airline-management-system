@@ -17,7 +17,7 @@ import { BI_COLORS } from '../chart-colors'
 import { ChartFrame, ChartHeading } from '../components/InteractiveCharts'
 import { KpiCard } from '../components/KpiCard'
 import { useBiLoad } from '../hooks/useBiLoad'
-import { printBi } from '../hooks/usePrinting'
+import { exportPdf } from '../lib-pdf'
 import { comparison, relativeChange } from '../lib-comparison'
 import { formatCount, formatDateTime, formatPercent, formatThb } from '../lib-format'
 import { CARD, CARD_TITLE, EMPTY_TEXT, KPI_GRID, trendClass } from '../lib-styles'
@@ -106,7 +106,7 @@ export function FinancePage() {
               <BiMonthPicker id="bi-month" value={month} months={months} onChange={setChosen} />
             </FilterField>
           }
-          actions={<BiExportMenu disabled={!current} onExportCsv={() => void exportCsv()} onPrint={() => void printBi()} />}
+          actions={<BiExportMenu disabled={!current} onExportCsv={() => void exportCsv()} onPrint={() => void exportPdf()} />}
         />
       }
       alerts={

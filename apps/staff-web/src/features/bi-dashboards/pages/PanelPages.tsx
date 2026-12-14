@@ -16,7 +16,7 @@ import { usePager } from '../hooks/usePager'
 import { RankBars } from '../components/RankBars'
 import { MarkForMaintenance } from '../components/MarkForMaintenance'
 import { useBiLoad } from '../hooks/useBiLoad'
-import { printBi } from '../hooks/usePrinting'
+import { exportPdf } from '../lib-pdf'
 import { useBiRefresh } from '../hooks/useBiRefresh'
 import { useSimulationDefaults } from '../hooks/useSimulationDefaults'
 import { defaultFilters } from '../lib-comparison'
@@ -129,7 +129,7 @@ function BiFiltersRouted({
       routes={routes.data ?? routes.previousData ?? []}
       onChange={onChange}
       onExportCsv={onExportCsv}
-      onPrint={() => void printBi()}
+      onPrint={() => void exportPdf()}
       onApply={onApply}
       exportDisabled={exportDisabled}
       showRoute={!fleetWide}

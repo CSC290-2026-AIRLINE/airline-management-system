@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 
 /**
- * Whether the browser is printing (or saving to PDF). Print must have every row of a list, not the page the screen
+ * Whether the browser is printing, or the page is being captured for the PDF download (`exportPdf` fires the same events). Print must have every row of a list, not the page the screen
  * shows, so lists read this and open up while it is true. `beforeprint` is flushed so the rows are in the page before
  * it is laid out for the printer.
  */
@@ -56,11 +56,7 @@ export function registerPrintLoader(loader: PrintLoader): () => void {
   }
 }
 
-/**
- * Print from the Export menu: every server-paged list loads all of its rows first, then the browser prints. A list that
- * cannot load them prints the rows it has, with a note saying so.
- */
-export async function printBi(): Promise<void> {
+/** Every server-paged list loads all of its rows. A list that cannot load them keeps the rows it has, with a note saying so. */
+export async function loadAllRows(): Promise<void> {
   await Promise.allSettled([...loaders].map((load) => load()))
-  window.print()
 }
