@@ -541,6 +541,18 @@ export class LoyaltyAwardService {
     }
   }
 
+  /**
+   * The miles currently spent on a booking's live award coupons: what a cancellation gives back. Read-only; the
+   * cancellation preview asks before anything is cancelled.
+   */
+  async milesForBooking(bookingId: string): Promise<number> {
+    const rows = await this.db.loyalty_transaction.findMany({
+      where: { type: 'redeem', booking_coupon: { booking_id: bookingId, status: { in: ['held', 'confirmed'] } } },
+      select: { miles: true },
+    })
+    return Math.abs(rows.reduce((sum, row) => sum + row.miles, 0))
+  }
+
   // --- Job: return to cash -----------------------------------------------------------------------------------
 
   /**

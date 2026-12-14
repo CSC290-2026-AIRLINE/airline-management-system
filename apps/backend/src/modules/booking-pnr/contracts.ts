@@ -154,6 +154,8 @@ export interface PricingPort {
   price: (request: FareQuoteRequest) => Promise<FareQuote>
   cancelQuote: (request: CancelQuoteRequest) => Promise<CancelQuote>
   seatFee: (request: SeatFeeRequest) => Promise<number>
+  // The cash part of an award seat: Feature 4's taxes, surcharges and fees on a zero base fare. No quote is saved.
+  quoteTaxes: (request: AwardTaxRequest) => Promise<AwardTaxQuote>
   // Counts the promo use once per quote at confirm (B1). Feature 4's `PromoCodeService.redeem`.
   redeem: (promoCode: string, fareQuoteId: string, bookingRef: string) => Promise<void>
 }
@@ -165,14 +167,41 @@ export interface AwardQuoteRequest {
   passengerCount: number
 }
 
+export interface AwardTaxRequest {
+  cabin: Cabin
+}
+
+// The taxes of one award seat, per passenger. Feature 4 prices them on a zero base fare, so a percentage tax is zero
+// and a flat one is charged in full.
+export interface AwardTaxQuote {
+  currency: string
+  pricePerPassenger: number
+  lines: FareQuoteLine[]
+}
+
 export interface MilesQuote {
+  // The miles for the whole party on this flight and cabin.
   miles: number
-  taxes: FareQuote
+  taxes: AwardTaxQuote
+}
+
+export interface RedeemResult {
+  milesSpent: number
+}
+
+export interface ReversalResult {
+  milesReturned: number
 }
 
 export interface LoyaltyPort {
   isEnabled: () => boolean
   quoteAward: (request: AwardQuoteRequest) => Promise<MilesQuote | null>
+  // Spends the miles of a miles booking's award coupons inside 3b's transaction, after its seats are held.
+  redeem: (tx: BookingTransaction, bookingId: string) => Promise<RedeemResult>
+  // Gives back the miles of coupons that are already cancelled or expired. Safe to repeat.
+  reverseRedemption: (tx: BookingTransaction, couponIds: readonly string[]) => Promise<ReversalResult>
+  // The miles currently spent on a booking's live award coupons, for the cancellation preview.
+  milesForBooking: (bookingId: string) => Promise<number>
 }
 
 export interface ChargeRequest {

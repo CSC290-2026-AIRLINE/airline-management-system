@@ -19,6 +19,7 @@ describe('PricingAdapter', () => {
   const findCoupons = jest.fn()
   const findBooking = jest.fn()
   const getBaseCurrency = jest.fn()
+  const findAllTaxes = jest.fn()
   const db = {
     booking_coupon: { findMany: findCoupons },
     booking: { findUnique: findBooking },
@@ -32,6 +33,7 @@ describe('PricingAdapter', () => {
     db,
     clock,
     settings as never,
+    { findAll: findAllTaxes } as never,
   )
 
   beforeEach(() => {
@@ -182,6 +184,24 @@ describe('PricingAdapter', () => {
     })
   })
 
+  describe('quoteTaxes', () => {
+    it('prices the taxes on a zero base fare, so a flat tax is charged and a percentage is zero', async () => {
+      getBaseCurrency.mockResolvedValue('THB')
+      findAllTaxes.mockResolvedValue([
+        { id: 'tax-1', name: 'Airport tax', kind: 'tax', calc_type: 'flat', value: '60.00' },
+        { id: 'tax-2', name: 'VAT', kind: 'tax', calc_type: 'pct', value: '7.00' },
+      ])
+
+      await expect(adapter.quoteTaxes({ cabin: 'economy' })).resolves.toEqual({
+        currency: 'THB',
+        pricePerPassenger: 60,
+        lines: [{ kind: 'tax', label: 'Airport tax', amount: 60 }],
+      })
+      expect(getBaseCurrency).toHaveBeenCalled()
+      expect(findAllTaxes).toHaveBeenCalled()
+    })
+  })
+
   describe('redeem', () => {
     it('checks the code on the booking clock, then redeems it for the quote', async () => {
       checkPromo.mockResolvedValue({ id: 'promo-1', code: 'SAVE10' })
@@ -304,10 +324,19 @@ describe('PricingAdapter', () => {
 
       expect(findCoupons).toHaveBeenCalledWith({
         where: { booking_id: 'booking-1', status: 'confirmed' },
-        select: { price_total: true, fare_quote_id: true },
+        select: { price_total: true, fare_quote_id: true, booking_segment: { select: { fare_class_id: true } } },
       })
       expect(fee).toHaveBeenCalledWith('quote-1', 'cancel')
       expect(quote).toEqual({ currency: 'USD', fee: 20, refund: 100 })
+    })
+
+    it('refunds the taxes of an award coupon, which has no quote and no fare class', async () => {
+      findCoupons.mockResolvedValue([{ price_total: '60.00', fare_quote_id: null, booking_segment: { fare_class_id: null } }])
+
+      const quote = await adapter.cancelQuote({ bookingId: 'booking-1' })
+
+      expect(fee).not.toHaveBeenCalled()
+      expect(quote).toEqual({ currency: 'USD', fee: 0, refund: 60 })
     })
 
     it('never takes a fee larger than what the coupon was paid for', async () => {
@@ -398,7 +427,7 @@ describe('PricingAdapter', () => {
 
       expect(findCoupons).toHaveBeenCalledWith({
         where: { booking_id: 'booking-1', status: 'confirmed', id: { in: ['coupon-2'] } },
-        select: { price_total: true, fare_quote_id: true },
+        select: { price_total: true, fare_quote_id: true, booking_segment: { select: { fare_class_id: true } } },
       })
       expect(quote).toEqual({ currency: 'USD', fee: 10, refund: 90 })
     })

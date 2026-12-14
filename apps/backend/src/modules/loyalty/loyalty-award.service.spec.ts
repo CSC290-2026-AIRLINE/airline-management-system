@@ -367,6 +367,19 @@ describe('LoyaltyAwardService', () => {
     })
   })
 
+  describe('milesForBooking', () => {
+    it('adds up the redeem rows of the live award coupons', async () => {
+      const { svc, db } = makeSvc()
+      db.loyalty_transaction.findMany.mockResolvedValueOnce([{ miles: -9000 }, { miles: -4500 }])
+
+      await expect(svc.milesForBooking('booking-1')).resolves.toBe(13500)
+      expect(db.loyalty_transaction.findMany).toHaveBeenCalledWith({
+        where: { type: 'redeem', booking_coupon: { booking_id: 'booking-1', status: { in: ['held', 'confirmed'] } } },
+        select: { miles: true },
+      })
+    })
+  })
+
   describe('returnToCash', () => {
     it('lowers award_limit to the award seats in use for cabins inside the cutoff', async () => {
       const { svc, db, seats } = makeSvc()

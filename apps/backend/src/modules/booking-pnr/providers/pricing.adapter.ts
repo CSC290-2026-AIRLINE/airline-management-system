@@ -1,12 +1,16 @@
 import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { FareQuoteService } from '@backend/modules/pricing/fare-quote/fare-quote.service'
+import { buildQuoteLines } from '@backend/modules/pricing/fare-quote/quote-calculator'
 import { PromoCodeService } from '@backend/modules/pricing/promo-code/promo-code.service'
 import { SeatFeeService } from '@backend/modules/pricing/seat-fee/seat-fee.service'
 import { SettingService } from '@backend/modules/pricing/setting/setting.service'
+import { TaxFeeService } from '@backend/modules/pricing/tax-fee/tax-fee.service'
 import { BookingError, type BookingErrorCode } from '../common/booking-error'
 import {
   BOOKING_CLOCK,
+  type AwardTaxQuote,
+  type AwardTaxRequest,
   type BookingClock,
   type CancelQuote,
   type CancelQuoteRequest,
@@ -70,6 +74,7 @@ export class PricingAdapter implements PricingPort {
     private readonly db: DbService,
     @Inject(BOOKING_CLOCK) private readonly clock: BookingClock,
     private readonly settings: SettingService,
+    private readonly taxFees: TaxFeeService,
   ) {}
 
   async baseCurrency(): Promise<string> {
@@ -125,6 +130,35 @@ export class PricingAdapter implements PricingPort {
     }
   }
 
+  /**
+   * The cash part of an award seat. An award seat is sold with no base fare and no fare class, so Feature 4 has no
+   * quote for it; the taxes are the same table applied to a zero subtotal. A percentage tax is therefore zero and a
+   * flat one is charged in full. Nothing is saved.
+   */
+  async quoteTaxes(request: AwardTaxRequest): Promise<AwardTaxQuote> {
+    // The tax table is not cabin-specific yet, so the cabin is only part of the shared contract.
+    void request
+    const [taxes, currency] = await Promise.all([this.taxFees.findAll(), this.settings.getBaseCurrency()])
+    const { lines, totalCents } = buildQuoteLines({
+      baseCents: 0,
+      rules: [],
+      taxes: taxes.map((tax) => ({
+        id: tax.id,
+        name: tax.name,
+        kind: tax.kind,
+        calc_type: tax.calc_type,
+        value: Number(tax.value),
+      })),
+    })
+    return {
+      currency,
+      pricePerPassenger: totalCents / 100,
+      lines: lines
+        .filter((line) => line.kind !== 'base' && line.amountCents !== 0)
+        .map((line) => ({ kind: line.kind, label: line.label, amount: line.amountCents / 100 })),
+    }
+  }
+
   // Counts one use of the promo code per booking. The code is checked first, so an unknown or used-up code is
   // refused before anything is written.
   async redeem(promoCode: string, fareQuoteId: string, bookingRef: string): Promise<void> {
@@ -138,7 +172,8 @@ export class PricingAdapter implements PricingPort {
 
   // The cancellation fee and the refund of a booking, priced from Feature 4's quote snapshots (B6). Every coupon of
   // the booking carries its own price and the quote it was sold under; a coupon without a quote (a lap infant, or a
-  // booking sold before the real adapter) cannot be refunded, so its whole price becomes the fee.
+  // booking sold before the real adapter) cannot be refunded, so its whole price becomes the fee. An award coupon is
+  // different: it has no fare class, its price is only the taxes, and those are refunded in full on cancellation.
   async cancelQuote(request: CancelQuoteRequest): Promise<CancelQuote> {
     try {
       const where = {
@@ -147,7 +182,10 @@ export class PricingAdapter implements PricingPort {
         ...(request.couponIds ? { id: { in: request.couponIds } } : {}),
       }
       const [coupons, booking] = await Promise.all([
-        this.db.booking_coupon.findMany({ where, select: { price_total: true, fare_quote_id: true } }),
+        this.db.booking_coupon.findMany({
+          where,
+          select: { price_total: true, fare_quote_id: true, booking_segment: { select: { fare_class_id: true } } },
+        }),
         this.db.booking.findUnique({ where: { id: request.bookingId }, select: { currency: true } }),
       ])
 
@@ -171,6 +209,11 @@ export class PricingAdapter implements PricingPort {
 
       for (const coupon of coupons) {
         const priceTotal = Number(coupon.price_total)
+        // An award seat has no fare class: its price is the taxes, which a cancellation refunds.
+        if (coupon.booking_segment?.fare_class_id === null) {
+          refund += priceTotal
+          continue
+        }
         if (!coupon.fare_quote_id) {
           fee += priceTotal
           continue

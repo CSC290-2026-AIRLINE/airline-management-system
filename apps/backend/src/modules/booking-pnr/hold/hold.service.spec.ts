@@ -55,6 +55,13 @@ function fixture() {
     ),
   }
   const seats = { holdForBooking: jest.fn(() => Promise.resolve()) }
+  const loyalty = {
+    isEnabled: jest.fn(() => true),
+    quoteAward: jest.fn(),
+    redeem: jest.fn(() => Promise.resolve({ milesSpent: 0 })),
+    reverseRedemption: jest.fn(),
+    milesForBooking: jest.fn(),
+  }
   const requests = { createForHold: jest.fn(() => Promise.resolve()) }
   const layouts = {
     getSeatMap: jest.fn(() =>
@@ -76,12 +83,13 @@ function fixture() {
     db as unknown as DbService,
     inventory as unknown as InventoryPort,
     pricing as unknown as PricingPort,
+    loyalty,
     seats as unknown as SeatPort,
     requests,
     { now: () => now },
     layouts,
   )
-  return { service, db, tx, inventory, pricing, seats, requests, created, layouts }
+  return { service, db, tx, inventory, pricing, loyalty, seats, requests, created, layouts }
 }
 
 describe('HoldService', () => {
@@ -210,7 +218,7 @@ describe('HoldService', () => {
     expect(tx.booking_coupon.createMany).toHaveBeenCalledWith({
       data: [expect.objectContaining({ status: 'held', price_total: '148.50', passenger_id: 'adult', flight_id: 'flight' })],
     })
-    expect(inventory.hold).toHaveBeenCalledWith(tx, [{ flightId: 'flight', cabin: 'economy' }], 1)
+    expect(inventory.hold).toHaveBeenCalledWith(tx, [{ flightId: 'flight', cabin: 'economy' }], 1, false)
   })
 
   it('returns an existing booking before pricing or inventory decisions', async () => {
@@ -337,7 +345,7 @@ describe('HoldService', () => {
       ...request,
       passengers: [...request.passengers, { passengerId: 'infant', passengerType: 'infant', lapOfPassengerId: 'adult' }],
     })
-    expect(inventory.hold).toHaveBeenCalledWith(tx, expect.any(Array), 1)
+    expect(inventory.hold).toHaveBeenCalledWith(tx, expect.any(Array), 1, false)
     expect(tx.booking_coupon.createMany).toHaveBeenCalledWith({
       data: expect.arrayContaining([expect.objectContaining({ passenger_id: 'infant', price_total: '0.00', fare_quote_id: null })]),
     })
@@ -409,6 +417,62 @@ describe('Hold validation', () => {
       segments: [...request.segments, { ...request.segments[0], flightId: 'next' }],
     }
     expect(() => validateHoldFlights(input, [flight, next], now)).toThrow('60 minutes')
+  })
+
+  it('holds award seats, prices taxes and spends the miles in the same transaction', async () => {
+    const { service, tx, inventory, loyalty } = fixture()
+    loyalty.quoteAward.mockResolvedValueOnce({
+      miles: 9000,
+      taxes: { currency: 'THB', pricePerPassenger: 60, lines: [] },
+    })
+    const result = await service.createForUser('user', 'miles-key', {
+      ...request,
+      paymentType: 'miles',
+      segments: [{ flightId: 'flight', cabin: 'economy', fareClassId: null }],
+      expectedTotal: 60,
+    })
+
+    expect(result).toMatchObject({ total: 60, reference: 'ABC234' })
+    expect(loyalty.quoteAward).toHaveBeenCalledWith({ flightId: 'flight', cabin: 'economy', passengerCount: 1 })
+    expect(inventory.hold).toHaveBeenCalledWith(expect.anything(), [{ flightId: 'flight', cabin: 'economy' }], 1, true)
+    expect(tx.booking.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ payment_type: 'miles' }) }))
+    expect(tx.booking_segment.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: [expect.objectContaining({ fare_class_id: null })] }),
+    )
+    expect(tx.booking_coupon.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: [expect.objectContaining({ fare_quote_id: null, price_total: '60.00' })] }),
+    )
+    expect(loyalty.redeem).toHaveBeenCalledWith(expect.anything(), 'booking')
+  })
+
+  it('refuses a miles hold when no award seats are released', async () => {
+    const { service, inventory, loyalty } = fixture()
+    loyalty.quoteAward.mockResolvedValueOnce(null)
+    await expect(
+      service.createForUser('user', 'miles-key', {
+        ...request,
+        paymentType: 'miles',
+        segments: [{ flightId: 'flight', cabin: 'economy', fareClassId: null }],
+        expectedTotal: 60,
+      }),
+    ).rejects.toMatchObject({ code: 'FARE_UNAVAILABLE' })
+    expect(inventory.hold).not.toHaveBeenCalled()
+  })
+
+  it('refuses a fare class on a miles booking and a promo code', async () => {
+    const { service } = fixture()
+    await expect(service.createForUser('user', 'miles-key', { ...request, paymentType: 'miles', expectedTotal: 60 })).rejects.toMatchObject(
+      { code: 'INVALID_BOOKING_STATE', message: 'A miles booking has no fare class' },
+    )
+    await expect(
+      service.createForUser('user', 'miles-key', {
+        ...request,
+        paymentType: 'miles',
+        promoCode: 'SAVE10',
+        segments: [{ flightId: 'flight', cabin: 'economy', fareClassId: null }],
+        expectedTotal: 60,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_BOOKING_STATE' })
   })
 })
 
