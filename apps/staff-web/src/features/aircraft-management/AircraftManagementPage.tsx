@@ -299,6 +299,10 @@ export function AircraftManagementPage() {
       setActionError('The end date cannot be before the start date')
       return
     }
+    if (statusValue === 'grounded' && !statusReason.trim()) {
+      setActionError('A reason is required when grounding an aircraft')
+      return
+    }
 
     setActionError(null)
     setIsSubmitting(true)
@@ -912,12 +916,13 @@ export function AircraftManagementPage() {
                 ))}
               </NativeSelect>
             </Field>
-            <Field label="Reason" htmlFor="status-reason">
+            <Field label={statusValue === 'grounded' ? 'Reason' : 'Reason (optional)'} htmlFor="status-reason">
               <Input
                 id="status-reason"
                 placeholder="Scheduled inspection"
                 value={statusReason}
                 onChange={(event) => setStatusReason(event.target.value)}
+                required={statusValue === 'grounded'}
               />
             </Field>
             <div className="flex gap-3">

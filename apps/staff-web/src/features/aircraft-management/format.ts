@@ -52,12 +52,6 @@ export function formatDateTime(value: string | null | undefined): string {
   return date ? `${calendarDate.format(date)} ${clockTime.format(date)}` : '—'
 }
 
-/** The time of day only, for the turnaround cards. */
-export function formatTime(value: string | null | undefined): string {
-  const date = parse(value)
-  return date ? clockTime.format(date) : '—'
-}
-
 export function formatNumber(value: number): string {
   return wholeNumber.format(value)
 }
