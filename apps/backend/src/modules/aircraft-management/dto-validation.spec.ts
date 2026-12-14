@@ -126,6 +126,26 @@ describe('Feature 9 DTO validation', () => {
       expect(dto.reason).toBeUndefined()
     })
 
+    it.each([
+      ['missing', {}],
+      ['null', { reason: null }],
+    ])('reports only the required message when a grounded reason is %s', async (_, extra) => {
+      const dto = plainToInstance(CreateAircraftStatusDto, { status: 'grounded', start_date: '2026-11-10', ...extra })
+
+      const errors = await validate(dto)
+
+      expect(errors.find((e) => e.property === 'reason')?.constraints).toEqual({
+        isNotEmpty: 'reason is required when status is grounded',
+      })
+    })
+
+    it('accepts a null reason on in_service', async () => {
+      const dto = plainToInstance(CreateAircraftStatusDto, { status: 'in_service', reason: null, start_date: '2026-11-10' })
+
+      expect(await validate(dto)).toHaveLength(0)
+      expect(dto.reason).toBeUndefined()
+    })
+
     it('allows in_service status without a reason', async () => {
       const dto = plainToInstance(CreateAircraftStatusDto, {
         status: 'in_service',
