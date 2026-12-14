@@ -7,6 +7,7 @@ import { CARD } from '../lib-styles'
 import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import { BiPager } from './BiPager'
+import { ALL_ROWS_LIMIT, type ListMode } from '../hooks/usePager'
 import { filterQuery, useBiApi, type BiFilters } from '../api/bi'
 import { useBiLoad } from '../hooks/useBiLoad'
 import { formatCount, formatMoney } from '../lib-format'
@@ -32,7 +33,11 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
   }, [])
   const api = useBiApi()
   const [page, setPage] = useState(0)
-  const flights = useBiLoad(`flights|${filterQuery(filters)}|${page}`, () => api.getFlights(filters, page, PAGE_SIZE))
+  const [mode, setMode] = useState<ListMode>('pages')
+  const all = mode === 'all'
+  const flights = useBiLoad(`flights|${filterQuery(filters)}|${all ? 'all' : page}`, () =>
+    all ? api.getFlights(filters, 0, ALL_ROWS_LIMIT) : api.getFlights(filters, page, PAGE_SIZE),
+  )
   const [exportError, setExportError] = useState<string | null>(null)
 
   async function exportFlights() {
@@ -42,6 +47,11 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
     } catch (error) {
       setExportError(error instanceof Error ? error.message : 'Could not export flights. Please try again.')
     }
+  }
+
+  function changeMode(next: ListMode) {
+    setPage(0)
+    setMode(next)
   }
 
   // The panel is rebuilt when the filters change, so what is left from before is this list's earlier page. Keeping it up
@@ -62,7 +72,7 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent className="overflow-x-auto px-0 [&_table]:text-xs">
+      <CardContent className={cn('overflow-x-auto px-0 [&_table]:text-xs', all && 'max-h-[30rem] overflow-y-auto')}>
         {exportError && (
           <Alert variant="destructive">
             <AlertDescription>{exportError}</AlertDescription>
@@ -124,7 +134,19 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
             </TableBody>
           </Table>
         )}
-        {body && <BiPager page={page} pageSize={PAGE_SIZE} total={body.total} onPage={setPage} itemName="flights" busy={flights.loading} />}
+        {body && (
+          <BiPager
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={body.total}
+            onPage={setPage}
+            mode={mode}
+            onMode={changeMode}
+            itemName="flights"
+            busy={flights.loading}
+            allCap={ALL_ROWS_LIMIT}
+          />
+        )}
       </CardContent>
     </Card>
   )

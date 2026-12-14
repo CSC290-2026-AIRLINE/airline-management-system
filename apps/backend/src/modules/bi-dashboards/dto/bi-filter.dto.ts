@@ -55,8 +55,8 @@ export class BiFilterDto {
   departed_only?: 'true' | 'false'
 }
 
-/** Most rows one page of a drill-down list may hold. */
-export const BI_MAX_PAGE_SIZE = 100
+/** Most rows one request may return: a screen's pages are small, and its "Show all" mode asks for this many at most. */
+export const BI_MAX_PAGE_SIZE = 1000
 export const BI_DEFAULT_PAGE_SIZE = 25
 
 /** The filters plus one page of rows, for the drill-down lists. The CSV exports take the filters alone and return every row. */

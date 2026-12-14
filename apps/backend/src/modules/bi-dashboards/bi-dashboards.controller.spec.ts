@@ -179,7 +179,7 @@ describe('BI page query validation', () => {
       offset: 20,
     })
   })
-  it.each([{ limit: '0' }, { limit: '101' }, { limit: '2.5' }, { limit: 'many' }, { offset: '-1' }])('rejects %j', async (query) => {
+  it.each([{ limit: '0' }, { limit: '1001' }, { limit: '2.5' }, { limit: 'many' }, { offset: '-1' }])('rejects %j', async (query) => {
     await expect(pipe.transform(query, { type: 'query', metatype: BiPageQueryDto })).rejects.toBeDefined()
   })
   it('does not let the other endpoints take page fields', async () => {

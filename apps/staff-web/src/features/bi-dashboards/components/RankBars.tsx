@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { cn } from '@staff-web/lib/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@staff-web/components/ui/tooltip'
 import { BI_COLORS } from '../chart-colors'
 import { TOOLTIP } from '../lib-styles'
@@ -20,7 +21,7 @@ export interface RankRow {
 /**
  * A ranked list of horizontal bars. Rows marked `alert` are red and the rest navy. Hovering a row shows its figures.
  * `legend` is optional and sits under the title, like the chart legends. A long list is paged, `pageSize` rows at a
- * time, so a big fleet or route network does not stretch the page. Rank numbers keep counting across pages.
+ * time (or all of them in a scrolling box), so a big fleet or route network does not stretch the page. Rank numbers keep counting across pages.
  */
 export function RankBars({
   title,
@@ -46,7 +47,7 @@ export function RankBars({
   const max = Math.max(0, ...rows.map((r) => r.value ?? 0))
   return (
     <ChartFrame title={title} subtitle={subtitle} legend={legend}>
-      <ol className="m-0 grid list-none gap-3 p-0">
+      <ol className={cn('m-0 grid list-none gap-3 p-0', pager.mode === 'all' && 'max-h-[32rem] overflow-y-auto pr-2')}>
         {pager.rows.map((row, i) => (
           <Tooltip key={row.key}>
             <TooltipTrigger asChild>
@@ -82,7 +83,15 @@ export function RankBars({
           </Tooltip>
         ))}
       </ol>
-      <BiPager page={pager.page} pageSize={pageSize} total={pager.total} onPage={pager.setPage} itemName={itemName} />
+      <BiPager
+        page={pager.page}
+        pageSize={pageSize}
+        total={pager.total}
+        onPage={pager.setPage}
+        mode={pager.mode}
+        onMode={pager.setMode}
+        itemName={itemName}
+      />
     </ChartFrame>
   )
 }

@@ -7,6 +7,7 @@ import { CARD, EMPTY_TEXT } from '../lib-styles'
 import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import { BiPager } from './BiPager'
+import { ALL_ROWS_LIMIT, type ListMode } from '../hooks/usePager'
 import { filterQuery, useBiApi, type BiFilters } from '../api/bi'
 import { useBiLoad } from '../hooks/useBiLoad'
 import { formatCount } from '../lib-format'
@@ -28,7 +29,15 @@ export function BookingDrillPanel({
   const panelRef = useRef<HTMLDivElement>(null)
   const api = useBiApi()
   const [page, setPage] = useState(0)
-  const rows = useBiLoad(`bookings|${filterQuery(filters)}|${page}`, () => api.getBookingsByRoute(filters, page, PAGE_SIZE))
+  const [mode, setMode] = useState<ListMode>('pages')
+  const all = mode === 'all'
+  const rows = useBiLoad(`bookings|${filterQuery(filters)}|${all ? 'all' : page}`, () =>
+    all ? api.getBookingsByRoute(filters, 0, ALL_ROWS_LIMIT) : api.getBookingsByRoute(filters, page, PAGE_SIZE),
+  )
+  function changeMode(next: ListMode) {
+    setPage(0)
+    setMode(next)
+  }
   // Kept up while the next page loads, so the table does not collapse to a skeleton between pages.
   const body = rows.data ?? rows.previousData
   const [exportError, setExportError] = useState<string | null>(null)
@@ -59,7 +68,7 @@ export function BookingDrillPanel({
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent className="overflow-x-auto px-0 [&_table]:text-xs">
+      <CardContent className={cn('overflow-x-auto px-0 [&_table]:text-xs', all && 'max-h-[30rem] overflow-y-auto')}>
         {exportError && (
           <Alert variant="destructive">
             <AlertDescription>{exportError}</AlertDescription>
@@ -106,7 +115,19 @@ export function BookingDrillPanel({
             </TableBody>
           </Table>
         )}
-        {body && <BiPager page={page} pageSize={PAGE_SIZE} total={body.total} onPage={setPage} itemName="rows" busy={rows.loading} />}
+        {body && (
+          <BiPager
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={body.total}
+            onPage={setPage}
+            mode={mode}
+            onMode={changeMode}
+            itemName="rows"
+            busy={rows.loading}
+            allCap={ALL_ROWS_LIMIT}
+          />
+        )}
       </CardContent>
     </Card>
   )

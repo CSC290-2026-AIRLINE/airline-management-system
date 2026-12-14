@@ -498,44 +498,50 @@ export function AircraftUseView() {
               xLabel={groupLabel(filters.group)}
             />
             <ChartFrame title="Days out of service" subtitle={range}>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Aircraft</TableHead>
-                    <TableHead>Reason</TableHead>
-                    <TableHead className="hidden lg:table-cell">Dates</TableHead>
-                    <TableHead className="text-right">Days</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {downtimePager.rows.map((d, i) => {
-                    const a = tailOf(d.aircraft_id)
-                    return (
-                      <TableRow key={`${d.aircraft_id}-${d.start_date}-${i}`}>
-                        <TableCell className="whitespace-normal">
-                          {a?.tail_number ?? '—'} <small className="text-xs text-muted-foreground">{a?.type_code ?? ''}</small>
-                        </TableCell>
-                        {/* Below laptop width the dates go under the reason, so the table fits a phone without scrolling. */}
-                        <TableCell className="whitespace-normal">
-                          {maintenanceReason(d.reason, d.status)}
-                          <span className="block text-xs text-muted-foreground lg:hidden">{formatDateRange(d.start_date, d.end_date)}</span>
-                        </TableCell>
-                        <TableCell className="hidden whitespace-nowrap lg:table-cell">
-                          {formatDateRange(d.start_date, d.end_date)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {formatCount(daysInRange(d.start_date, d.end_date, filters.from, filters.to))}
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
+              <div className={downtimePager.mode === 'all' ? 'max-h-96 overflow-y-auto' : undefined}>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Aircraft</TableHead>
+                      <TableHead>Reason</TableHead>
+                      <TableHead className="hidden lg:table-cell">Dates</TableHead>
+                      <TableHead className="text-right">Days</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {downtimePager.rows.map((d, i) => {
+                      const a = tailOf(d.aircraft_id)
+                      return (
+                        <TableRow key={`${d.aircraft_id}-${d.start_date}-${i}`}>
+                          <TableCell className="whitespace-normal">
+                            {a?.tail_number ?? '—'} <small className="text-xs text-muted-foreground">{a?.type_code ?? ''}</small>
+                          </TableCell>
+                          {/* Below laptop width the dates go under the reason, so the table fits a phone without scrolling. */}
+                          <TableCell className="whitespace-normal">
+                            {maintenanceReason(d.reason, d.status)}
+                            <span className="block text-xs text-muted-foreground lg:hidden">
+                              {formatDateRange(d.start_date, d.end_date)}
+                            </span>
+                          </TableCell>
+                          <TableCell className="hidden whitespace-nowrap lg:table-cell">
+                            {formatDateRange(d.start_date, d.end_date)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {formatCount(daysInRange(d.start_date, d.end_date, filters.from, filters.to))}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
               <BiPager
                 page={downtimePager.page}
                 pageSize={DOWNTIME_PAGE_SIZE}
                 total={downtimePager.total}
                 onPage={downtimePager.setPage}
+                mode={downtimePager.mode}
+                onMode={downtimePager.setMode}
                 itemName="periods"
               />
             </ChartFrame>
