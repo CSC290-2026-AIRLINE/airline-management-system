@@ -59,7 +59,7 @@ export class StaffController {
     return this.svc.list(admin)
   }
 
-  /** The menu this person gets — the Role access "Preview as user" dialog. `STAFF_NOT_FOUND` (404) for an unknown id. */
+  /** The menu this person gets. Role access previews a role from its own grants instead. `STAFF_NOT_FOUND` (404) for an unknown id. */
   @Get(':id/screens')
   screensFor(@Param('id', new ParseUUIDPipe({ exceptionFactory: staffNotFound })) id: string): Promise<StaffScreensDto> {
     return this.screens.screensForStaff(id)

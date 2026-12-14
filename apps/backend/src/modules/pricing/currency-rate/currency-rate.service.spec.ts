@@ -4,6 +4,7 @@ import { validate } from 'class-validator'
 import type { DbService } from '@backend/db/db.service'
 import type { PricingAudit } from '../pricing.audit'
 import { mockAudit, runTransactionsOn } from '../pricing.testing'
+import type { SettingService } from '../setting/setting.service'
 import { ParseCurrencyCodePipe } from './currency-code.pipe'
 import { CurrencyRateService } from './currency-rate.service'
 import { CreateCurrencyRateDto } from './dto/create-currency-rate.dto'
@@ -45,6 +46,8 @@ describe('ParseCurrencyCodePipe', () => {
 describe('CurrencyRateService', () => {
   let service: CurrencyRateService
   const audit = mockAudit()
+  // The seed's base currency: every stored amount is in THB.
+  const settings = { getBaseCurrency: jest.fn() }
   const db = {
     currency_rate: { findMany: jest.fn(), findUnique: jest.fn(), upsert: jest.fn() },
     staff: { findFirst: jest.fn() },
@@ -55,7 +58,8 @@ describe('CurrencyRateService', () => {
     audit.write.mockResolvedValue(undefined)
     runTransactionsOn(db)
     db.staff.findFirst.mockResolvedValue({ id: STAFF_ID })
-    service = new CurrencyRateService(db as unknown as DbService, audit as unknown as PricingAudit)
+    settings.getBaseCurrency.mockResolvedValue('THB')
+    service = new CurrencyRateService(db as unknown as DbService, audit as unknown as PricingAudit, settings as unknown as SettingService)
   })
 
   it('lists the rate table by code', async () => {
@@ -100,8 +104,14 @@ describe('CurrencyRateService', () => {
       expect(db.currency_rate.upsert).not.toHaveBeenCalled()
     })
 
+    it('lets staff set the USD rate, since USD is not the base currency', async () => {
+      db.currency_rate.upsert.mockResolvedValue({ currency_code: 'USD', rate_per_base: 0.03, updated_by: STAFF_ID })
+
+      await expect(service.upsert('USD', { rate_per_base: 0.03 }, USER_ID)).resolves.toMatchObject({ currency_code: 'USD' })
+    })
+
     it('refuses the base currency', async () => {
-      const error = await service.upsert('USD', { rate_per_base: 1 }, USER_ID).catch((e: unknown) => e)
+      const error = await service.upsert('THB', { rate_per_base: 1 }, USER_ID).catch((e: unknown) => e)
 
       expect(error).toBeInstanceOf(BadRequestException)
       expect((error as BadRequestException).getResponse()).toMatchObject({ error: { code: 'CURRENCY_IS_BASE' } })
@@ -110,7 +120,7 @@ describe('CurrencyRateService', () => {
   })
 
   describe('convert', () => {
-    it('converts with the stored rate (100 USD at 0.92 = 92.00 EUR)', async () => {
+    it('converts with the stored rate (100 THB at 0.92 = 92.00 EUR)', async () => {
       db.currency_rate.findUnique.mockResolvedValue(eur)
 
       await expect(service.convert(100, 'EUR')).resolves.toBe(92)
@@ -131,8 +141,14 @@ describe('CurrencyRateService', () => {
     })
 
     it('returns the amount unchanged for the base currency without a lookup', async () => {
-      await expect(service.convert(3500, 'USD')).resolves.toBe(3500)
+      await expect(service.convert(3500, 'THB')).resolves.toBe(3500)
       expect(db.currency_rate.findUnique).not.toHaveBeenCalled()
+    })
+
+    it('converts THB to USD with the stored USD rate', async () => {
+      db.currency_rate.findUnique.mockResolvedValue({ currency_code: 'USD', rate_per_base: 0.028571 })
+
+      await expect(service.convert(3500, 'USD')).resolves.toBe(100)
     })
 
     it('throws not found for a currency with no rate', async () => {

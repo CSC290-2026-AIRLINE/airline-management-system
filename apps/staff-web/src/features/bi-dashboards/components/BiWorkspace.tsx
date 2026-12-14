@@ -62,7 +62,7 @@ export function BiWorkspace({ view, views, children }: BiWorkspaceProps) {
   )
 
   return (
-    <div className={cn(WORKSPACE, '@container')}>
+    <div className={cn(WORKSPACE, '@container')} data-bi-report>
       <BiTabsContext.Provider value={tabs}>{children}</BiTabsContext.Provider>
     </div>
   )

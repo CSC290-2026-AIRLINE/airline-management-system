@@ -1,10 +1,11 @@
-node_modules
+# `**/` makes a pattern match at every depth, not only in the top folder.
+**/node_modules
 .git
 .gitignore
-dist
-coverage
-*.log
-.DS_Store
-.env*
-!.env.example
+**/dist
+**/coverage
+**/*.log
+**/.DS_Store
+**/.env*
+!**/.env.example
 .claude/settings.json

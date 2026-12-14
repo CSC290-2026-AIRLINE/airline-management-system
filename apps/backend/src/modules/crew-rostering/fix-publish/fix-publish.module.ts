@@ -4,6 +4,7 @@ import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
 import { AssignCrewModule } from '@backend/modules/crew-rostering/assign-crew/assign-crew.module'
 import { BuildPairingModule } from '@backend/modules/crew-rostering/build-pairing/build-pairing.module'
+import { CrewNotifyModule } from '@backend/modules/crew-rostering/crew-notify/crew-notify.module'
 import { F08_SCREENS } from '@backend/modules/crew-rostering/crew-rostering.screens'
 import { FixPublishController } from './fix-publish.controller'
 import { FixPublishService } from './fix-publish.service'
@@ -23,7 +24,8 @@ import { FixPublishService } from './fix-publish.service'
  */
 @Module({
   // BuildPairingModule: a flight Feature 2 cancelled comes off its pairing before the check (see the controller's `check`).
-  imports: [AssignCrewModule, BuildPairingModule, AdminConsoleModule, AuditModule],
+  // CrewNotifyModule: crew of a published roster are emailed about it and its later changes, through Feature 13.
+  imports: [AssignCrewModule, BuildPairingModule, AdminConsoleModule, AuditModule, CrewNotifyModule],
   controllers: [FixPublishController],
   providers: [FixPublishService],
   exports: [FixPublishService],

@@ -32,6 +32,7 @@ import {
   UpdateAircraftMaintenanceDto,
 } from './dto/aircraft.dto'
 import { StaffGuard } from './staff.guard'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 /**
  * Every route needs a staff account, except the seat map and the capacity: Features 3b, 6, 10 and 17 read those
@@ -52,6 +53,7 @@ export class AircraftController {
     return this.aircraftService.findAll(query)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Post()
   async create(@Body() dto: CreateAircraftDto, @CurrentUser() user: AuthenticatedUser) {
@@ -65,18 +67,21 @@ export class AircraftController {
     return this.aircraftService.getAvailableAircraft(query)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Get('status-changes')
   getStatusChanges(@Query() query: StatusChangesQueryDto) {
     return this.aircraftService.getStatusChanges(query)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftService.findOne(id)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Put(':id')
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateAircraftDto, @CurrentUser() user: AuthenticatedUser) {
@@ -84,12 +89,14 @@ export class AircraftController {
     return this.aircraftService.update(id, dto, staffId)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Get(':id/status')
   getStatus(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftService.getStatus(id)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Post(':id/status')
   async createStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateAircraftStatusDto, @CurrentUser() user: AuthenticatedUser) {
@@ -97,6 +104,7 @@ export class AircraftController {
     return this.aircraftService.createStatus(id, dto, staffId)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @HttpCode(204)
   @Delete(':id/status/:periodId')
@@ -109,6 +117,7 @@ export class AircraftController {
     return this.aircraftService.removeStatus(id, periodId, staffId)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Get(':id/status/history')
   getStatusHistory(@Param('id', ParseUUIDPipe) id: string) {
@@ -125,18 +134,21 @@ export class AircraftController {
     return this.aircraftService.getCapacity(id)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Get(':id/availability')
   getAvailability(@Param('id', ParseUUIDPipe) id: string, @Query() query: AvailabilityQueryDto) {
     return this.aircraftService.getAvailability(id, query)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Get(':id/maintenance')
   getMaintenanceList(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftService.getMaintenanceList(id)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Post(':id/maintenance')
   async createMaintenance(
@@ -148,6 +160,7 @@ export class AircraftController {
     return this.aircraftService.createMaintenance(id, dto, staffId)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Post(':id/maintenance/:maintenanceId/decision')
   @HttpCode(200)
@@ -161,6 +174,7 @@ export class AircraftController {
     return this.aircraftService.decideMaintenance(id, maintenanceId, dto.decision, staffId)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Put(':id/maintenance/:maintenanceId')
   async updateMaintenance(
@@ -173,12 +187,14 @@ export class AircraftController {
     return this.aircraftService.updateMaintenance(id, maintenanceId, dto, staffId)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Get(':id/operating-days')
   getOperatingDays(@Param('id', ParseUUIDPipe) id: string) {
     return this.aircraftService.getOperatingDays(id)
   }
 
+  @RequireScreen('f09.fleet_aircraft')
   @UseGuards(StaffGuard)
   @Put(':id/operating-days')
   async setOperatingDays(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SetOperatingDaysDto, @CurrentUser() user: AuthenticatedUser) {

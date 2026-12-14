@@ -11,6 +11,9 @@ import { BlankToNull, IsCalendarDate, LowerEach, Trim, TrimUpper } from '@backen
 
 const ROLE_MESSAGE = `role must be one of ${CREW_ROLES.join(', ')}`
 
+/** `+66 81 234 5678`, `081-234-5678`, `(02) 123 4567`: 6 to 20 characters with at least 6 digits, starting with a digit, a + or a bracket. */
+const PHONE_PATTERN = /^(?=(?:\D*\d){6})\+?[0-9(][0-9 ()-]{5,19}$/
+
 /** `all` (the filter's "All" option) and blank both mean no filter. */
 const AllToUndefined = (): PropertyDecorator =>
   Transform(({ value }) => (typeof value !== 'string' || value.trim() === '' || value === 'all' ? undefined : value.trim()))
@@ -83,15 +86,19 @@ export class CrewProfileDto implements CrewProfileInput {
   @IsCalendarDate()
   dateOfBirth: string | null = null
 
-  @BlankToNull()
-  @IsOptional()
+  /** Required: Feature 13 emails crew their roster and its changes here, so a profile without one would miss them. */
+  @Trim()
+  @IsString({ message: 'email is required' })
+  @IsNotEmpty({ message: 'email is required' })
   @IsEmail({}, { message: 'email must be a valid address' })
-  email: string | null = null
+  email!: string
 
-  @BlankToNull()
-  @IsOptional()
-  @IsString({ message: 'phone must be a string' })
-  phone: string | null = null
+  /** Required, so Ops can reach the crew member directly. Digits with an optional leading +, spaces, dashes or brackets. */
+  @Trim()
+  @IsString({ message: 'phone is required' })
+  @IsNotEmpty({ message: 'phone is required' })
+  @Matches(PHONE_PATTERN, { message: 'phone must be a phone number' })
+  phone!: string
 
   /** Create only, pilots only: the expiry of the type rating for the fleet, added with the profile. */
   @BlankToNull()

@@ -6,14 +6,12 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@staff-web/components/ui/dialog'
 import { Input } from '@staff-web/components/ui/input'
 import { Label } from '@staff-web/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@staff-web/components/ui/select'
 import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { TooltipProvider } from '@staff-web/components/ui/tooltip'
 import { cn } from '@staff-web/lib/utils'
 import { useListScreens } from '../api/screens'
 import { useRoleApi, type CreateRoleBody } from '../api/roles'
 import { errorText } from '../api/fetch'
-import { useStaffApi } from '../api/staff'
 import { useRoleAccess } from '../hooks/useRoleAccess'
 import { buildGroups, filterGroups } from '../screen-groups'
 import { AdminErrorCard } from '../components/AdminErrorCard'
@@ -23,7 +21,7 @@ import { NoAccessScreen } from '../components/NoAccessScreen'
 import { RoleList } from '../components/RoleList'
 import { ScreenMatrix } from '../components/ScreenMatrix'
 import { SidebarPreview } from '../components/SidebarPreview'
-import type { RoleSummary, ScreenKind, StaffRow, StaffScreensResponse } from '../types'
+import type { RoleSummary, ScreenKind } from '../types'
 
 /* Helpers --------------------------------------------------------------- */
 
@@ -70,7 +68,6 @@ interface Notice {
 export function RoleAccessPage() {
   const listScreens = useListScreens()
   const roleApi = useRoleApi()
-  const staffApi = useStaffApi()
 
   /* Role selection. The first role is picked once the roles load — see the render-time adjustment below. */
   const [roleId, setRoleId] = useState<string | null>(null)
@@ -95,26 +92,16 @@ export function RoleAccessPage() {
     noticeRef.current?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' })
   }, [notice])
 
-  /* "Preview as user" dialog — the staff list is fetched when it opens, not with the page. */
+  /* "Preview role" dialog. */
   const [previewOpen, setPreviewOpen] = useState(false)
-  const [previewStaff, setPreviewStaff] = useState<StaffRow[]>([])
-  const [previewLoading, setPreviewLoading] = useState(false)
-  const [previewError, setPreviewError] = useState<string | null>(null)
-  const [previewStaffId, setPreviewStaffId] = useState<string | null>(null)
-  /** The chosen person's menu, from `GET /api/admin/staff/:id/screens`. `id` says whose answer it is. */
-  const [previewMenu, setPreviewMenu] = useState<{
-    id: string | null
-    loading: boolean
-    data: StaffScreensResponse | null
-    error: string | null
-  }>({ id: null, loading: false, data: null, error: null })
 
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [panel, setPanel] = useState<Panel>({ kind: 'idle' })
 
   const registry = useRoleAccess(roleId, listScreens, roleApi.list, roleApi.screens)
-  const groups = useMemo(() => buildGroups(registry.screens), [registry.screens])
+  /* The matrix mirrors the sidebar: its groups are the menu's groups and its rows are its pages. */
+  const groups = useMemo(() => buildGroups(registry.screens.flatMap((g) => g.screens)), [registry.screens])
   const visibleGroups = useMemo(() => filterGroups(groups, search), [groups, search])
   /** The role list is A–Z by name; the API answers with the admin roles first. */
   const roles = useMemo(() => [...registry.roles].sort((a, b) => a.name.localeCompare(b.name)), [registry.roles])
@@ -179,64 +166,17 @@ export function RoleAccessPage() {
     setReasonMissing(false)
   }
 
-  /* Open the "Preview as user" dialog and fetch the staff list for it. The list is loaded here rather than with the
-     page: most admins never open it, and `GET /api/admin/staff` is admin-only and not cheap. */
-  async function openPreview() {
-    setPreviewOpen(true)
-    setPreviewLoading(true)
-    setPreviewError(null)
-    try {
-      const list = await staffApi.list()
-      setPreviewStaff(list.staff)
-      const first = list.staff.find((s) => s.role.id === roleId)
-      setPreviewStaffId((id) => (id && list.staff.some((s) => s.id === id && s.role.id === roleId) ? id : (first?.id ?? null)))
-    } catch (e: unknown) {
-      setPreviewError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setPreviewLoading(false)
-    }
-  }
-
-  /* What a staff member with this role can actually open, mirroring the policy `GET /api/me/screens` applies on the
-     server: core screens for everyone, admin screens for an `is_admin` role, assignable screens only with a grant.
-     Saved grants only — the dialog says unsaved changes are not included. This is the fallback for the role itself;
-     the chosen person's real menu (below) wins when there is one. */
+  /* What this role can open, by the rule `GET /api/me/screens` applies on the server: an active screen only; core
+     screens for everyone, admin screens for an `is_admin` role, assignable screens only with a grant. It reads the ticks
+     on the page, saved or not, so the preview shows the menu the role would get once the changes are saved. */
   const roleScreens = useMemo(() => {
     const role = currentRole
     if (!role) return []
+    const granted = pending ?? registry.granted
     return registry.screens.flatMap((g) =>
-      g.screens.filter((s) => (s.kind === 'core' || role.is_admin ? true : s.kind === 'admin' ? false : registry.granted.has(s.id))),
+      g.screens.filter((s) => s.is_active && (s.kind === 'core' || role.is_admin ? true : s.kind === 'admin' ? false : granted.has(s.id))),
     )
-  }, [currentRole, registry.granted, registry.screens])
-
-  /* The chosen person's own menu, worked out on the server (`GET /api/admin/staff/:id/screens`) with the same rules
-     as their own `GET /api/me/screens`. A new person resets the answer while rendering; the effect fetches it. */
-  const previewWanted = previewOpen ? previewStaffId : null
-  if (previewWanted !== previewMenu.id) {
-    setPreviewMenu({ id: previewWanted, loading: !!previewWanted, data: null, error: null })
-  }
-  useEffect(() => {
-    if (!previewWanted) return
-    let cancelled = false
-    staffApi
-      .screens(previewWanted)
-      .then((data) => {
-        if (!cancelled) setPreviewMenu({ id: previewWanted, loading: false, data, error: null })
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setPreviewMenu({ id: previewWanted, loading: false, data: null, error: errorText(e) })
-      })
-    return () => {
-      cancelled = true
-    }
-    // `staffApi` closes over `fetchWithAuth`, recreated every render; see `useStaffApi`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewWanted])
-
-  /** The person's own menu when the server answered, the role's screens otherwise. */
-  const previewSees = previewMenu.data?.screens ?? roleScreens
-  /** A switched-off account cannot sign in, so it opens nothing — the server says so in `active`. */
-  const previewDisabled = previewMenu.data !== null && !previewMenu.data.active
+  }, [currentRole, pending, registry.granted, registry.screens])
 
   /* Save — the whole grant set goes to the server; there is no per-screen PATCH. */
   async function save() {
@@ -343,11 +283,6 @@ export function RoleAccessPage() {
     return <AdminErrorCard page="Role access" error={registry.error} status={registry.status} onRetry={registry.reload} />
   }
 
-  const previewCandidates = previewStaff.filter((s) => s.role.id === currentRole?.id)
-  const previewPerson = previewCandidates.find((s) => s.id === previewStaffId) ?? null
-  /** Whose menu is on show — the chosen person, or the role when nobody is chosen. */
-  const previewName = previewPerson ? `${previewPerson.first_name} ${previewPerson.last_name}` : (currentRole?.name ?? 'This role')
-
   return (
     <TooltipProvider delayDuration={200}>
       {/* Banner ------------------------------------------------------- */}
@@ -405,9 +340,9 @@ export function RoleAccessPage() {
             Create roles and choose which screens each role can open. Screen access only: what a screen allows is set by its own feature.
           </CardDescription>
           <CardAction>
-            <Button type="button" variant="outline" onClick={() => void openPreview()}>
+            <Button type="button" variant="outline" onClick={() => setPreviewOpen(true)}>
               <Eye aria-hidden="true" />
-              <span className="max-phone:hidden">Preview as user</span>
+              <span className="max-phone:hidden">Preview role</span>
               <span className="hidden max-phone:inline">Preview</span>
             </Button>
           </CardAction>
@@ -437,7 +372,7 @@ export function RoleAccessPage() {
             {/* Screens -------------------------------------------------- */}
             <div className="flex min-w-0 flex-1 flex-col gap-3">
               <div>
-                <h3 className="m-0 text-xl font-bold text-foreground">Screens for {currentRole?.name ?? '—'}</h3>
+                <h3 className="m-0 text-xl font-bold text-foreground">Pages for {currentRole?.name ?? '—'}</h3>
                 <p className="mt-1 mb-0 text-sm text-muted-foreground tabular-nums" aria-live="polite">
                   {currentRole?.staff_count ?? 0} staff who can sign in have this role
                   {changeCount > 0 && (
@@ -586,11 +521,11 @@ export function RoleAccessPage() {
       {/* Delete role ------------------------------------------------- */}
       {deleteTarget && <DeleteRoleDialog role={deleteTarget} roles={roles} onCancel={() => setDeleteTarget(null)} onSubmit={deleteRole} />}
 
-      {/* Preview as user --------------------------------------------- */}
+      {/* Preview role ------------------------------------------------- */}
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent showCloseButton={false} className="flex w-130 flex-col gap-3.5 border-0 bg-background p-6 font-sans text-foreground">
           <header className="flex items-center gap-2">
-            <DialogTitle className="flex-1 text-xl font-bold text-foreground">Preview as user</DialogTitle>
+            <DialogTitle className="flex-1 text-xl font-bold text-foreground">Preview role</DialogTitle>
             <Button
               type="button"
               variant="ghost"
@@ -603,54 +538,13 @@ export function RoleAccessPage() {
             </Button>
           </header>
           <DialogDescription className="text-sm text-muted-foreground">
-            See exactly the menu a staff member gets. It follows their role.
+            The menu everyone with this role gets, including the changes you haven’t saved yet.
           </DialogDescription>
 
-          <div className="flex flex-col gap-1.5">
-            <Label className="text-xs text-foreground" htmlFor="preview-staff">
-              Staff member
-            </Label>
-            {previewError ? (
-              <p className="text-sm text-danger">Could not load the staff list — {previewError}</p>
-            ) : previewLoading ? (
-              <p className="text-sm text-muted-foreground">Loading staff…</p>
-            ) : previewCandidates.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nobody has the {currentRole?.name} role yet.</p>
-            ) : (
-              <Select value={previewStaffId ?? undefined} onValueChange={setPreviewStaffId}>
-                <SelectTrigger
-                  id="preview-staff"
-                  className="h-auto w-full border-input bg-background px-3.5 py-3 text-sm font-medium text-foreground"
-                >
-                  <SelectValue placeholder="Choose a staff member" />
-                </SelectTrigger>
-                <SelectContent position="popper" className="font-sans">
-                  {previewCandidates.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>
-                      {s.first_name} {s.last_name} · {s.role.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-
           <p className="text-xs font-semibold text-muted-foreground uppercase">
-            {previewDisabled ? `${previewName} is switched off` : `${previewName} sees`}
+            {currentRole?.name ?? 'This role'} {dirty ? 'would see' : 'sees'}
           </p>
-          {previewMenu.error ? (
-            <p className="text-sm text-danger">Could not load that person’s menu — {previewMenu.error}</p>
-          ) : previewMenu.loading ? (
-            <p className="text-sm text-muted-foreground">Working out their menu…</p>
-          ) : previewDisabled ? (
-            <>
-              <p className="text-sm text-foreground">This account is switched off — it cannot sign in, so it opens nothing.</p>
-              <SidebarPreview screens={[]} roleName={currentRole?.name ?? 'This role'} />
-            </>
-          ) : (
-            <SidebarPreview screens={previewSees} roleName={currentRole?.name ?? 'This role'} />
-          )}
-          <p className="text-xs text-muted-foreground">Unsaved changes on this page aren’t included until you save.</p>
+          <SidebarPreview screens={roleScreens} roleName={currentRole?.name ?? 'This role'} />
           <div className="flex justify-end">
             <Button type="button" className="h-auto bg-primary py-3 text-sm text-white" onClick={() => setPreviewOpen(false)}>
               Done

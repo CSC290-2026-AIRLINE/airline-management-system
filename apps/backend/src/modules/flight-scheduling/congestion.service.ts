@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { parseIata } from './dto/airport.dto'
 import { localToUtc } from './local-time'
@@ -81,7 +81,7 @@ export class CongestionService {
     const reason = text('disruption_reason_code')
     if (!reason) errors.push('disruption_reason_code is required')
     if (errors.length === 0 && to <= from) errors.push('the window must end after it starts')
-    if (errors.length) throw new BadRequestException(errors)
+    if (errors.length) throw new UnprocessableEntityException(errors)
 
     const airport = await this.db.airport.findUnique({ where: { iata_code: iata }, select: { timezone: true } })
     if (!airport) throw new BadRequestException('airport does not exist')

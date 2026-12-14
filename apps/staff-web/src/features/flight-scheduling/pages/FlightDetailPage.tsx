@@ -5,6 +5,7 @@ import { SegmentedControl } from '../components/SegmentedControl'
 import { Callout } from '../components/Callout'
 import { DateField } from '../components/DateField'
 import { FormField } from '../components/FormField'
+import { TIME_RE, TimeField } from '../components/TimeField'
 import { PageHeader } from '../components/PageHeader'
 import { SelectField } from '../components/SelectField'
 import { StaffShell } from '../components/StaffShell'
@@ -15,6 +16,10 @@ import { TableWrap } from '../components/TableWrap'
 import { STATUS_LABEL } from '../approval-labels'
 import { availabilityChecks } from '../availability'
 import { CONNECTED } from '../connected'
+import { flightActions } from '../flight-actions'
+import { aircraftGateReasons } from '../aircraft-requests'
+import { RequestAircraft } from '../components/RequestAircraft'
+import { useRequestLookup } from '../hooks/useRequestLookup'
 import { usePartners } from '../hooks/usePartners'
 import { capitalize, formatDateTime, localParts, localToIso, WEEKDAYS } from '../format'
 import { useAircraft } from '../hooks/useAircraft'
@@ -51,6 +56,8 @@ function eventText(e: FlightEventRow) {
     .filter(Boolean)
     .join(' · ')
 }
+
+type GateError = { error?: { details?: { violations?: { kind?: string; detail: string }[] } } }
 
 export function FlightDetailPage({ flightId }: { flightId: string }) {
   const { reasons } = useDisruptionReasons()
@@ -91,8 +98,15 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
   const [partner, setPartner] = useState('')
   const [note, setNote] = useState('')
   const [aircraft, setAircraft] = useState('')
+  const [requestReasons, setRequestReasons] = useState<string[]>([]) // aircraft gates the last change failed
+  const openRequests = useRequestLookup(
+    fetchWithAuth,
+    flight.data && requestReasons.length > 0
+      ? [`${new URLSearchParams({ flight_number: flight.data.flight_number, service_date: flight.data.service_date.slice(0, 10) })}`]
+      : null,
+  )
   const [proposed, setProposed] = useState('') // YYYY-MM-DDTHH:mm, local at the origin; either part can still be empty
-  const proposedComplete = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(proposed)
+  const proposedComplete = /^\d{4}-\d{2}-\d{2}T/.test(proposed) && TIME_RE.test(proposed.slice(11))
   const [checks, setChecks] = useState<RescheduleCheck[] | null>(null)
   const [slot, setSlot] = useState<{ dep_at: string; arr_at: string } | null>(null)
   const [approval, setApproval] = useState<ApprovalRow | null>(null)
@@ -106,6 +120,15 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...(note.trim() && { note: note.trim() }), ...body }),
       })
+      if (path === 'aircraft') {
+        const failed = res.ok
+          ? null
+          : ((await res
+              .clone()
+              .json()
+              .catch(() => null)) as GateError | null)
+        setRequestReasons(aircraftGateReasons(failed?.error?.details?.violations))
+      }
       setWarn(!res.ok)
       say(res.ok ? success : await errorMessage(res))
       if (res.ok) {
@@ -252,7 +275,8 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
     const f = flight.data
     // A hold needs a flight that has left and not yet arrived (the server judges this on its clock), or one that is already holding.
     const clockNow = new Date().getTime()
-    const inAir = f.status === 'holding' || (clockNow >= Date.parse(f.dep_at) && clockNow < Date.parse(f.arr_at))
+    const can = flightActions(f.status, f.dep_at, f.arr_at, clockNow)
+    const inAir = f.status === 'holding' || can.hold
     const destZone = f.route.destination?.timezone ?? 'UTC'
     const origin = f.route.origin?.iata_code ?? '—'
     const destination = f.effective_destination
@@ -457,6 +481,12 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                 </Callout>
               ) : (
                 <>
+                  {!can.change && (
+                    <Callout tone="warn">
+                      <b>This flight {can.reason}.</b> It can no longer be delayed, cancelled, rescheduled{!can.divert && ', diverted'} or
+                      given another aircraft.
+                    </Callout>
+                  )}
                   <div className="fs-two">
                     {CONNECTED.aircraft && (
                       <Card>
@@ -472,11 +502,21 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                         <Button
                           type="button"
                           className="fs-mt"
-                          disabled={busy || !aircraft}
+                          disabled={busy || !can.change || !aircraft}
                           onClick={() => void send('aircraft', 'PUT', { aircraft_id: aircraft }, 'Aircraft changed.')}
                         >
                           Change aircraft
                         </Button>
+                        {CONNECTED.aircraftRequests && requestReasons.length > 0 && (
+                          <RequestAircraft
+                            title={flight.data.flight_number}
+                            flightNumber={flight.data.flight_number}
+                            serviceDate={flight.data.service_date}
+                            body={{ flight_id: flightId }}
+                            reasons={requestReasons}
+                            requests={openRequests}
+                          />
+                        )}
                       </Card>
                     )}
 
@@ -563,7 +603,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                         <Button
                           variant="destructive"
                           type="button"
-                          disabled={busy || !reason || !divertTo}
+                          disabled={busy || !can.divert || !reason || !divertTo}
                           onClick={() => void record('divert', { airport_code: divertTo }, `Flight diverted to ${divertTo}.`)}
                         >
                           Divert this flight
@@ -576,7 +616,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                         ) : (
                           <Button
                             type="button"
-                            disabled={busy || !reason || !(Number.isInteger(Number(holdMinutes)) && Number(holdMinutes) > 0)}
+                            disabled={busy || !can.hold || !reason || !(Number.isInteger(Number(holdMinutes)) && Number(holdMinutes) > 0)}
                             onClick={() =>
                               void record('hold', { hold_minutes: Number(holdMinutes) }, `Holding for ${holdMinutes} min recorded.`)
                             }
@@ -587,7 +627,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                       ) : mode === 'delay' ? (
                         <Button
                           type="button"
-                          disabled={busy || !reason || !(Number.isInteger(Number(minutes)) && Number(minutes) > 0)}
+                          disabled={busy || !can.change || !reason || !(Number.isInteger(Number(minutes)) && Number(minutes) > 0)}
                           onClick={() => void record('delay', { delay_minutes: Number(minutes) }, `Delay of ${minutes} min recorded.`)}
                         >
                           Record delay
@@ -596,7 +636,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                         <Button
                           variant="destructive"
                           type="button"
-                          disabled={busy || !reason || (resolution === 'rebook_partner' && !partner)}
+                          disabled={busy || !can.change || !reason || (resolution === 'rebook_partner' && !partner)}
                           onClick={() => setConfirmingCancel(true)}
                         >
                           Cancel this flight
@@ -607,7 +647,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                           <Button
                             variant="destructive"
                             type="button"
-                            disabled={busy}
+                            disabled={busy || !can.change}
                             onClick={() => {
                               setConfirmingCancel(false)
                               void record(
@@ -636,9 +676,8 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                           value={proposed.slice(0, 10)}
                           onChange={(date) => setProposedParts(date, proposed.slice(11, 16))}
                         />
-                        <FormField
+                        <TimeField
                           label="Proposed departure time"
-                          type="time"
                           value={proposed.slice(11, 16)}
                           onChange={(e) => setProposedParts(proposed.slice(0, 10), e.target.value)}
                         />
@@ -652,7 +691,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                           size="lg"
                           type="button"
                           className="fs-align-end"
-                          disabled={!proposedComplete}
+                          disabled={!can.change || !proposedComplete}
                           onClick={() => void check()}
                         >
                           Check availability
@@ -671,7 +710,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                             <div className="fs-form-actions">
                               <Button
                                 type="button"
-                                disabled={busy || checks.some((c) => c.label !== 'Passed')}
+                                disabled={busy || !can.change || checks.some((c) => c.label !== 'Passed')}
                                 onClick={() => void request(f)}
                               >
                                 Request approval for {proposed.slice(11, 16)}
@@ -680,7 +719,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                           )}
                           {approval?.status === 'approved' && (
                             <div className="fs-form-actions">
-                              <Button type="button" disabled={busy} onClick={() => void reschedule()}>
+                              <Button type="button" disabled={busy || !can.change} onClick={() => void reschedule()}>
                                 Reschedule to {proposed.slice(11, 16)}
                               </Button>
                               <span className="fs-sub">Approved by {approval.approver_airport}.</span>

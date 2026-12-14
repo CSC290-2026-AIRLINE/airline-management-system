@@ -10,8 +10,9 @@ import { cn } from '@staff-web/lib/utils'
 import { useComplaintsApi, errorMessage } from './api'
 import { ToneBadge, type Tone } from './ComplaintBadges'
 import { PageFrame } from './components/PageFrame'
+import { Pager } from './components/Pager'
 import { StatCard } from './components/StatCard'
-import type { DeliveryLogRowView, StaffDeliveryLogResponse } from './types'
+import type { DeliveryLogFilters, DeliveryLogRowView, StaffDeliveryLogResponse } from './types'
 
 /* 09 / Staff / Delivery log (Figma 4032:16523). Shown until the database answers, and kept if it fails. */
 const EMPTY_DELIVERY_LOG: StaffDeliveryLogResponse = {
@@ -20,13 +21,29 @@ const EMPTY_DELIVERY_LOG: StaffDeliveryLogResponse = {
     messagesSent: 0,
     failedRetrying: 0,
   },
+  eventTypes: [],
+  total: 0,
+  page: 1,
+  pageSize: 25,
   rows: [],
 }
 
 const ALL_EVENTS = 'All event types'
 const ALL_CHANNELS = 'All channels'
 const ALL_STATUSES = 'All statuses'
-const PAGE_SIZE = 15
+const CHANNEL_OPTIONS = [
+  { value: 'email', label: 'Email' },
+  { value: 'sms', label: 'SMS' },
+  { value: 'push', label: 'Push' },
+] as const
+const STATUS_OPTIONS = [
+  { value: 'sent', label: 'Sent' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'queued', label: 'Queued' },
+] as const
+type ChannelFilter = (typeof CHANNEL_OPTIONS)[number]['value'] | ''
+type StatusFilter = (typeof STATUS_OPTIONS)[number]['value'] | ''
+const SEARCH_DEBOUNCE_MS = 300
 const COLUMNS = 7
 
 function statusTone(status: DeliveryLogRowView['status']): Tone {
@@ -34,7 +51,7 @@ function statusTone(status: DeliveryLogRowView['status']): Tone {
     case 'Sent':
     case 'Sent on retry':
       return 'success'
-    case 'Failed · retrying':
+    case 'Failed':
       return 'danger'
     case 'Queued':
       return 'warning'
@@ -73,28 +90,46 @@ function FilterField({ label, id, children }: { label: string; id: string; child
 export function DeliveryLogPage() {
   const api = useComplaintsApi()
   const [data, setData] = useState<StaffDeliveryLogResponse>(EMPTY_DELIVERY_LOG)
-  const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
-  const [eventFilter, setEventFilter] = useState(ALL_EVENTS)
-  const [channelFilter, setChannelFilter] = useState(ALL_CHANNELS)
-  const [statusFilter, setStatusFilter] = useState(ALL_STATUSES)
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [eventFilter, setEventFilter] = useState('') // a type code; '' is every type
+  const [channelFilter, setChannelFilter] = useState<ChannelFilter>('')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('')
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null)
   const [retryingId, setRetryingId] = useState<string | null>(null)
   // A failed retry shows under its own row instead of a blocking browser alert.
   const [retryError, setRetryError] = useState<{ id: string; message: string } | null>(null)
   const [page, setPage] = useState(1)
   const [loadError, setLoadError] = useState<unknown>(null)
+  // The filters the shown rows were loaded for; the page is loading while they differ from the current ones.
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+
+  // The backend filters and pages, so every message can be found and retried.
+  const filters: DeliveryLogFilters = {
+    search: debouncedSearch.trim() || undefined,
+    status: statusFilter || undefined,
+    channel: channelFilter || undefined,
+    type: eventFilter || undefined,
+    page,
+  }
+  const filtersKey = JSON.stringify(filters)
+  const loading = loadedKey !== filtersKey
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [search])
 
   const reloadData = async () => {
     try {
-      const res = await api.getDeliveryLog()
+      const res = await api.getDeliveryLog(filters)
       if (res) setData(res)
     } catch {
       // non-fatal for background reload
     }
   }
 
-  const fetchDeliveryLog = useEffectEvent(() => api.getDeliveryLog())
+  const fetchDeliveryLog = useEffectEvent(() => api.getDeliveryLog(filters))
 
   useEffect(() => {
     let active = true
@@ -102,47 +137,26 @@ export function DeliveryLogPage() {
       .then((res) => {
         if (active && res) {
           setData(res)
+          setLoadedKey(filtersKey)
         }
       })
       .catch((e: unknown) => {
         if (active) setLoadError(e)
       })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
     return () => {
       active = false
     }
-  }, [])
+  }, [filtersKey])
 
   // Rethrown during render so the route's PageError shows it; "Try again" remounts and refetches.
   if (loadError) throw loadError
 
-  const eventOptions = Array.from(new Set(data.rows.map((r) => r.event)))
-
-  const filtered = data.rows.filter((r) => {
-    const q = search.trim().toLowerCase()
-    const matchSearch =
-      !q ||
-      r.recipient.toLowerCase().includes(q) ||
-      r.linkedTo.toLowerCase().includes(q) ||
-      r.event.toLowerCase().includes(q) ||
-      r.eventId.toLowerCase().includes(q) ||
-      (r.subject ?? '').toLowerCase().includes(q) ||
-      (r.body ?? '').toLowerCase().includes(q)
-    const matchEvent = eventFilter === ALL_EVENTS || r.event === eventFilter
-    const matchCh = channelFilter === ALL_CHANNELS || r.channel === channelFilter
-    const matchSt = statusFilter === ALL_STATUSES || r.status.toLowerCase().startsWith(statusFilter.toLowerCase())
-    return matchSearch && matchEvent && matchCh && matchSt
-  })
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const currentPage = Math.min(page, totalPages)
-  const pagedRows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+  // The backend answers the last page when the asked one is past the end, so its page number wins once loaded.
+  const currentPage = loading ? page : data.page
 
   /** Any filter change goes back to page 1, so the list never opens on an empty page. */
-  function filterBy(set: (value: string) => void) {
-    return (value: string) => {
+  function filterBy<T>(set: (value: T) => void) {
+    return (value: T) => {
       set(value)
       setPage(1)
     }
@@ -150,9 +164,10 @@ export function DeliveryLogPage() {
 
   function clearFilters() {
     setSearch('')
-    setEventFilter(ALL_EVENTS)
-    setChannelFilter(ALL_CHANNELS)
-    setStatusFilter(ALL_STATUSES)
+    setDebouncedSearch('')
+    setEventFilter('')
+    setChannelFilter('')
+    setStatusFilter('')
     setPage(1)
   }
 
@@ -164,7 +179,7 @@ export function DeliveryLogPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Events received" value={data.kpis.eventsReceived} />
         <StatCard label="Messages sent" value={data.kpis.messagesSent} />
-        <StatCard label="Failed, retrying" value={data.kpis.failedRetrying} />
+        <StatCard label="Failed" value={data.kpis.failedRetrying} />
       </div>
 
       <Card className="gap-3 px-4 py-3.5 shadow-none">
@@ -189,10 +204,10 @@ export function DeliveryLogPage() {
               onChange={(e) => filterBy(setEventFilter)(e.target.value)}
               className="h-10 w-52"
             >
-              <option value={ALL_EVENTS}>{ALL_EVENTS}</option>
-              {eventOptions.map((ev) => (
-                <option key={ev} value={ev}>
-                  {ev}
+              <option value="">{ALL_EVENTS}</option>
+              {data.eventTypes.map((t) => (
+                <option key={t.code} value={t.code}>
+                  {t.name}
                 </option>
               ))}
             </NativeSelect>
@@ -201,12 +216,13 @@ export function DeliveryLogPage() {
             <NativeSelect
               id="dl-channel"
               value={channelFilter}
-              onChange={(e) => filterBy(setChannelFilter)(e.target.value)}
+              onChange={(e) => filterBy(setChannelFilter)(CHANNEL_OPTIONS.find((o) => o.value === e.target.value)?.value ?? '')}
               className="h-10 w-36"
             >
-              {[ALL_CHANNELS, 'Email', 'SMS', 'Push'].map((v) => (
-                <option key={v} value={v}>
-                  {v}
+              <option value="">{ALL_CHANNELS}</option>
+              {CHANNEL_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
                 </option>
               ))}
             </NativeSelect>
@@ -215,12 +231,13 @@ export function DeliveryLogPage() {
             <NativeSelect
               id="dl-status"
               value={statusFilter}
-              onChange={(e) => filterBy(setStatusFilter)(e.target.value)}
+              onChange={(e) => filterBy(setStatusFilter)(STATUS_OPTIONS.find((o) => o.value === e.target.value)?.value ?? '')}
               className="h-10 w-40"
             >
-              {[ALL_STATUSES, 'Sent', 'Failed', 'Queued'].map((v) => (
-                <option key={v} value={v}>
-                  {v}
+              <option value="">{ALL_STATUSES}</option>
+              {STATUS_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
                 </option>
               ))}
             </NativeSelect>
@@ -233,9 +250,7 @@ export function DeliveryLogPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[13px] font-medium text-foreground">
-          {loading
-            ? 'Loading delivery log from database…'
-            : `${data.rows.length} messages in database · ${pagedRows.length} on this page · newest first`}
+          {loading ? 'Loading delivery log from database…' : `${data.total} matching messages · newest first`}
         </span>
         <span className="text-xs text-muted-foreground">
           Read only. A sent message is never edited or deleted; only its status, tries and error change.
@@ -261,14 +276,14 @@ export function DeliveryLogPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {pagedRows.length === 0 && (
+            {data.rows.length === 0 && (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={COLUMNS} className="py-8 text-center text-muted-foreground">
                   {loading ? 'Loading…' : 'No messages match the current filters.'}
                 </TableCell>
               </TableRow>
             )}
-            {pagedRows.map((r) => {
+            {data.rows.map((r) => {
               const isExpanded = expandedRowId === r.id
               return (
                 <Fragment key={r.id}>
@@ -362,36 +377,7 @@ export function DeliveryLogPage() {
           </TableBody>
         </Table>
 
-        <nav className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3" aria-label="Delivery log pages">
-          <span className="text-[13px] text-muted-foreground">
-            Showing {filtered.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filtered.length)} of{' '}
-            {filtered.length}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <Button variant="outline" size="sm" disabled={currentPage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
-              <ChevronRight className="rotate-180" /> Previous
-            </Button>
-            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pNum) => (
-              <Button
-                key={pNum}
-                variant={pNum === currentPage ? 'default' : 'outline'}
-                size="sm"
-                aria-current={pNum === currentPage ? 'page' : undefined}
-                onClick={() => setPage(pNum)}
-              >
-                {pNum}
-              </Button>
-            ))}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={currentPage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            >
-              Next <ChevronRight />
-            </Button>
-          </div>
-        </nav>
+        <Pager label="Delivery log pages" page={currentPage} pageSize={data.pageSize} total={data.total} onPage={setPage} />
       </Card>
     </PageFrame>
   )

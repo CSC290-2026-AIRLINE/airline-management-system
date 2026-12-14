@@ -36,6 +36,8 @@ import { PaymentsCrewPayModule } from './modules/payments-crew-pay/payments-crew
 // TODO(F5-dev): delete this import and `PaymentsDevToolsModule` below before the PR merges.
 import { DevSeedModule } from './modules/dev-seed/dev-seed.module'
 import { PaymentsDevToolsModule } from './modules/payments-dev-tools/payments-dev-tools.module'
+import { IntegrationsModule } from './modules/integrations/integrations.module'
+import { RobotReportsModule } from './modules/robot-reports/robot-reports.module'
 
 @Module({
   imports: [
@@ -75,6 +77,8 @@ import { PaymentsDevToolsModule } from './modules/payments-dev-tools/payments-de
     BookingSearchModule,
     BookingPnrModule,
     OnboardProductsModule,
+    IntegrationsModule,
+    RobotReportsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

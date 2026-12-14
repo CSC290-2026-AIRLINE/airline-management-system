@@ -208,6 +208,8 @@ export interface HoldBookingRequest {
   contactPhone?: string
   promoCode?: string
   expectedTotal: number
+  // Miles bookings only: the miles the member saw for the whole party.
+  expectedMiles?: number
   seats?: HoldBookingSeat[]
   serviceRequests?: HoldBookingServiceRequest[]
 }
@@ -258,6 +260,9 @@ export interface PriceChangedDetails {
   previousTotal: number
   newTotal: number
   currency: string
+  // Miles bookings only, when the award price changed: nothing was spent and nothing is held.
+  previousMiles?: number
+  newMiles?: number
 }
 
 // `details` of 409 SEAT_UNAVAILABLE: the cabin is full, or seatCode was just taken.

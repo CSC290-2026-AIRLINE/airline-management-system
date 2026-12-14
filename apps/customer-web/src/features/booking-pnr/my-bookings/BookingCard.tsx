@@ -89,9 +89,9 @@ function CardShell({
             </Link>
           </Button>
         ) : null}
-        {model.action.kind !== 'none' && model.action.kind !== 'complete-payment' && model.action.kind !== 'add-meals' ? (
-          <Button variant="link" size="sm" className="h-auto p-0" disabled title={model.action.disabledReason ?? undefined}>
-            {model.action.label}
+        {model.action.kind === 'report-problem' || model.action.kind === 'view-receipt' ? (
+          <Button variant="link" size="sm" className="h-auto p-0" asChild>
+            <Link to={model.action.kind === 'report-problem' ? '/complaints' : '/receipts'}>{model.action.label}</Link>
           </Button>
         ) : null}
       </div>

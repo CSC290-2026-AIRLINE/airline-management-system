@@ -53,9 +53,10 @@ export interface RefundRepository {
   findPaidPayment(paymentId: string, lineTypes?: string[]): Promise<PaidPayment | undefined>
   /**
    * Saves the refunds of one cancelled flight and the event's receipt in one transaction, skipping any refund whose
-   * `source_key` already exists. Returns the refunds that were new, so a replay pays nobody twice.
+   * `source_key` already exists. Returns the refunds that were new, so a replay pays nobody twice. A voucher in `vouchers`
+   * (the share a voucher paid, returned as a new one) is saved with the refund it names, in the same transaction.
    */
-  insertFlightRefunds(eventId: string, refunds: RefundRecord[], at: Date): Promise<RefundRecord[]>
+  insertFlightRefunds(eventId: string, refunds: RefundRecord[], at: Date, vouchers?: VoucherRecord[]): Promise<RefundRecord[]>
 
   /** Marks every active voucher that ran out by `now` as expired, and posts each to the journal. Returns how many. */
   expireDueVouchers(now: Date): Promise<number>

@@ -4,6 +4,7 @@ import { faker } from '@faker-js/faker'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { SELF_REGISTER_SCREENS } from '@backend/modules/admin-console/self-register'
 import { F10_SCREENS } from '@backend/modules/baggage/baggage.screens'
+import { F14_SCREENS } from '@backend/modules/bi-dashboards/bi-staff.guard'
 import { F06_SCREENS } from '@backend/modules/checkin-boarding/checkin-boarding.screens'
 import { F08_SCREENS } from '@backend/modules/crew-rostering/crew-rostering.screens'
 import { seedCrewRosteringDemo } from '@backend/modules/crew-rostering/seed/crew-rostering-demo.seed'
@@ -11,6 +12,7 @@ import { F13_SCREENS } from '@backend/modules/customer-service/customer-service.
 import { F11_SCREENS } from '@backend/modules/loyalty/screens'
 import { F5_SCREENS } from '@backend/modules/payments-checkout/guards/f5-screens'
 import { F04_SCREENS } from '@backend/modules/pricing/pricing.screens'
+import { FinanceSummaryService } from '@backend/modules/pricing/finance/summary/finance-summary.service'
 import { SEAT_FEE_TYPE } from '@backend/modules/checkin-boarding/providers/providers'
 import { DEMO_FLIGHTS, DEMO_LAYOUT, DEMO_PASSENGERS, demoDepartures } from '@backend/modules/checkin-boarding/providers/demo-data'
 import type { DemoFlight } from '@backend/modules/checkin-boarding/providers/demo-data'
@@ -61,6 +63,8 @@ const STAFF_ROLES = [
   { code: 'ops', name: 'Operations', is_admin: false },
   { code: 'finance', name: 'Finance', is_admin: false },
   { code: 'cargo', name: 'Cargo', is_admin: false },
+  // Flight crew and cabin crew sign in to read their own pay (feature 5c); the account is linked to a crew member by `crew.staff_id`.
+  { code: 'crew', name: 'Crew', is_admin: false },
 ]
 
 const CORE_STAFF_SEEDS = [
@@ -73,6 +77,8 @@ const CORE_STAFF_SEEDS = [
   { email: 'baggage@flython.com', first_name: 'Supaporn', last_name: 'Kaewsai', role: 'baggage' },
   { email: 'loyalty@flython.com', first_name: 'Kanokwan', last_name: 'Maneerat', role: 'loyalty-admin' },
   { email: 'cargo@flython.com', first_name: 'Chaiwat', last_name: 'Thongdee', role: 'cargo' },
+  // Signs in as captain Somchai Kittipong (F8 crew DEMO001), who has a line in the paid pay run; linked in linkCrewSignIn.
+  { email: 'crew@flython.com', first_name: 'Somchai', last_name: 'Kittipong', role: 'crew' },
 ]
 
 const DEMO_CUSTOMER_PROFILES = [
@@ -590,6 +596,18 @@ async function seedCoreStaff(roleByCode: Map<string, string>): Promise<Map<strin
   return staffByRole
 }
 
+/**
+ * My pay (F5c) finds the caller's crew member through `crew.staff_id`. Link the seeded crew sign-in to one F8 crew member,
+ * unless that account or that crew member is already linked.
+ */
+async function linkCrewSignIn(staffId: string, employeeNumber: string) {
+  if (await prisma.crew.findFirst({ where: { staff_id: staffId }, select: { id: true } })) return
+  await prisma.crew.updateMany({
+    where: { employee_number: employeeNumber, deleted_at: null, staff_id: null },
+    data: { staff_id: staffId },
+  })
+}
+
 interface CustomerHandle {
   key: string
   customerId: string
@@ -681,6 +699,7 @@ async function seedAdminConsole(
     ...F10_SCREENS,
     ...F11_SCREENS,
     ...F13_SCREENS,
+    ...F14_SCREENS,
   ]
   const screenByCode = new Map<string, { id: string; kind: string }>()
   for (const s of allScreens) {
@@ -698,9 +717,38 @@ async function seedAdminConsole(
   const grants: Array<{ role: string; screens: string[] }> = [
     { role: 'check-in', screens: ['f06.counter', 'f06.issues'] },
     { role: 'gate', screens: ['f06.gate'] },
-    { role: 'cs-agent', screens: ['f13.service_compensation'] },
-    { role: 'cs-supervisor', screens: ['f13.service_compensation'] },
-    { role: 'ops', screens: ['f08.roster_runs', 'f08.crew', 'f08.rules'] },
+    {
+      role: 'cs-agent',
+      screens: ['f13.service_compensation', 'f07.customer_search', 'f03.bookings', 'f03.book_for_customer', 'f07.assistance_queue'],
+    },
+    {
+      role: 'cs-supervisor',
+      screens: ['f13.service_compensation', 'f07.customer_search', 'f03.bookings', 'f03.book_for_customer', 'f07.assistance_queue'],
+    },
+    { role: 'security', screens: ['f07.security_screening'] },
+    { role: 'cargo', screens: ['f17.cargo_desk', 'f17.flight_cargo', 'f17.claims', 'f17.rates_settings'] },
+    { role: 'crew', screens: ['f5.my_pay'] },
+    {
+      role: 'ops',
+      screens: [
+        'f08.roster_runs',
+        'f08.crew',
+        'f08.rules',
+        'f02.schedule_flight',
+        'f02.airports',
+        'f02.routes',
+        'f02.congestion',
+        'f09.fleet_aircraft',
+        'f09.aircraft_types',
+        'f09.aircraft_readiness',
+        'f12.product_catalog',
+        'f12.offered_menu',
+        'f12.catering_orders',
+        'f12.stock',
+        'f12.flight_report',
+        'f14.operations',
+      ],
+    },
     { role: 'baggage', screens: ['f10.baggage'] },
     { role: 'loyalty-admin', screens: ['f11.member_lookup', 'f11.loyalty_rules', 'f11.award_release', 'f11.lounge_desk'] },
     {
@@ -715,6 +763,9 @@ async function seedAdminConsole(
         'f5.payment_exceptions',
         'f5.refund_queue',
         'f5.compensation_vouchers',
+        'f5.pay_runs',
+        'f5.my_pay',
+        'f14.finance',
       ],
     },
   ]
@@ -730,6 +781,23 @@ async function seedAdminConsole(
         create: { role_id: roleId, screen_id: screen.id, screen_kind: 'assignable' },
       })
     }
+  }
+
+  /**
+   * The seed is the truth for the roles it manages: a grant the list no longer names is removed, so re-seeding takes the
+   * database back to the state above. Without this a screen that was dropped from a role's list stayed granted forever —
+   * the `upsert` above only ever adds — and the database drifted away from the seed.
+   */
+  for (const g of grants) {
+    const roleId = roleByCode.get(g.role)
+    if (!roleId) continue
+    const wanted = g.screens
+      .map((code) => screenByCode.get(code))
+      .filter((screen): screen is { id: string; kind: string } => !!screen && screen.kind === 'assignable')
+      .map((screen) => screen.id)
+    await prisma.role_screen.deleteMany({
+      where: wanted.length > 0 ? { role_id: roleId, screen_id: { notIn: wanted } } : { role_id: roleId },
+    })
   }
 
   const admin = staffByRole.get('admin')!
@@ -2041,6 +2109,111 @@ async function seedOperationalFlights(
 
 // ── F4: Pricing Catalog, Base Fares, Pricing Rules, Quotes & Finance ─────────────────────────────────────────
 
+// F2: aircraft requests, one or more per status, so the staff "Aircraft requests" screen has something to answer. Reruns put the
+// rows back to these states with dates counted from today.
+async function seedAircraftRequests(
+  routeMap: Map<string, { id: string; distance_km: number; block_time_min: number }>,
+  aircraftByTail: Map<string, string>,
+  opsStaffId: string,
+) {
+  // HS-XT2 (ATR) has few flights and BKK-CNX is in its range, so an offer of it can be accepted.
+  const newFlight = (flightNumber: string, dayOffset: number, routeKey = 'BKK-CNX') => {
+    const route = routeMap.get(routeKey)!
+    const depAt = utcDateTime(dayOffset, 7)
+    return {
+      purpose: 'new_flight',
+      flight_id: null,
+      flight_aircraft_id: null,
+      route_id: route.id,
+      flight_number: flightNumber,
+      service_date: utcDate(dayOffset),
+      dep_at: depAt,
+      arr_at: addMinutes(depAt, route.block_time_min),
+    }
+  }
+  const savedFlight = async (flightNumber: string, dayOffset: number) => {
+    const flight = await prisma.flight.findFirstOrThrow({
+      where: { flight_number: flightNumber, status: 'scheduled', service_date: { gte: utcDate(dayOffset) } },
+      orderBy: { service_date: 'asc' },
+    })
+    const { id, route_id, flight_number, service_date, dep_at, arr_at, aircraft_id } = flight
+    return { id, aircraft_id, fields: { route_id, flight_number, service_date, dep_at, arr_at } }
+  }
+  const replacement = async (flightNumber: string, dayOffset: number) => {
+    const flight = await savedFlight(flightNumber, dayOffset)
+    return { purpose: 'replacement', flight_id: flight.id, flight_aircraft_id: flight.aircraft_id, ...flight.fields }
+  }
+
+  const answered = { responded_by: opsStaffId, responded_at: utcDateTime(-1, 4) }
+  const closed = { closed_by: opsStaffId, closed_at: utcDateTime(-1, 5) }
+  const consumed = await savedFlight('XX401', 12)
+  const requests = [
+    { ...newFlight('XX901', 6), status: 'pending', reason: ['No aircraft of this type is free at BKK'], note: 'Extra holiday service' },
+    { ...newFlight('XX902', 8), status: 'pending', reason: ['Turnaround at BKK is 25 min, short by 25 min (needs 50)'] },
+    { ...(await replacement('XX103', 7)), status: 'pending', reason: ['Cabin fault reported on the assigned aircraft'] },
+    {
+      ...newFlight('XX903', 3),
+      status: 'offered',
+      reason: ['Previous flight ends at CNX, not BKK'],
+      offered_aircraft_id: aircraftByTail.get('HS-XT2'),
+      response_note: 'ATR is parked and free that day',
+      ...answered,
+    },
+    {
+      ...(await replacement('XX101', 9)),
+      status: 'offered',
+      reason: ['Assigned aircraft is due for an inspection'],
+      offered_aircraft_id: aircraftByTail.get('HS-XT2'),
+      ...answered,
+    },
+    {
+      ...newFlight('XX904', 10),
+      status: 'accepted',
+      reason: ['No aircraft of this type is free at BKK'],
+      offered_aircraft_id: aircraftByTail.get('HS-XT2'),
+      ...answered,
+    },
+    {
+      ...newFlight('XX905', 14, 'BKK-HKT'),
+      status: 'rejected',
+      reason: ['No aircraft of this type is free at BKK'],
+      response_note: 'The fleet is fully booked that afternoon',
+      ...answered,
+      ...closed,
+    },
+    { ...newFlight('XX906', 16, 'BKK-SIN'), status: 'cancelled', reason: ['Demand forecast was revised down'], ...closed },
+    { ...newFlight('XX907', -3), status: 'expired', reason: ['No aircraft of this type is free at BKK'] },
+    {
+      purpose: 'new_flight',
+      flight_id: null,
+      flight_aircraft_id: null,
+      ...consumed.fields,
+      status: 'consumed',
+      reason: ['No aircraft of this type is free at BKK'],
+      offered_aircraft_id: consumed.aircraft_id,
+      resulting_flight_id: consumed.id,
+      ...answered,
+      ...closed,
+    },
+  ]
+
+  const empty = {
+    note: null,
+    offered_aircraft_id: null,
+    response_note: null,
+    responded_by: null,
+    responded_at: null,
+    resulting_flight_id: null,
+    closed_by: null,
+    closed_at: null,
+  }
+  for (const [i, request] of requests.entries()) {
+    const id = sid('f02-aircraft-request', i + 1)
+    const data = { ...empty, ...request, requested_by: opsStaffId, requested_at: utcDateTime(-2, i) }
+    await prisma.aircraft_request.upsert({ where: { id }, update: data, create: { id, ...data } })
+  }
+}
+
 async function seedPricingSettings() {
   for (const setting of PRICING_SETTINGS) {
     await prisma.pricing_setting.upsert({ where: { key: setting.key }, update: {}, create: setting })
@@ -2447,35 +2620,15 @@ async function seedPricingCatalogAndFinance(
     })
   }
 
-  // Finance monthly summaries (last 4 months, exact CHECK: profit = rev - pass_through - refund - costs)
-  const monthlySummaries = [
-    { m: 3, rev: 4850000, pt: 620000, ref: 115000, maint: 780000, staff: 1320000, cat: 310000, other: 280000 },
-    { m: 2, rev: 5120000, pt: 655000, ref: 98000, maint: 690000, staff: 1350000, cat: 335000, other: 295000 },
-    { m: 1, rev: 5490000, pt: 702000, ref: 142000, maint: 840000, staff: 1380000, cat: 360000, other: 310000 },
-    { m: 0, rev: 3920000, pt: 495000, ref: 86000, maint: 540000, staff: 1150000, cat: 270000, other: 215000 },
-  ]
-  for (const s of monthlySummaries) {
-    const month = monthStart(s.m)
-    const profit = s.rev - s.pt - s.ref - s.maint - s.staff - s.cat - s.other
-    await prisma.finance_monthly_summary.upsert({
-      where: { month },
-      update: {},
-      create: {
-        month,
-        revenue_amount: s.rev,
-        pass_through_amount: s.pt,
-        refund_amount: s.ref,
-        maintenance_cost: s.maint,
-        staff_cost: s.staff,
-        catering_cost: s.cat,
-        other_cost: s.other,
-        profit_amount: profit,
-        computed_at: NOW,
-      },
-    })
-  }
-
   return { fareClassByCode, promoByCode, quoteByKey }
+}
+
+// Finance monthly summaries for the last 4 months, computed by the same service as the staff "Recompute" button, so they
+// match the seeded expenses and Feature 5's finance postings. Call it after every seed step that writes either. Recompute
+// overwrites each month's row, so a re-seed gives the same figures.
+async function seedFinanceMonthlySummaries() {
+  const summaries = new FinanceSummaryService(prisma as unknown as ConstructorParameters<typeof FinanceSummaryService>[0])
+  await summaries.recomputeRange(monthStart(3).toISOString().slice(0, 7), monthStart(0).toISOString().slice(0, 7))
 }
 
 // ── F6 Reference Setup ───────────────────────────────────────────────────────────────────────────────────────
@@ -7440,6 +7593,113 @@ async function seedFeature16Sessions() {
       })
     }
   }
+
+  /** Question and answer pairs the robot is asked, as `[question, answer]`. A null answer is a question it could not answer. */
+  const F16_QA: [string, string | null][] = [
+    ['Where is Gate A1?', 'Take the escalators ahead and follow signs for Concourse A; Gate A1 is 150 metres on your left.'],
+    ['Where is Gate B4?', 'Gate B4 is in Concourse B on Level 2. Take the shuttle train and it is the fourth gate on your right.'],
+    ['Which gate does XX101 leave from?', 'Flight XX101 boards at Gate A1. Please check the display boards for any change.'],
+    ['When does boarding start for XX101?', 'Boarding for flight XX101 begins 40 minutes before scheduled departure.'],
+    ['Is flight XX204 on time?', 'Flight XX204 is on time and expected to depart as scheduled.'],
+    ['Is my flight delayed?', 'Please tell me your flight number and I will check its status for you.'],
+    ['Where can I check in?', 'Check-in counters are on Level 3, rows C to F. Online check-in closes 60 minutes before departure.'],
+    ['What time does check-in close?', 'Check-in counters close 60 minutes before departure for international flights.'],
+    ['What is the carry-on baggage weight limit?', 'All cabins allow one carry-on bag up to 7 kg within 56 x 36 x 23 cm.'],
+    ['How much checked baggage can I bring?', 'Economy allows 20 kg, premium economy 30 kg and business 40 kg of checked baggage.'],
+    ['Where do I collect my bags?', 'Baggage claim is on Level 1. The belt number for your flight is on the arrivals display.'],
+    ['I lost my luggage. What should I do?', 'Please go to the baggage service desk on Level 1, near belt 4, and show your baggage tag.'],
+    ['Where is the Flython Lounge?', 'The Flython Lounge is located on Level 3 near Gate B1.'],
+    ['Can I use the lounge with an economy ticket?', 'Economy passengers can enter for a day fee at the lounge desk, subject to space.'],
+    ['Where is the nearest restroom?', 'Restrooms are at the end of each concourse and next to the food court on Level 2.'],
+    ['Where can I eat?', 'The food court on Level 2 is open from 6 am to midnight, with cafes near Gates A3 and B2.'],
+    ['Is there free Wi-Fi?', 'Yes, connect to "Flython-Free" and accept the terms. It is free for the whole terminal.'],
+    ['Where can I charge my phone?', 'Charging points are at every gate seat row, and charging lockers are near Gate B1.'],
+    ['Where is the pharmacy?', 'The pharmacy is on Level 2 next to the food court, open from 8 am to 10 pm.'],
+    ['Where is the currency exchange?', 'There are two exchange counters, one in the arrivals hall and one on Level 2 after security.'],
+    ['Where is the prayer room?', 'The prayer room is on Level 2, beside the restrooms at the end of Concourse A.'],
+    ['Where is the smoking area?', 'The smoking room is on Level 3 near Gate B6. Smoking is not allowed anywhere else.'],
+    ['How do I get to the city centre?', 'Take the airport rail link from Level B1 to the city in about 30 minutes, every 10 minutes.'],
+    ['Where do I get a taxi?', 'Taxis wait at Level 1, door 4. Please use the metered queue and ask for a receipt.'],
+    ['Is there a shuttle to the hotel?', 'Hotel shuttles leave from Level 1, door 7, every 20 minutes. Show your booking to the driver.'],
+    ['Where is the security check?', 'Security is after check-in on Level 3. Follow the blue signs to Departures.'],
+    ['Can I bring liquids through security?', 'Liquids must be in containers of 100 ml or less, all in one clear bag of one litre.'],
+    ['Do I need to take my laptop out?', 'Yes, please place laptops and tablets in a separate tray at security.'],
+    ['Where is the immigration counter?', 'Immigration is on Level 3 after security. Have your passport and boarding pass ready.'],
+    ['Where is the duty free shop?', 'Duty free is past immigration on Level 3, in the central hall before the concourses.'],
+    ['Can I change my seat?', 'Seat changes are made at the check-in counter or on the Flython app until check-in closes.'],
+    ['How do I get a boarding pass?', 'Show your booking reference or passport at a check-in kiosk and it will print your pass.'],
+    ['I missed my flight. What now?', 'Please go to the Flython service desk on Level 3 and an agent will help you rebook.'],
+    ['Can I get a refund for my ticket?', 'Refund rules depend on your fare. The service desk on Level 3 can look at your booking.'],
+    ['Can I rebook onto an earlier flight?', null],
+    ['Can I upgrade to business class?', null],
+    ['Why was my card declined at the shop?', null],
+    ['Do you have a nursing room?', 'Yes, a nursing room is on Level 2 next to the restrooms at the end of Concourse B.'],
+    ['Is there a wheelchair service?', 'Wheelchair help is free. Ask at any check-in counter or press the call button at the gate.'],
+    ['Can I travel with a pet?', 'Small pets can travel in the cabin in an approved carrier up to 7 kg. Larger pets travel as cargo.'],
+    ['What is the weather like in Phuket?', null],
+    ['Can you tell me a joke?', null],
+    ['What is the time now?', 'It is shown on the screen above me. Thank you for asking.'],
+    ['Where is the children play area?', 'The play area is on Level 2 near Gate A5, for children aged 3 to 10 with an adult.'],
+    ['Where can I buy a SIM card?', 'SIM card counters are in the arrivals hall, next to the currency exchange.'],
+  ]
+
+  /** A small fixed-seed random generator, so every run of the seed writes the same history. */
+  function seededRandom(seed: number): () => number {
+    let state = seed >>> 0
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0
+      let t = state
+      t = Math.imul(t ^ (t >>> 15), t | 1)
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+  }
+
+  /**
+   * Two years of robot conversations for the F16 reports (so the 12-month view has a previous year to compare with): busier at weekends and lately, one to six questions each, about one in
+   * ten left unanswered, and a few still open today. Rows go in with `skipDuplicates` on fixed ids, so a second run adds none.
+   */
+  async function seedFeature16History() {
+    const random = seededRandom(1616)
+    const sessions: { id: string; started_at: Date; ended_at: Date | null }[] = []
+    const details: { session_id: string; seq: number; question: string; answer: string | null }[] = []
+    const nowMs = NOW.getTime()
+    let number = 4 // 1 to 3 are the hand-written sessions above
+
+    for (let offset = -730; offset <= 0; offset++) {
+      const day = new Date(TODAY_UTC.getTime() + offset * DAY_MS)
+      const weekend = day.getUTCDay() === 0 || day.getUTCDay() === 6
+      const recency = 1 + Math.max(0, 1 - Math.abs(offset) / 120) * 2.5
+      const count = Math.round((0.5 + random() * 2.5) * recency * (weekend ? 1.4 : 1))
+
+      for (let i = 0; i < count; i++) {
+        // The robot is busiest from about 6 am to 10 pm Bangkok time, which is 23:00 to 15:00 UTC.
+        const startedAt = new Date(day.getTime() + Math.floor((random() * 16 - 1) * HOUR_MS))
+        const id = sid('i16', number++) // numbered before any skip, so the ids do not move when the seed runs later in the day
+        if (startedAt.getTime() >= nowMs - 10 * 60_000) continue
+        const questions = 1 + Math.floor(random() * random() * 6)
+        const minutes = Math.max(1, Math.round(questions * (1 + random() * 1.8)))
+        const endedAt = new Date(startedAt.getTime() + minutes * 60_000)
+        // A session whose end would be in the future is one that is still going.
+        const stillOpen = endedAt.getTime() > nowMs
+        sessions.push({ id, started_at: startedAt, ended_at: stillOpen ? null : endedAt })
+        const used = new Set<number>()
+        for (let seq = 1; seq <= questions; seq++) {
+          let index = Math.floor(random() * F16_QA.length)
+          while (used.has(index) && used.size < F16_QA.length) index = (index + 1) % F16_QA.length
+          used.add(index)
+          const [question, answer] = F16_QA[index]
+          details.push({ session_id: id, seq, question, answer })
+        }
+      }
+    }
+
+    await prisma.interaction_session.createMany({ data: sessions, skipDuplicates: true })
+    await prisma.session_detail.createMany({ data: details, skipDuplicates: true })
+    console.log(`F16: ${sessions.length} robot sessions, ${details.length} questions`)
+  }
+
+  await seedFeature16History()
 }
 
 // ── Main Orchestrator ────────────────────────────────────────────────────────────────────────────────────────
@@ -9068,9 +9328,10 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
     },
   })
   for (const tl of [
-    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P002, batch_id: IDS.batch.B002, qty: 20 },
-    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P011, batch_id: IDS.batch.B008, qty: 60 },
-    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P001, batch_id: IDS.batch.B001, qty: 40 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P002, batch_id: IDS.batch.B002, qty: 20, retained: 0 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P011, batch_id: IDS.batch.B008, qty: 60, retained: 55 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P001, batch_id: IDS.batch.B001, qty: 40, retained: 0 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P012, batch_id: IDS.batch.B005, qty: 2, retained: 0 },
   ]) {
     const existingLine = await prisma.stock_transfer_line.findFirst({
       where: { stock_transfer_id: tl.stock_transfer_id, product_id: tl.product_id, stock_batch_id: tl.batch_id },
@@ -9090,8 +9351,8 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
     }
     await prisma.aircraft_stock.upsert({
       where: { aircraft_id_stock_batch_id: { aircraft_id: IDS.aircraft.FYB, stock_batch_id: tl.batch_id } },
-      update: { quantity: tl.qty },
-      create: { aircraft_id: IDS.aircraft.FYB, product_id: tl.product_id, stock_batch_id: tl.batch_id, quantity: tl.qty },
+      update: { quantity: tl.retained },
+      create: { aircraft_id: IDS.aircraft.FYB, product_id: tl.product_id, stock_batch_id: tl.batch_id, quantity: tl.retained },
     })
   }
 
@@ -9172,8 +9433,13 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
     }
     await prisma.aircraft_stock.upsert({
       where: { aircraft_id_stock_batch_id: { aircraft_id: IDS.aircraft.FYB, stock_batch_id: tl.batch_id } },
-      update: { quantity: tl.qty },
-      create: { aircraft_id: IDS.aircraft.FYB, product_id: tl.product_id, stock_batch_id: tl.batch_id, quantity: tl.qty },
+      update: { quantity: tl.qty + (tl.product_id === IDS.product.P011 ? 55 : 0) },
+      create: {
+        aircraft_id: IDS.aircraft.FYB,
+        product_id: tl.product_id,
+        stock_batch_id: tl.batch_id,
+        quantity: tl.qty + (tl.product_id === IDS.product.P011 ? 55 : 0),
+      },
     })
   }
 
@@ -9192,7 +9458,8 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
   for (const rl of [
     { product_id: IDS.product.P001, initial: 40, served: 35, sold: 0, wasted: 2, damaged: 0 },
     { product_id: IDS.product.P002, initial: 20, served: 16, sold: 0, wasted: 1, damaged: 0 },
-    { product_id: IDS.product.P011, initial: 60, served: 0, sold: 0, wasted: 0, damaged: 0 },
+    { product_id: IDS.product.P011, initial: 60, served: 0, sold: 5, wasted: 0, damaged: 0 },
+    { product_id: IDS.product.P012, initial: 2, served: 0, sold: 2, wasted: 0, damaged: 0 },
   ]) {
     const remaining = rl.initial - rl.served - rl.sold - rl.wasted - rl.damaged
     const existingLine = await prisma.flight_report_line.findFirst({
@@ -9299,6 +9566,7 @@ async function main() {
   const flights = await seedOperationalFlights(routeMap, aircraftByTail, patternByNumber, opsStaffId)
   const generatedFlights = await seedGeneratedFlights(routeMap, aircraftByTail, patternByNumber)
   console.log(`Generated ${generatedFlights} upcoming pattern flights`)
+  await seedAircraftRequests(routeMap, aircraftByTail, opsStaffId)
 
   // F4: Pricing Settings, Catalog, Currency Rates, Base Fares, Pricing Rules, Quotes & Finance
   await seedPricingSettings()
@@ -9323,6 +9591,7 @@ async function main() {
 
   // F8: Crew Management, Pairings, Roster Runs, Assignments & Rule Breaks
   const f8Refs = await seedCrewRosteringFull(flights, opsStaffId)
+  await linkCrewSignIn(staffByRole.get('crew')!.staffId, 'DEMO001')
 
   // F6: Operational Check-ins, Travel Docs, Checked Bags, Carry-on & Boarding Events
   const { checkedBagIds } = await seedOperationalCheckIns(flights, bundles, staffByRole, viktorRunId)
@@ -9338,6 +9607,9 @@ async function main() {
 
   // F5 & F12 Orders: Vouchers, Payments, Refunds, Receipts, Finance Postings, Crew Pay & F12 Customer Orders
   await seedFeature5PaymentsAndF12Orders(customers, bundles, checkedBagIds, cargoMap, f13Refs, auditRefs, f8Refs, staffByRole)
+
+  // F4: Finance Monthly Summaries, computed from the expenses and F5 postings seeded above
+  await seedFinanceMonthlySummaries()
 
   // F11: Loyalty Members, Award Releases, Transactions, Benefit Uses & Travel Insurance
   await seedFeature11Loyalty(

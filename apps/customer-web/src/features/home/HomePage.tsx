@@ -1,5 +1,4 @@
 import hero from './assets/hero-aircraft.jpg'
-import { LoyaltyBanner } from './LoyaltyBanner'
 import { SearchCard } from './SearchCard'
 import { SiteFooter } from './SiteFooter'
 import { TrendingDestinations } from './TrendingDestinations'
@@ -9,10 +8,11 @@ export function HomePage() {
   return (
     <div className="flex-1 bg-muted selection:bg-brand-accent/40 selection:text-navy">
       <main>
-        <section className="relative isolate">
-          {/* A photo band of 80% of the window height. The search form flows normally over it, and the aircraft is anchored
-              into the part above the form. */}
-          <div className="absolute inset-x-0 top-0 -z-10 h-[75vh] min-h-[26rem] overflow-hidden bg-navy">
+        <section className="relative isolate min-h-[max(75vh,26rem)] pb-12 md:pb-16">
+          {/* A photo band that fills the section, which is at least 75% of the window height, so the band always ends where the
+              section does and never runs under the next one. The search form flows normally over it, and the aircraft is
+              anchored into the part above the form. */}
+          <div className="absolute inset-0 -z-10 overflow-hidden bg-navy">
             {/* The largest paint on the page, so it loads first and has its size reserved. */}
             <img
               src={hero}
@@ -47,7 +47,6 @@ export function HomePage() {
 
         <div className="mx-auto flex max-w-[79rem] flex-col gap-16 px-4 pt-16 pb-20 md:px-6 xl:px-8 md:gap-[72px]">
           <TrendingDestinations />
-          <LoyaltyBanner />
         </div>
       </main>
       <SiteFooter />

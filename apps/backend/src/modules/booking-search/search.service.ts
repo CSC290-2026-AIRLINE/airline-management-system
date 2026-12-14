@@ -38,6 +38,30 @@ export interface SearchOption {
   cabins: SearchFare[]
 }
 
+/** How many days ahead the destination fares look, starting tomorrow. */
+const DAYS_AHEAD = 20
+
+export interface DestinationFare {
+  code: string
+  city: string
+  /** ISO 3166-1 alpha-2, lower case. */
+  country: string
+  /** `YYYY-MM-DD`, in the departure airport's calendar. */
+  date: string
+  price: number
+  currency: string
+}
+
+/** The `days` calendar days after `now`, as `YYYY-MM-DD` in the given time zone. */
+function daysAfter(now: Date, timeZone: string, days: number): string[] {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+  return Array.from({ length: days }, (_, index) => {
+    const date = new Date(`${today}T00:00:00Z`)
+    date.setUTCDate(date.getUTCDate() + index + 1)
+    return date.toISOString().slice(0, 10)
+  })
+}
+
 function isCabin(value: string): value is Cabin {
   return ['economy', 'premium_economy', 'business', 'first'].includes(value)
 }
@@ -55,6 +79,64 @@ export class SearchService {
 
   async search(request: SearchFlightsDto) {
     this.validateTrip(request)
+    return this.findOptions(request)
+  }
+
+  /**
+   * The cheapest bookable economy fare from one airport to each place its active routes reach, cheapest first. A
+   * destination with no bookable fare in the window is left out. `origins` lists the airports that have a route.
+   */
+  async destinations(origin: string) {
+    const routes = await this.db.route.findMany({
+      where: {
+        is_active: true,
+        airport_route_originToairport: { is_active: true },
+        airport_route_destinationToairport: { is_active: true },
+      },
+      select: {
+        origin: true,
+        destination: true,
+        airport_route_originToairport: { select: { city: true, timezone: true } },
+        airport_route_destinationToairport: { select: { city: true, country: true } },
+      },
+      orderBy: [{ origin: 'asc' }, { destination: 'asc' }],
+    })
+    const origins = [...new Map(routes.map((route) => [route.origin, route.airport_route_originToairport.city]))].map(([code, city]) => ({
+      code,
+      city,
+    }))
+    const outbound = routes.filter((route) => route.origin === origin)
+    if (!outbound.length) return { origins, destinations: [] as DestinationFare[] }
+
+    const dates = daysAfter(this.clock.now(), outbound[0].airport_route_originToairport.timezone, DAYS_AHEAD)
+    const { legs } = await this.findOptions({
+      tripType: 'multi_city',
+      legs: outbound.flatMap((route) => dates.map((date) => ({ origin, destination: route.destination, date }))),
+      adults: 1,
+      children: 0,
+      infants: 0,
+      cabin: 'economy',
+    })
+    const cheapest = new Map<string, { date: string; price: number; currency: string }>()
+    for (const { leg, options } of legs) {
+      for (const fare of options.flatMap((option) => option.cabins)) {
+        if (fare.unavailableReason !== null) continue
+        const best = cheapest.get(leg.destination)
+        if (!best || fare.pricePerPassenger < best.price) {
+          cheapest.set(leg.destination, { date: leg.date, price: fare.pricePerPassenger, currency: fare.currency })
+        }
+      }
+    }
+    const destinations: DestinationFare[] = outbound.flatMap((route) => {
+      const fare = cheapest.get(route.destination)
+      const { city, country } = route.airport_route_destinationToairport
+      return fare ? [{ code: route.destination, city, country, ...fare }] : []
+    })
+    destinations.sort((a, b) => a.price - b.price || a.city.localeCompare(b.city))
+    return { origins, destinations }
+  }
+
+  private async findOptions(request: SearchFlightsDto) {
     const cutoff = new Date(this.clock.now().getTime() + 60 * 60 * 1000)
     const flights = await this.db.flight.findMany({
       where: {

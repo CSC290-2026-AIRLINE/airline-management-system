@@ -4,6 +4,7 @@
 // the Iteration-02 API table.
 
 import { Module } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { CabinSettingsModule } from '../cabin-settings/cabin-settings.module'
 import { CateringOrdersModule } from '../catering-orders/catering-orders.module'
 import { FlightReportModule } from '../flight-report/flight-report.module'
@@ -12,7 +13,7 @@ import { StockTransfersModule } from '../stock-transfers/stock-transfers.module'
 import { FlightsController } from './flights.controller'
 
 @Module({
-  imports: [CateringOrdersModule, StockTransfersModule, FlightReportModule, SalesModule, CabinSettingsModule],
+  imports: [AuditModule, CateringOrdersModule, StockTransfersModule, FlightReportModule, SalesModule, CabinSettingsModule],
   controllers: [FlightsController],
 })
 export class FlightsModule {}

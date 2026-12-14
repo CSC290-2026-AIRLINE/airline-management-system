@@ -18,6 +18,8 @@ import { DbStaffIdentity } from './providers/db-staff-identity'
 import { F15Audit, F15Clock } from './providers/f15-adapters'
 import { F7Screening } from './providers/f7-screening'
 import { F13Notify } from './providers/f13-notify'
+import { F8Police } from './providers/f8-police'
+import { FlightCrewModule } from '@backend/modules/crew-rostering/flight-crew/flight-crew.module'
 import { ScreeningModule } from '@backend/modules/screening/screening.module'
 import { CustomerServiceModule } from '@backend/modules/customer-service'
 import { PaymentsCheckoutModule } from '@backend/modules/payments-checkout/payments-checkout.module'
@@ -60,7 +62,6 @@ import { PrismaCheckInRepository } from './store/prisma-checkin-repository'
 
 /** The groups that have no service yet: their demo fixture stands in until the service lands. */
 const SHARED_PROVIDERS = [
-  { provide: POLICE, useClass: FixturePolice },
   { provide: TIERS, useClass: FixtureTiers },
   { provide: SENSOR, useClass: FixtureSensor },
   { provide: STAFF_IDENTITY, useClass: DbStaffIdentity },
@@ -79,6 +80,7 @@ const MEMORY_PROVIDERS = [
   { provide: AUDIT, useClass: LoggerAudit },
   { provide: SCREENING, useClass: FixtureScreening },
   { provide: NOTIFY, useClass: LoggerNotify },
+  { provide: POLICE, useClass: FixturePolice },
 ]
 
 /** 'db': the real tables of the other groups, behind the same provider interfaces. */
@@ -94,6 +96,7 @@ const DB_PROVIDERS = [
   { provide: SETTINGS, useClass: DbSettings },
   { provide: SCREENING, useClass: F7Screening },
   { provide: NOTIFY, useClass: F13Notify },
+  { provide: POLICE, useClass: F8Police },
 ]
 
 const EXPORTED_TOKENS = [
@@ -144,8 +147,8 @@ export class CheckinBoardingModule implements OnModuleInit {
     const dynamic: DynamicModule = {
       module: CheckinBoardingModule,
       imports: db
-        ? [DbModule, AuditModule, ScreeningModule, AdminConsoleModule, CustomerServiceModule, PaymentsCheckoutModule]
-        : [DbModule],
+        ? [DbModule, AuditModule, ScreeningModule, AdminConsoleModule, CustomerServiceModule, PaymentsCheckoutModule, FlightCrewModule]
+        : [DbModule, AuditModule],
       controllers: [CheckInController, StaffController],
       providers: [
         ...(db ? DB_PROVIDERS : MEMORY_PROVIDERS),

@@ -1,4 +1,4 @@
-import type { ApiErrorBody, FlightSearchRequest, FlightSearchResponse } from './types'
+import type { ApiErrorBody, DestinationFaresResponse, FlightSearchRequest, FlightSearchResponse } from './types'
 
 export class ApiError extends Error {
   readonly code: string
@@ -40,5 +40,13 @@ export function useBookingSearchApi() {
     return (await response.json()) as FlightSearchResponse
   }
 
-  return { searchFlights }
+  async function destinationFares(origin: string, signal?: AbortSignal): Promise<DestinationFaresResponse> {
+    const response = await fetch(`${apiUrl}/api/search/destinations?${new URLSearchParams({ origin })}`, { signal })
+    if (!response.ok) {
+      throw await readError(response)
+    }
+    return (await response.json()) as DestinationFaresResponse
+  }
+
+  return { searchFlights, destinationFares }
 }

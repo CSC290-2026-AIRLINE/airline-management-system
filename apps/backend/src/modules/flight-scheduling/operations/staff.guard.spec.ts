@@ -1,6 +1,7 @@
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common'
 import { GUARDS_METADATA, METHOD_METADATA } from '@nestjs/common/constants'
 import { RequestMethod } from '@nestjs/common/enums/request-method.enum'
+import { ScreenAccessGuard } from '@backend/modules/admin-console/guards/screen-access.guard'
 import { AirportFeeController } from '../airport-fee.controller'
 import { AirportController } from '../airport.controller'
 import { CongestionController } from '../congestion.controller'
@@ -52,7 +53,14 @@ describe('StaffGuard', () => {
       [RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE].includes(Reflect.getMetadata(METHOD_METADATA, h) as RequestMethod),
     )
     expect(writes.length).toBeGreaterThan(0)
-    for (const h of writes) expect(Reflect.getMetadata(GUARDS_METADATA, h)).toEqual([StaffGuard])
-    for (const h of handlers.filter((h) => !writes.includes(h))) expect(Reflect.getMetadata(GUARDS_METADATA, h)).toBeUndefined()
+    // The staff guard runs first and Feature 15's screen guard after it: a customer token gets the staff message, not
+    // the screen 403 with an audit row against it.
+    for (const h of writes) expect(Reflect.getMetadata(GUARDS_METADATA, h)).toEqual([StaffGuard, ScreenAccessGuard])
+    // Reads stay open to any staff member, but each one now names the screen that opens it.
+    for (const h of handlers.filter((h) => !writes.includes(h))) {
+      const guards = (Reflect.getMetadata(GUARDS_METADATA, h) ?? []) as unknown[]
+      expect(guards).not.toContain(StaffGuard)
+      expect(guards).toContain(ScreenAccessGuard)
+    }
   })
 })

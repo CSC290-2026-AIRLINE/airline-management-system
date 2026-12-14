@@ -37,8 +37,9 @@ export function AppShell({ children, mobileHeader = 'sidebar' }: { children: Rea
         {mobileHeader === 'card' ? (
           <CardHeader />
         ) : (
-          /* Phone top bar: the sidebar is a sheet there, so this carries its trigger. */
-          <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 bg-sidebar px-4 text-sidebar-foreground md:hidden">
+          /* Phone top bar: the sidebar is a sheet there, so this carries its trigger. Not printed: a printed page is narrow, so it
+             would otherwise count as a phone. */
+          <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 bg-sidebar px-4 text-sidebar-foreground md:hidden print:hidden">
             <SidebarTrigger aria-label="Open navigation" />
             <img src={flythonLogo} alt="Flython Airline" className="h-8 w-auto" />
           </header>
@@ -57,7 +58,7 @@ export function AppShell({ children, mobileHeader = 'sidebar' }: { children: Rea
 function CardHeader() {
   const { toggleSidebar } = useSidebar()
   return (
-    <header className="sticky top-0 z-10 bg-page px-4 pt-3 pb-1 md:hidden">
+    <header className="sticky top-0 z-10 bg-page px-4 pt-3 pb-1 md:hidden print:hidden">
       <div className="flex items-center justify-between rounded-2xl bg-white py-2 pr-2 pl-4 shadow-md ring-1 ring-black/5">
         <div className="flex items-center gap-2.5">
           <img src={flythonMarkLight} alt="" className="h-7 w-auto shrink-0" />

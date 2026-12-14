@@ -1,4 +1,5 @@
 import type { DbService } from '@backend/db/db.service'
+import { computeCapacity } from '@backend/modules/aircraft-management/seat-map'
 import { AircraftSeatMapAdapter, aircraftSeatMap } from './aircraft-seat-map.adapter'
 import { demoAircraftLayout, demoCabinSummaries } from '../seats/demo-layout'
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -29,6 +30,11 @@ describe('AircraftSeatMapAdapter', () => {
   })
   it('reads existing demo layouts from the database without changing their sellable capacity', () => {
     expect(aircraftSeatMap(demoAircraftLayout(), 'demo').cabins).toEqual(demoCabinSummaries())
+  })
+  it('seeds the demo layout in the format Feature 9 (and Feature 6) read, with the same sellable seats', () => {
+    const capacity = computeCapacity(demoAircraftLayout())
+    expect(capacity.cabins.map(({ cabin_class, sellable }) => ({ cabin: cabin_class, capacity: sellable }))).toEqual(demoCabinSummaries())
+    expect(aircraftSeatMap(demoAircraftLayout(), 'demo').rows.find((row) => row.row === 12)?.seats[0].type).toBe('exit')
   })
   it('supports the older flat layout already stored on local demo aircraft', () => {
     const map = aircraftSeatMap(

@@ -1,5 +1,6 @@
-import { BookingsPort, StubBookingsPort, ScreeningRescreenService } from './screening-rescreen.service'
+import { BookingsPort, DbBookingsPort, ScreeningRescreenService } from './screening-rescreen.service'
 import { Module } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { ScreeningAudit, ScreeningClock, ScreeningContext, SystemScreeningClock } from './screening.context'
 import { ScreeningMatcher } from './screening.matcher'
 import { ScreeningCheckService } from './screening-check.service'
@@ -9,10 +10,12 @@ import { DbScreeningBooking, Feature13ScreeningNotification, ScreeningBookingPor
 import { CheckPipe, QueuePipe, ReviewPipe } from './dto/screening.dto'
 
 @Module({
+  // AuditModule gives the screen guard the audit writer it needs to record a refused request.
+  imports: [AuditModule],
   controllers: [ScreeningController, ScreeningCheckController],
   providers: [
     ScreeningRescreenService,
-    { provide: BookingsPort, useClass: StubBookingsPort },
+    { provide: BookingsPort, useClass: DbBookingsPort },
     ScreeningAudit,
     ScreeningContext,
     ScreeningMatcher,

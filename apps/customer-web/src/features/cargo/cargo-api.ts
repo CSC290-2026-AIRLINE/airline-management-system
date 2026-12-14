@@ -199,6 +199,8 @@ export interface BookingDetail {
     minCharge: number
     charge: number
     currency: string
+    /** What a voucher paid of the charge. It comes back as a new voucher on a cancel, the rest goes to the card. */
+    voucherAmount: number
   }
   flight: {
     id: string
@@ -361,12 +363,12 @@ export function useCustomerCargoApi() {
 
     getBookingDetail: (id: string) => send<BookingDetail>(`/api/cargo/bookings/${id}`),
     cancelBooking: (id: string) => send<{ status: string; refundId?: string }>(`/api/cargo/bookings/${id}`, { method: 'DELETE' }),
-    /** Feature 5's checkout for a held cargo booking. The key makes a second click the same payment. */
-    checkout: (cargoBookingId: string, idempotencyKey: string) =>
+    /** Feature 5's checkout for a held cargo booking, with an optional compensation voucher. The key makes a second click the same payment. */
+    checkout: (cargoBookingId: string, idempotencyKey: string, voucherCode?: string) =>
       send<CargoCheckoutResult>('/api/checkout', {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify({ cargo_booking_id: cargoBookingId }),
+        body: JSON.stringify({ cargo_booking_id: cargoBookingId, ...(voucherCode ? { voucher_code: voucherCode } : {}) }),
       }),
 
     fileClaim: (bookingId: string, body: { claim_type: string; pieces_affected: number; description: string; claimed_amount: number }) =>

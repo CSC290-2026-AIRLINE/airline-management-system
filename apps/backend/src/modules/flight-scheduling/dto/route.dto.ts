@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common'
+import { BadRequestException, UnprocessableEntityException } from '@nestjs/common'
 
 export interface ListRoutesQueryDto {
   origin?: string // IATA
@@ -53,6 +53,6 @@ export function parseRouteBody(body: unknown): RouteInput {
     block_time_min: positiveInt('block_time_min'),
     is_active: body.is_active as boolean | undefined,
   }
-  if (errors.length) throw new BadRequestException(errors)
+  if (errors.length) throw new UnprocessableEntityException(errors)
   return result
 }

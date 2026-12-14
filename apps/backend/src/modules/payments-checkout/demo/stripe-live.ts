@@ -3,7 +3,7 @@ import { JwtService } from '@nestjs/jwt'
 import { Test } from '@nestjs/testing'
 import { AppModule } from '@backend/app.module'
 import { DbService } from '@backend/db/db.service'
-import { ScreenAccessGuard } from '../guards/screen-access.guard'
+import { ScreenAccessGuard } from '@backend/modules/admin-console/guards/screen-access.guard'
 import { PaymentsCheckoutService } from '../payments-checkout.service'
 
 /**

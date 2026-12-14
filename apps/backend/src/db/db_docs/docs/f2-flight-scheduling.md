@@ -2,7 +2,7 @@
 
 > **Status: COMMITTED SCHEMA.** See the [current schema snapshot](../docs.md#current-schema-snapshot) for the verified source commit and schema totals. Committed definitions do not prove deployment or completed application behavior.
 
-**Tables (16):** [`disruption_reason`](#table-disruption_reason) · [`partner_airline`](#table-partner_airline) · [`airport`](#table-airport) · [`airport_fee`](#table-airport_fee) · [`route`](#table-route) · [`flight_pattern`](#table-flight_pattern) · [`flight`](#table-flight) · [`flight_event`](#table-flight_event) · [`flight_event_outbox`](#table-flight_event_outbox) · [`airport_congestion`](#table-airport_congestion) · [`schedule_conflict`](#table-schedule_conflict) · [`flight_setting`](#table-flight_setting) · [`partner_airline_route`](#table-partner_airline_route) · [`airport_approval_policy`](#table-airport_approval_policy) · [`schedule_approval`](#table-schedule_approval) · [`schedule_approval_offer`](#table-schedule_approval_offer)
+**Tables (17):** [`disruption_reason`](#table-disruption_reason) · [`partner_airline`](#table-partner_airline) · [`airport`](#table-airport) · [`airport_fee`](#table-airport_fee) · [`route`](#table-route) · [`flight_pattern`](#table-flight_pattern) · [`flight`](#table-flight) · [`flight_event`](#table-flight_event) · [`flight_event_outbox`](#table-flight_event_outbox) · [`airport_congestion`](#table-airport_congestion) · [`schedule_conflict`](#table-schedule_conflict) · [`flight_setting`](#table-flight_setting) · [`partner_airline_route`](#table-partner_airline_route) · [`airport_approval_policy`](#table-airport_approval_policy) · [`schedule_approval`](#table-schedule_approval) · [`schedule_approval_offer`](#table-schedule_approval_offer) · [`aircraft_request`](#table-aircraft_request)
 
 <a id="table-disruption_reason"></a>
 
@@ -150,9 +150,11 @@ Individual dated flight service, with scheduled and current expected times, airc
 
 **Table-level SQL constraints:** `UNIQUE (flight_number, service_date)` · `CHECK (scheduled_arr_at > scheduled_dep_at)` · `CHECK (arr_at > dep_at)` · `CONSTRAINT flight_timetable_no_aircraft_overlap EXCLUDE USING gist ( aircraft_id WITH =, tstzrange(scheduled_dep_at, scheduled_arr_at) WITH && ) WHERE (status <> 'cancelled')`
 
-**Indexes:** `flight_route_dep_idx` (index; `(route_id, dep_at)`); `flight_dep_at_idx` (index; `(dep_at)`); `flight_arr_at_idx` (index; `(arr_at)`); `flight_aircraft_dep_idx` (index; `(aircraft_id, dep_at)`); `flight_status_dep_idx` (index; `(status, dep_at)`); `flight_pattern_idx` (index; `(pattern_id) WHERE pattern_id IS NOT NULL`).
+**Indexes:** `flight_route_dep_idx` (index; `(route_id, dep_at)`); `flight_dep_at_idx` (index; `(dep_at)`); `flight_arr_at_idx` (index; `(arr_at)`); `flight_aircraft_dep_idx` (index; `(aircraft_id, dep_at)`); `flight_status_dep_idx` (index; `(status, dep_at)`); `flight_pattern_idx` (index; `(pattern_id) WHERE pattern_id IS NOT NULL`); `flight_route_service_date_idx` (index; `(route_id, service_date)`, declared in Part 18 for Feature 3 search).
 
-**Cross-feature linkage:** `aircraft_id` → `aircraft(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `aircraft_id` → `aircraft(id)`. Part 18 also adds `flight_id_route_key UNIQUE (id, route_id)` so a Feature 17 cargo booking can prove its flight is on its route; it changes no row. Declared in Part 18; coordinate any decision to omit with Database Leads.
+
+**Triggers:** `flight_maintenance_availability` (BEFORE INSERT OR UPDATE OF aircraft_id, scheduled_dep_at, scheduled_arr_at, status) calls `check_flight_maintenance_availability()`: a scheduled, delayed, holding or diverted flight cannot be given an aircraft whose `in_maintenance` status period overlaps the flight dates. See [maintenance availability lock](./relationships-and-migrations.md#maintenance-availability-lock).
 
 <a id="table-flight_event"></a>
 
@@ -186,7 +188,7 @@ Immutable record of a flight schedule/status change and the circumstances of tha
 
 **Indexes:** `flight_event_flight_idx` (index; `(flight_id, seq)`); `flight_event_occurred_idx` (index; `(occurred_at)`); `flight_event_reason_idx` (index; `(disruption_reason_code, occurred_at)`).
 
-**Cross-feature linkage:** `old_aircraft_id` → `aircraft(id)`; `new_aircraft_id` → `aircraft(id)`. Declared in Part 9; coordinate any decision to omit with Database Leads.
+**Cross-feature linkage:** `old_aircraft_id` → `aircraft(id)`; `new_aircraft_id` → `aircraft(id)`. Declared in Part 18; coordinate any decision to omit with Database Leads.
 
 <a id="table-flight_event_outbox"></a>
 
@@ -398,6 +400,45 @@ Alternative departure times: a window has an inclusive end; a slot has no end.
 - `UNIQUE (approval_id, starts_at)`
 - `CHECK ((kind = 'window') = (ends_at IS NOT NULL))`
 - `CHECK (ends_at IS NULL OR ends_at > starts_at)`
+
+<a id="table-aircraft_request"></a>
+
+### `aircraft_request`
+
+Scheduler request for an aircraft on a flight, with the fleet controller's offer or rejection and the scheduler's response.
+
+**Important behavior:** Added by migrations `20261206120000_feature2_aircraft_request` and `20261213120000_feature2_aircraft_request_closing`. "Request aircraft": a scheduler asks for an aircraft, a fleet controller offers one or rejects, the scheduler accepts. flight_aircraft_id is the flight's aircraft when a replacement was requested. Expiry is computed by the backend.
+
+| Column                | SQL type      | Constraints / linkage                                                                                      | Meaning                                                                  |
+| --------------------- | ------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `id`                  | `UUID`        | PK; required; default `gen_random_uuid()`                                                                  | Unique identifier for this record.                                       |
+| `purpose`             | `TEXT`        | required; Allowed: new_flight, replacement                                                                 | Why the aircraft is needed (new flight or replacement).                  |
+| `flight_id`           | `UUID`        | FK → `flight(id)`; nullable                                                                                | Related `flight` record (replacement only).                              |
+| `flight_aircraft_id`  | `UUID`        | cross-FK → `aircraft(id)`; nullable                                                                        | Identifier of the related flight aircraft (replacement only; feature 9). |
+| `route_id`            | `UUID`        | FK → `route(id)`; required                                                                                 | Related `route` record.                                                  |
+| `flight_number`       | `TEXT`        | required                                                                                                   | Flight number the request is for.                                        |
+| `service_date`        | `DATE`        | required                                                                                                   | Local service date of the flight.                                        |
+| `dep_at`              | `TIMESTAMPTZ` | required                                                                                                   | Requested departure time.                                                |
+| `arr_at`              | `TIMESTAMPTZ` | required                                                                                                   | Requested arrival time.                                                  |
+| `reason`              | `TEXT[]`      | required; default `'{}'`                                                                                   | Reason codes given by the scheduler (array; empty by default).           |
+| `note`                | `TEXT`        | nullable                                                                                                   | Scheduler's note on the request.                                         |
+| `status`              | `TEXT`        | required; default `'pending'`; Allowed: pending, offered, accepted, rejected, cancelled, expired, consumed | Current lifecycle status.                                                |
+| `offered_aircraft_id` | `UUID`        | cross-FK → `aircraft(id)`; nullable                                                                        | Identifier of the related offered aircraft; owned by feature 9.          |
+| `response_note`       | `TEXT`        | nullable                                                                                                   | Fleet controller's note with the offer or rejection.                     |
+| `requested_by`        | `UUID`        | FK → `staff(id)`; required                                                                                 | Scheduler who made the request.                                          |
+| `requested_at`        | `TIMESTAMPTZ` | required                                                                                                   | Time it was requested.                                                   |
+| `responded_by`        | `UUID`        | FK → `staff(id)`; nullable                                                                                 | Fleet controller who offered an aircraft or rejected the request.        |
+| `responded_at`        | `TIMESTAMPTZ` | nullable                                                                                                   | Time the fleet controller responded.                                     |
+| `resulting_flight_id` | `UUID`        | FK → `flight(id)`; nullable                                                                                | Related `flight` record (new_flight only, set by confirm).               |
+| `closed_by`           | `UUID`        | FK → `staff(id)`; nullable                                                                                 | Staff member who closed the request; NULL when the backend closed it.    |
+| `closed_at`           | `TIMESTAMPTZ` | nullable                                                                                                   | Time the request was closed.                                             |
+| `updated_at`          | `TIMESTAMPTZ` | required; default `now()`                                                                                  | Last modification timestamp (application-maintained).                    |
+
+**Table-level SQL constraints:** `CHECK (arr_at > dep_at)` · `CHECK ((purpose = 'replacement') = (flight_id IS NOT NULL))` · `CHECK ((purpose = 'replacement') = (flight_aircraft_id IS NOT NULL))` · `CHECK (status NOT IN ('offered', 'accepted') OR offered_aircraft_id IS NOT NULL)` · `CHECK (status NOT IN ('offered', 'accepted', 'rejected') OR responded_at IS NOT NULL)` · `CHECK (status <> 'pending' OR (responded_at IS NULL AND offered_aircraft_id IS NULL))` · `CHECK ((responded_by IS NULL) = (responded_at IS NULL))` · `CHECK (closed_by IS NULL OR closed_at IS NOT NULL)` · `CHECK (status <> 'consumed' OR (purpose = 'new_flight' AND resulting_flight_id IS NOT NULL))`
+
+**Indexes:** `aircraft_request_open_uq` (unique; `(flight_number, service_date) WHERE status IN ('pending', 'offered')`); `aircraft_request_requested_at_idx` (index; `(requested_at)`); `aircraft_request_flight_idx` (index; `(flight_id) WHERE flight_id IS NOT NULL`); `aircraft_request_route_idx` (index; `(route_id)`).
+
+**Cross-feature linkage (Part 18):** `flight_aircraft_id` → `aircraft(id)`; `offered_aircraft_id` → `aircraft(id)`.
 
 ---
 

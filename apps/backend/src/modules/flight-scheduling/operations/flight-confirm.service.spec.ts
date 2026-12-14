@@ -29,6 +29,8 @@ describe('FlightConfirmService.confirm', () => {
   }
   const db = {
     route: { findUnique: jest.fn() },
+    flight_setting: { findUnique: jest.fn() },
+    flight_pattern: { findUnique: jest.fn() },
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => {
       const result = await fn(tx)
       order.push('commit')
@@ -39,11 +41,21 @@ describe('FlightConfirmService.confirm', () => {
   const writer = { append: jest.fn() }
   const publisher = { publishCommitted: jest.fn(() => order.push('publish')) }
   const approvals = { consume: jest.fn(), markConsumed: jest.fn() }
-  const service = new FlightConfirmService(db as never, feasibility as never, writer as never, publisher as never, approvals)
+  const requests = { consume: jest.fn() }
+  const service = new FlightConfirmService(
+    db as never,
+    feasibility as never,
+    writer as never,
+    publisher as never,
+    approvals,
+    requests as never,
+    { now: () => new Date('2026-01-01T00:00:00Z') },
+  )
 
   beforeEach(() => {
     jest.clearAllMocks()
     order.length = 0
+    db.flight_setting.findUnique.mockResolvedValue(null)
     db.route.findUnique.mockResolvedValue({
       is_active: true,
       origin: 'ZZB',
@@ -81,6 +93,8 @@ describe('FlightConfirmService.confirm', () => {
       { congestion: true },
     )
     expect(approvals.consume).toHaveBeenCalledWith(tx, expect.objectContaining({ approvalId: APPROVAL, purpose: 'new_flight' }))
+    // closed_at comes from the flight clock, not the machine clock.
+    expect(requests.consume).toHaveBeenCalledWith({ id: 'f-new' }, STAFF, new Date('2026-01-01T00:00:00Z'), tx)
     expect(tx.flight.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ status: 'scheduled', aircraft_id: AIRCRAFT, dep_at: input().scheduled_dep_at, pattern_id: null }),
     })
@@ -92,6 +106,30 @@ describe('FlightConfirmService.confirm', () => {
     )
     expect(publisher.publishCommitted).toHaveBeenCalledWith(['e1'])
     expect(result).not.toHaveProperty('warnings')
+  })
+
+  it('refuses a flight whose number does not use the airline code, and saves nothing', async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    await expect(service.confirm(input({ flight_number: 'SD232' }), STAFF)).rejects.toBeInstanceOf(UnprocessableEntityException)
+    expect(tx.flight.create).not.toHaveBeenCalled()
+  })
+
+  it("accepts a pattern's own number even when it predates the airline code", async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    db.flight_pattern.findUnique.mockResolvedValueOnce({ flight_number: 'SD232' })
+
+    await service.confirm(input({ flight_number: 'SD232', pattern_id: 'p1' }), STAFF)
+
+    expect(tx.flight.create).toHaveBeenCalled()
+  })
+
+  it("refuses a number that is not the pattern's own and does not use the airline code", async () => {
+    db.flight_setting.findUnique.mockResolvedValue({ key: 'airline_code', value: 'XX' })
+    db.flight_pattern.findUnique.mockResolvedValueOnce({ flight_number: 'SD232' })
+
+    await expect(service.confirm(input({ flight_number: 'SD999', pattern_id: 'p1' }), STAFF)).rejects.toBeInstanceOf(
+      UnprocessableEntityException,
+    )
   })
 
   it('is blocked with 409 while schedule_approval is missing; nothing is saved or published', async () => {
@@ -168,7 +206,7 @@ describe('FlightConfirmService.confirm', () => {
 })
 
 describe('FlightConfirmService.confirmBatch', () => {
-  const service = new FlightConfirmService({} as never, {} as never, {} as never, {} as never, {} as never)
+  const service = new FlightConfirmService({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never)
   const confirm = jest.spyOn(service, 'confirm')
   const flight = (number: string, dep: string) =>
     input({ approval_id: `approval-${number}`, flight_number: number, scheduled_dep_at: new Date(dep) })
@@ -185,7 +223,7 @@ describe('FlightConfirmService.confirmBatch', () => {
       return Promise.resolve(done(f.flight_number) as never)
     })
 
-    const { results } = await service.confirmBatch(
+    const { results, summary } = await service.confirmBatch(
       {
         flights: [
           flight('ZZ101', '2026-11-02T01:00:00Z'),
@@ -195,6 +233,7 @@ describe('FlightConfirmService.confirmBatch', () => {
       },
       STAFF,
     )
+    expect(summary).toEqual({ ok: 2, failed: 1 })
 
     expect(results.map((r) => [r.flight_number, r.status])).toEqual([
       ['ZZ101', 201],

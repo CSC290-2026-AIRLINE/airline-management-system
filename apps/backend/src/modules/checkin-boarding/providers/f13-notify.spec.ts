@@ -137,7 +137,25 @@ describe('F13Notify', () => {
     )
   })
 
-  it.each(['boarding_call', 'check_in_cancelled'] as const)('does not forward %s', async (event) => {
+  it('publishes a boarding call for the whole flight, under one id per flight', async () => {
+    const { notify, notifications, db } = setup()
+    db.flight.findUnique.mockResolvedValue({ flight_number: 'AM101' })
+
+    await notify.send('boarding_call', { flightId: FLIGHT_ID, gate: 'B7' })
+    await notify.send('boarding_call', { flightId: FLIGHT_ID, gate: 'B7' })
+
+    const call = {
+      source: '6',
+      sourceEventId: `boarding_call:${FLIGHT_ID}`,
+      eventType: 'boarding_call',
+      flightId: FLIGHT_ID,
+      flightNumber: 'AM101',
+      gate: 'B7',
+    }
+    expect(notifications.publish.mock.calls).toEqual([[call], [call]])
+  })
+
+  it.each(['check_in_cancelled'] as const)('does not forward %s', async (event) => {
     const { notify, notifications, db } = setup()
 
     await notify.send(event, { flightId: FLIGHT_ID, checkInId: CHECK_IN_ID, gate: 'B7', boarded: 1, noShow: 0 })

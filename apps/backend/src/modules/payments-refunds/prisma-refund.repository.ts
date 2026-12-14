@@ -354,6 +354,7 @@ export class PrismaRefundRepository implements RefundRepository {
         payer_customer_id: true,
         currency: true,
         amount_total: true,
+        voucher_amount: true,
         payment_attempt: {
           where: { card_last4: { not: null } },
           orderBy: { created_at: 'desc' },
@@ -378,6 +379,8 @@ export class PrismaRefundRepository implements RefundRepository {
           card_brand: payment.payment_attempt[0]?.card_brand ?? null,
           card_last4: payment.payment_attempt[0]?.card_last4 ?? null,
         },
+        amount_total: num(payment.amount_total),
+        voucher_amount: num(payment.voucher_amount),
         lines: payment.payment_line_payment_line_payment_idTopayment
           .map((line) => ({
             payment_line_id: line.id,
@@ -436,7 +439,7 @@ export class PrismaRefundRepository implements RefundRepository {
     }
   }
 
-  async insertFlightRefunds(eventId: string, refunds: RefundRecord[], at: Date): Promise<RefundRecord[]> {
+  async insertFlightRefunds(eventId: string, refunds: RefundRecord[], at: Date, vouchers: VoucherRecord[] = []): Promise<RefundRecord[]> {
     const created = await this.db.$transaction(async (tx) => {
       const made: RefundRecord[] = []
       for (const refund of refunds) {
@@ -445,6 +448,9 @@ export class PrismaRefundRepository implements RefundRepository {
         const known = await tx.refund.findUnique({ where: { source_key: refund.source_key }, select: { id: true } })
         if (known) continue
         await this.createRefund(tx, refund)
+        /* A voucher's share of the payment comes back as a new voucher, saved with the refund that returns it. */
+        const voucher = vouchers.find((candidate) => candidate.refund_id === refund.id)
+        if (voucher) await this.createVoucher(tx, voucher)
         made.push(refund)
       }
       /* The receipt goes in with the refunds, so an event is either fully handled or not at all. A replay finds it. */

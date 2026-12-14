@@ -1,6 +1,7 @@
 import { StaffBookingLookupService } from './staff-booking-lookup.service'
 import { StaffBookingQueryDto } from './staff-booking-query.dto'
 import { Body, Controller, Headers, Post, Get, Query, Param, ValidationPipe } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { BookingError } from '../common/booking-error'
@@ -16,6 +17,7 @@ export class StaffBookingController {
   ) {}
 
   @Get()
+  @RequireScreen('f03.bookings')
   list(
     @CurrentUser() user: AuthenticatedUser,
     @Query(
@@ -32,10 +34,12 @@ export class StaffBookingController {
   }
 
   @Get(':ref')
+  @RequireScreen('f03.bookings')
   detail(@CurrentUser() user: AuthenticatedUser, @Param('ref') reference: string) {
     return this.lookups.detail(user.id, reference)
   }
   @Post()
+  @RequireScreen('f03.book_for_customer')
   create(
     @CurrentUser() user: AuthenticatedUser,
     @Headers('idempotency-key') key: string | undefined,

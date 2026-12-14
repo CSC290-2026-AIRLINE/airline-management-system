@@ -129,10 +129,11 @@ describe('FlightOperationsService', () => {
         Promise.resolve(flightRow({ id: where.id, status: where.id === CANCELLED ? 'cancelled' : 'scheduled' })),
       )
 
-      const { results } = await service.batchDelay(
+      const { results, summary } = await service.batchDelay(
         { flight_ids: [FLIGHT, CANCELLED, MISSING], reason_code: 'ZZWX', delay_minutes: 45 },
         STAFF,
       )
+      expect(summary).toEqual({ ok: 1, failed: 2 })
 
       expect(results.map((r) => [r.flight_id, r.status])).toEqual([
         [CANCELLED, 409],

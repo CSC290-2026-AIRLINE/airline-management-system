@@ -11,6 +11,16 @@
    components' `dark:` styles override the admin console's light styles for anyone on a dark OS. */
 @custom-variant dark (&:is(.dark *));
 
+/* `print:` also applies while the BI report is being captured for its PDF download (the page carries `.pdf-capture`). */
+@custom-variant print {
+  @media print {
+    @slot;
+  }
+  &:is(.pdf-capture, .pdf-capture *) {
+    @slot;
+  }
+}
+
 /*
  * Tailwind + shadcn/ui theme.
  *

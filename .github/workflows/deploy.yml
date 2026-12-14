@@ -1,0 +1,94 @@
+name: Publish images
+
+# Builds and pushes the three production images. The VM pulls them itself (scripts/deploy.sh).
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-images
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  # Registry paths must be lowercase, so the org name is written out.
+  REGISTRY: ghcr.io/csc290-2026-airline
+
+jobs:
+  ci:
+    if: github.ref == 'refs/heads/dev'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: ci
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - app: backend
+          - app: customer-web
+            clerk_key_var: VITE_CLERK_PUBLISHABLE_KEY_CUSTOMER
+          - app: staff-web
+            clerk_key_var: VITE_CLERK_PUBLISHABLE_KEY_STAFF
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # An empty value would build a web app that cannot sign in or reach the API.
+      - name: Check web build settings
+        if: matrix.clerk_key_var
+        env:
+          API_URL: ${{ vars.VITE_API_URL }}
+          CLERK_KEY: ${{ vars[matrix.clerk_key_var] }}
+        run: |
+          test -n "$API_URL" || { echo "::error::Repository variable VITE_API_URL is not set"; exit 1; }
+          test -n "$CLERK_KEY" || { echo "::error::Repository variable ${{ matrix.clerk_key_var }} is not set"; exit 1; }
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.app }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/${{ matrix.app }}/Dockerfile
+          push: true
+          tags: ${{ env.REGISTRY }}/airline-${{ matrix.app }}:${{ github.sha }}
+          build-args: |
+            VITE_API_URL=${{ vars.VITE_API_URL }}
+            VITE_CLERK_PUBLISHABLE_KEY=${{ matrix.clerk_key_var && vars[matrix.clerk_key_var] || '' }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+
+  # Moves `latest` only once all three images exist, so the VM does not pick up a half-built release.
+  promote:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag this commit as latest
+        run: |
+          for app in backend customer-web staff-web; do
+            docker buildx imagetools create -t "$REGISTRY/airline-$app:latest" "$REGISTRY/airline-$app:$GITHUB_SHA"
+          done

@@ -1,6 +1,7 @@
 import { FullPassportAccess, StaffProfilesGuard } from './staff-profiles.guard'
 import { F7ExceptionFilter, F7ValidationPipe } from '@backend/modules/passenger-profiles/f7-exception.filter'
 import { UseGuards, UseFilters, Controller, Get, Param, ParseUUIDPipe, Query, UsePipes } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { SearchCustomersDto } from './dto/search-customers.dto'
@@ -37,6 +38,7 @@ const CUSTOMER_VALIDATION_PIPE = new F7ValidationPipe({ transform: true, whiteli
  */
 @UsePipes(CUSTOMER_VALIDATION_PIPE)
 @UseFilters(F7ExceptionFilter)
+@RequireScreen('f07.customer_search', 'f03.book_for_customer')
 @UseGuards(StaffProfilesGuard)
 @Controller('staff/customers')
 export class CustomerProfilesController {

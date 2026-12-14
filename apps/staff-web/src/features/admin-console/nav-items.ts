@@ -1,9 +1,12 @@
 import {
   Accessibility,
+  Banknote,
   CalendarClock,
+  Bot,
   ChartColumn,
   Globe,
   Gauge,
+  Gift,
   ClipboardCheck,
   DoorOpen,
   FileText,
@@ -33,10 +36,13 @@ import {
   Tag,
   Ticket,
   Truck,
+  TriangleAlert,
+  Undo2,
   UserCheck,
   UserPlus,
   Users,
   Utensils,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -59,8 +65,10 @@ export type NavRoute =
   | '/payments/my-pay'
   // Feature 14 (Business intelligence).
   | '/bi'
+  // Feature 16 (IoT robot reports).
+  | '/reports'
 
-/** Sidebar contents, shared by the live sidebar and the Role access "Preview as user". `code` is the registered screen code. */
+/** Sidebar contents, shared by the live sidebar and the Role access "Preview role". `code` is the registered screen code. */
 export interface NavItem {
   label: string
   icon: LucideIcon
@@ -71,6 +79,9 @@ export interface NavItem {
 
 /** Feature 14: the Business intelligence page (`/bi`), with its own tabs for each report. */
 export const BI_ITEM: NavItem = { label: 'Business intelligence', icon: ChartColumn, to: '/bi', activePrefix: '/bi' }
+
+/** Feature 16: the airport robot's usage reports (`/reports`), under the screen code `f16.reports`. */
+export const REPORTS_ITEM: NavItem = { label: 'Robot reports', icon: Bot, to: '/reports', activePrefix: '/reports' }
 
 export const GROUPS: { label: string; items: NavItem[] }[] = [
   // Only screens with a page behind them are listed. A team adds its group here when its routes exist.
@@ -159,10 +170,12 @@ export const BAGGAGE_DESK_SCREEN = 'f10.baggage'
 
 /** The Feature 10 (lost and found baggage) staff pages. */
 export const BAGGAGE_ITEMS = [
-  { to: '/baggage/lost-bag-cases', code: BAGGAGE_DESK_SCREEN, label: 'Lost bag cases', icon: Luggage },
-  { to: '/baggage/found-bags', code: BAGGAGE_DESK_SCREEN, label: 'Found bags', icon: PackageSearch },
-  { to: '/baggage/match-review', code: BAGGAGE_DESK_SCREEN, label: 'Match review', icon: GitCompareArrows },
-  { to: '/baggage/deliveries', code: BAGGAGE_DESK_SCREEN, label: 'Deliveries', icon: Truck },
+  // The page opens with the baggage desk screen. The settings card inside it checks the settings screen itself, so a
+  // role that only holds the settings screen does not get a page whose desk calls would all be refused.
+  { to: '/baggage/lost-bag-cases', screens: [BAGGAGE_DESK_SCREEN], label: 'Lost bag cases', icon: Luggage },
+  { to: '/baggage/found-bags', screens: [BAGGAGE_DESK_SCREEN], label: 'Found bags', icon: PackageSearch },
+  { to: '/baggage/match-review', screens: [BAGGAGE_DESK_SCREEN], label: 'Match review', icon: GitCompareArrows },
+  { to: '/baggage/deliveries', screens: [BAGGAGE_DESK_SCREEN], label: 'Deliveries', icon: Truck },
 ] as const
 
 /** The Feature 11 (loyalty programme) staff pages. */
@@ -189,3 +202,13 @@ export const CATERING_ITEMS = [
   { to: '/catering/stock', label: 'Stock', icon: Package },
   { to: '/catering/flight-report', label: 'Flight Report', icon: FileText },
 ] as const
+
+/** The Payments & Refunds screens (Feature 5), in the F5 frames' order. Pay Runs and My Pay are Feature 5c's (crew pay). */
+export const PAYMENTS_ITEMS: (NavItem & { to: NonNullable<NavItem['to']> })[] = [
+  { label: 'Payment Lookup', icon: Search, to: '/payments/lookup' },
+  { label: 'Refund Queue', icon: Undo2, to: '/payments/refunds' },
+  { label: 'Compensation & Vouchers', icon: Gift, to: '/payments/compensation' },
+  { label: 'Payment Exceptions', icon: TriangleAlert, to: '/payments/exceptions' },
+  { label: 'Pay Runs', icon: Banknote, to: '/payments/pay-runs' },
+  { label: 'My Pay', icon: Wallet, to: '/payments/my-pay' },
+]

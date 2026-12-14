@@ -1,6 +1,6 @@
 import { ForbiddenException, NotFoundException, ValidationPipe } from '@nestjs/common'
 import { BiDashboardsController } from './bi-dashboards.controller'
-import { BiFilterDto, BiFinanceQueryDto } from './dto/bi-filter.dto'
+import { BiFilterDto, BiFinanceQueryDto, BiPageQueryDto } from './dto/bi-filter.dto'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 jest.mock('./bi-query.service', () => ({ BiQueryService: class {} }))
@@ -11,13 +11,20 @@ function setup() {
   const query = {
     dailyMetrics: jest.fn().mockResolvedValue([]),
     bookingsByRoute: jest.fn().mockResolvedValue([]),
+    bookingsByRouteCount: jest.fn().mockResolvedValue(0),
+    flightCount: jest.fn().mockResolvedValue(0),
     bookingDays: jest.fn().mockResolvedValue([]),
     flights: jest.fn().mockResolvedValue([]),
     cabins: jest.fn().mockResolvedValue([]),
     delayCauses: jest.fn().mockResolvedValue([]),
   }
   const finance = { forMonth: jest.fn(), upcomingPayments: jest.fn() }
-  return { etl, query, finance, controller: new BiDashboardsController(etl as never, query as never, finance as never) }
+  return {
+    etl,
+    query,
+    finance,
+    controller: new BiDashboardsController(etl as never, query as never, finance as never, {} as never, {} as never),
+  }
 }
 
 describe('BI endpoint contracts', () => {
@@ -110,6 +117,78 @@ describe('BI panel CSV exports', () => {
     expect(screens('exportExtraRevenue')).toEqual(['f14.finance'])
     expect(screens('exportExtraRevenue')).toEqual(screens('extraRevenue'))
     expect(screens('exportAircraftUse')).toEqual(screens('aircraftUse'))
+  })
+})
+
+describe('BI drill-down paging', () => {
+  const flightRow = {
+    flight_id: 'f1',
+    flight_number: 'FL100',
+    flight_date: '2026-10-01',
+    origin: 'BKK',
+    destination: 'NRT',
+    status: 'departed',
+    delay_minutes: 40,
+    cause: 'weather',
+    seat_sold: 100,
+    seat_available: 150,
+    revenue_amount: 1000,
+    refund_amount: 0,
+  }
+
+  it('reads one page of flights and the total, with the filters but not the page fields', async () => {
+    const { controller, query } = setup()
+    query.flights.mockResolvedValue([flightRow])
+    query.flightCount.mockResolvedValue(61)
+    const result = await controller.flights({ from: '2026-10-01', route_id: undefined, limit: 10, offset: 20 })
+    expect(result.total).toBe(61)
+    expect(result.rows).toHaveLength(1)
+    expect(result.rows[0]).toMatchObject({ flight_number: 'FL100', route: 'BKK – NRT', revenue: 1000 })
+    expect(query.flights).toHaveBeenCalledWith({ from: '2026-10-01', route_id: undefined }, { limit: 10, offset: 20 })
+    expect(query.flightCount).toHaveBeenCalledWith({ from: '2026-10-01', route_id: undefined })
+  })
+
+  it('starts on the first page of the default size when no page is asked for', async () => {
+    const { controller, query } = setup()
+    await controller.flights({})
+    expect(query.flights).toHaveBeenCalledWith({}, { limit: 25, offset: 0 })
+    await controller.bookings({})
+    expect(query.bookingsByRoute).toHaveBeenCalledWith({}, { limit: 25, offset: 0 })
+  })
+
+  it('reads one page of bookings and the total', async () => {
+    const { controller, query } = setup()
+    const row = { booking_date: '2026-10-03', origin: 'BKK', destination: 'NRT', booking_count: 7, cancellation_count: 2 }
+    query.bookingsByRoute.mockResolvedValue([row])
+    query.bookingsByRouteCount.mockResolvedValue(40)
+    expect(await controller.bookings({ limit: 10, offset: 10 })).toEqual({ rows: [row], total: 40 })
+    expect(query.bookingsByRoute).toHaveBeenCalledWith({}, { limit: 10, offset: 10 })
+  })
+
+  it('still exports every flight, unpaged', async () => {
+    const { controller, query } = setup()
+    query.flights.mockResolvedValue([flightRow])
+    const response = { setHeader: jest.fn() }
+    await controller.exportFlights({ from: '2026-10-01' }, response as never)
+    expect(query.flights).toHaveBeenCalledWith({ from: '2026-10-01' })
+  })
+})
+
+describe('BI page query validation', () => {
+  const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })
+  it('turns the page fields from text into numbers', async () => {
+    await expect(
+      pipe.transform({ limit: '10', offset: '20', route_id: undefined }, { type: 'query', metatype: BiPageQueryDto }),
+    ).resolves.toMatchObject({
+      limit: 10,
+      offset: 20,
+    })
+  })
+  it.each([{ limit: '0' }, { limit: '1001' }, { limit: '2.5' }, { limit: 'many' }, { offset: '-1' }])('rejects %j', async (query) => {
+    await expect(pipe.transform(query, { type: 'query', metatype: BiPageQueryDto })).rejects.toBeDefined()
+  })
+  it('does not let the other endpoints take page fields', async () => {
+    await expect(pipe.transform({ limit: '10' }, { type: 'query', metatype: BiFilterDto })).rejects.toBeDefined()
   })
 })
 

@@ -1,3 +1,4 @@
+import type { AwardTaxes } from '../flow/miles'
 import { useAppAuth } from '@customer-web/auth/AuthProvider'
 import type {
   ApiErrorBody,
@@ -61,6 +62,14 @@ export function useBookingPnrApi() {
     return (await response.json()) as HoldBookingResponse
   }
 
+  async function getAwardTaxes(): Promise<AwardTaxes> {
+    const response = await fetchWithAuth('/api/bookings/quotes/award-taxes')
+    if (!response.ok) {
+      throw await readError(response)
+    }
+    return (await response.json()) as AwardTaxes
+  }
+
   async function devConfirmBooking(reference: string, options: { addInsurance?: boolean } = {}): Promise<ConfirmBookingResult> {
     const response = await fetchWithAuth(`/api/dev/bookings/${encodeURIComponent(reference)}/confirm`, {
       method: 'POST',
@@ -75,13 +84,21 @@ export function useBookingPnrApi() {
 
   /**
    * Pays for a held booking (Feature 5a). The idempotency key makes a double click or a second tab the same checkout. The
-   * add-on insurance, when ticked, is paid with the fare.
+   * add-on insurance, when ticked, is paid with the fare, and a voucher code takes its value off what the card pays.
    */
-  async function checkoutBooking(reference: string, options: { addInsurance?: boolean }, idempotencyKey: string): Promise<CheckoutResult> {
+  async function checkoutBooking(
+    reference: string,
+    options: { addInsurance?: boolean; voucherCode?: string },
+    idempotencyKey: string,
+  ): Promise<CheckoutResult> {
     const response = await fetchWithAuth('/api/checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ booking_reference: reference, ...(options.addInsurance ? { add_insurance: true } : {}) }),
+      body: JSON.stringify({
+        booking_reference: reference,
+        ...(options.addInsurance ? { add_insurance: true } : {}),
+        ...(options.voucherCode ? { voucher_code: options.voucherCode } : {}),
+      }),
     })
     if (!response.ok) {
       throw await readError(response)
@@ -164,6 +181,7 @@ export function useBookingPnrApi() {
   return {
     getBooking,
     holdBooking,
+    getAwardTaxes,
     devConfirmBooking,
     checkoutBooking,
     getInsuranceOffer,

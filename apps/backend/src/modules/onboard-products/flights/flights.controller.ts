@@ -16,6 +16,7 @@
 // Creates are POST, edits are PUT, and there is no PATCH.
 
 import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 import { ApiErrorException } from '../common/api-error'
 import { StaffAuth } from '../common/staff-auth.decorator'
 import { CurrentStaff } from '../common/staff.decorator'
@@ -97,6 +98,7 @@ export class FlightsController {
   // The catering order of this flight: required, available and short
   // quantities per line.
   @Get('catering-order')
+  @RequireScreen('f12.catering_orders')
   async getCateringOrder(@Param('flightId') flightId: string) {
     return this.cateringOrders.get(flightId)
   }
@@ -105,12 +107,14 @@ export class FlightsController {
   // generated at the cutoff, so a refresh before it is refused with
   // ORDER_NOT_YET_DUE. It is idempotent.
   @Post('catering-order')
+  @RequireScreen('f12.catering_orders')
   async refreshCateringOrder(@Param('flightId') flightId: string, @CurrentStaff() staff: StaffContext) {
     return this.cateringOrders.refresh(flightId, staff.id)
   }
 
   // Mark the order loaded, after the stock transfer.
   @Put('catering-order/loaded')
+  @RequireScreen('f12.catering_orders')
   async markCateringOrderLoaded(@Param('flightId') flightId: string, @CurrentStaff() staff: StaffContext) {
     return this.cateringOrders.markLoaded(flightId, staff.id)
   }
@@ -119,6 +123,7 @@ export class FlightsController {
   // expiry first. Safe to retry: the quantity already transferred is
   // subtracted first.
   @Post('stock-transfers')
+  @RequireScreen('f12.catering_orders')
   async transferStock(@Param('flightId') flightId: string, @CurrentStaff() staff: StaffContext) {
     await this.cateringOrders.assertTransferReady(flightId)
     return this.transfers.transferCateringOrder(flightId, staff.id)
@@ -127,6 +132,7 @@ export class FlightsController {
   // The flight report, with the served, sold, wasted and damaged
   // quantities per line.
   @Get('flight-report')
+  @RequireScreen('f12.flight_report')
   async getFlightReport(@Param('flightId') flightId: string) {
     const report = await this.reports.getByFlight(flightId)
     return report ?? null
@@ -135,30 +141,35 @@ export class FlightsController {
   // Submit the flight report. It applies the completion rules and
   // closes the catering order.
   @Put('flight-report')
+  @RequireScreen('f12.flight_report')
   async submitFlightReport(@Param('flightId') flightId: string, @Body() body: unknown, @CurrentStaff() staff: StaffContext) {
     return this.reports.submit(flightId, parseReportInput(body), staff.id)
   }
 
   // The on-board sales of this flight.
   @Get('sales')
+  @RequireScreen('f12.flight_report')
   async listSales(@Param('flightId') flightId: string) {
     return this.sales.listByFlight(flightId)
   }
 
   // Record an on-board sale, once F5 confirmed the payment.
   @Post('sales')
+  @RequireScreen('f12.flight_report')
   async createSale(@Param('flightId') flightId: string, @Body() body: unknown) {
     return this.sales.create(flightId, parseSaleInput(body))
   }
 
   // Edit a recorded sale: the quantity and the selling price.
   @Put('sales/:saleId')
+  @RequireScreen('f12.flight_report')
   async updateSale(@Param('flightId') flightId: string, @Param('saleId') saleId: string, @Body() body: unknown) {
     return this.sales.update(flightId, saleId, parseSalePatch(body))
   }
 
   // Remove a recorded sale.
   @Delete('sales/:saleId')
+  @RequireScreen('f12.flight_report')
   async deleteSale(@Param('flightId') flightId: string, @Param('saleId') saleId: string) {
     await this.sales.delete(flightId, saleId)
     return null
@@ -166,6 +177,7 @@ export class FlightsController {
 
   // The resolved settings of every cabin on this flight.
   @Get('cabin-settings')
+  @RequireScreen('f12.flight_report')
   async getCabinSettings(@Param('flightId') flightId: string) {
     return this.cabinSettings.resolveAllForFlight(flightId)
   }

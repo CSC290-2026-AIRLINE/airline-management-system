@@ -72,6 +72,11 @@ Append-only record of actions, actors, changed entities, and masked before/after
 
 **Indexes:** `audit_log_occurred_idx` (index; `(occurred_at DESC)`); `audit_log_feature_idx` (index; `(source_feature, occurred_at DESC)`); `audit_log_actor_idx` (index; `(actor_type, actor_id, occurred_at DESC)`); `audit_log_entity_idx` (index; `(entity_type, entity_id, occurred_at DESC)`).
 
+## Other feature integration
+
+- **Audit FKs:** `loyalty_transaction.audit_log_id` (F11 adjustments), `refund.audit_log_id` (F5 approvals outside policy) and `pay_run.audit_log_id` (F5 override approvals) reference `audit_log(id)` through Part 18 FKs. The append-only trigger still blocks updates and deletes on audited rows.
+- **Screens:** `seed.ts` now fills `screen` and `role_screen` from each module's screen constants (for example `F04_SCREENS`, `F06_SCREENS`, `F13_SCREENS`) for development and CI. A production screen catalogue still needs approval.
+
 ## F8 audit integration contract
 
 F8 requires every staff write, publish action and company-rule override to be sent to `audit_log` (append-only). **Actual F15 columns and allowed actions govern the write**: `actor_id` corresponds to `user.id` per SQL comments, while F8’s `rule_break.overridden_by` references `staff.id`; write a supported action such as `create`, `update` or `status_change` with `source_feature = '8'`. F8 tables and override constraints are committed, but no F8 audit writer is implemented. See [F8 dictionary](./f8-crew-management-and-rostering.md).

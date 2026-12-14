@@ -16,9 +16,6 @@ export type MaintenanceType = (typeof MAINTENANCE_TYPES)[number]
 export const CABIN_CLASSES = ['first', 'business', 'premium_economy', 'economy'] as const
 export type CabinClass = (typeof CABIN_CLASSES)[number]
 
-export const TURNAROUND_TASK_STATUSES = ['pending', 'in_progress', 'completed', 'skipped'] as const
-export type TurnaroundTaskStatus = (typeof TURNAROUND_TASK_STATUSES)[number]
-
 export interface AircraftStatusSummary {
   status: AircraftStatus
   origin: string | null
@@ -105,25 +102,6 @@ export interface MaintenanceWindow {
   /** `in_progress` is derived by the backend from the planned start date on the simulation clock. */
   status: string
   status_period_id: string | null
-}
-
-export interface TurnaroundTask {
-  id: string
-  task_type: string
-  status: TurnaroundTaskStatus
-  started_at: string | null
-  completed_at: string | null
-}
-
-export interface Turnaround {
-  id: string
-  aircraft_id: string
-  flight_id: string
-  airport_code: string
-  arrived_at: string
-  is_ready: boolean
-  ready_at: string | null
-  tasks: TurnaroundTask[]
 }
 
 export interface FleetReserve {

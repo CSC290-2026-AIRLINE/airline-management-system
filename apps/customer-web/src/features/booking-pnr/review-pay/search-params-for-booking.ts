@@ -1,4 +1,5 @@
 import type { FlightSearchParams } from '../../booking-search/search-params'
+import type { AwardSearchParams } from '../../loyalty/award-search'
 import type { BookingDetail } from '../api/types'
 
 const LEG_KEYS = ['leg1', 'leg2', 'leg3', 'leg4', 'leg5'] as const
@@ -35,4 +36,17 @@ export function searchParamsForBooking(booking: BookingDetail): FlightSearchPara
   // The results are searched right away, so the customer sees the other flights without pressing anything.
   params.submitted = 1
   return params
+}
+
+/** The loyalty search that finds the flights of a miles booking again: the first two segments are the way out and back. */
+export function awardSearchForBooking(booking: BookingDetail): AwardSearchParams {
+  const [out, back] = [...booking.segments].sort((a, b) => a.segmentOrder - b.segmentOrder)
+  return {
+    from: out?.origin,
+    to: out?.destination,
+    date: out?.serviceDate,
+    back: back?.serviceDate,
+    adults: booking.passengers.filter((passenger) => passenger.passengerType === 'adult').length,
+    children: booking.passengers.filter((passenger) => passenger.passengerType === 'child').length,
+  }
 }

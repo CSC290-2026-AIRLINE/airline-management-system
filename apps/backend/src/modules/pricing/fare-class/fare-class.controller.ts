@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Put, Post, Query, UsePipes } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UsePipes } from '@nestjs/common'
+import { PricingStaffGuard } from '../pricing.guard'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { CreateFareClassDto } from './dto/create-fare-class.dto'
@@ -6,13 +7,17 @@ import { UpdateFareClassDto } from './dto/update-fare-class.dto'
 import { UpdateFareRuleDto } from './dto/update-fare-rule.dto'
 import { FareClassService } from './fare-class.service'
 import { pricingValidationPipe } from '../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/fare-classes')
+@RequireScreen('f04.fare_setup')
+@UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class FareClassController {
   constructor(private readonly fareClassService: FareClassService) {}
 
   @Get()
+  @RequireScreen('f04.fare_setup', 'f04.taxes_promos')
   findAll(@Query('include_inactive') includeInactive?: string) {
     return this.fareClassService.findAll(includeInactive === 'true')
   }

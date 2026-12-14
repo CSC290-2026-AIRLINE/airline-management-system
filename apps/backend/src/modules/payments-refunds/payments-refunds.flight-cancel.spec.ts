@@ -152,4 +152,60 @@ describe('PaymentsRefundsService — the airline cancels a flight (flight.cancel
     repo.paidOnFlight.set(FLIGHT, [paid('pay-a', 'AAA111', [['l1', 10]])])
     expect(await svc.catchUpFlightCancellations()).toBe(1)
   })
+
+  describe('a payment a voucher helped pay', () => {
+    function withVoucher(payment: PaidOnFlight, amountTotal: number, voucherAmount: number): PaidOnFlight {
+      return { ...payment, amount_total: amountTotal, voucher_amount: voucherAmount }
+    }
+
+    it('sends only the card share back to the card and returns the voucher share as a new voucher', async () => {
+      const { repo, svc, cardPort } = setup({})
+      // A 300 payment of which a voucher paid 75: the whole 300 is refunded, 225 to the card and 75 as a voucher.
+      repo.paidOnFlight.set(FLIGHT, [withVoucher(paid('pay-a', 'AAA111', [['l1', 300]]), 300, 75)])
+
+      await svc.handleFlightCancelled(event('ev-1', 1))
+
+      const [refund] = await repo.listRefunds()
+      expect(refund).toMatchObject({ amount: 300, voucher_amount: 75, status: 'processing' })
+      expect(cardPort!.refundToCard).toHaveBeenCalledWith(expect.objectContaining({ payment_id: 'pay-a', amount: 225 }))
+      const vouchers = await repo.listVouchers()
+      expect(vouchers).toHaveLength(1)
+      expect(vouchers[0]).toMatchObject({ amount: 75, currency: 'USD', customer_id: 'customer-1', refund_id: refund.id, status: 'active' })
+      expect(refund.context.voucher_code).toBe(vouchers[0].code)
+    })
+
+    it('settles a payment the voucher paid in full without asking the card, and reverses the payment', async () => {
+      const { repo, svc, cardPort } = setup({})
+      // The payment took 120 in all, so a refund of 120 leaves nothing on it.
+      jest.spyOn(repo, 'findBooking').mockResolvedValue({ ...booking('pay-a', 'AAA111'), total: 120 })
+      repo.paidOnFlight.set(FLIGHT, [withVoucher(paid('pay-a', 'AAA111', [['l1', 120]]), 120, 120)])
+
+      await svc.handleFlightCancelled(event('ev-1', 1))
+
+      expect(cardPort!.refundToCard).not.toHaveBeenCalled()
+      const [refund] = await repo.listRefunds()
+      expect(refund).toMatchObject({ amount: 120, voucher_amount: 120, status: 'succeeded' })
+      expect(refund.completed_at).not.toBeNull()
+      expect(refund.context.credit_note_number).toBe('CN-1')
+      expect(cardPort!.recordRefundSucceeded).toHaveBeenCalledWith(
+        expect.objectContaining({ payment_id: 'pay-a', refund_id: refund.id, amount: 120, fully_refunded: true }),
+      )
+      expect(await repo.listVouchers()).toEqual([expect.objectContaining({ amount: 120, refund_id: refund.id })])
+    })
+
+    it('issues no voucher for a payment no voucher helped pay, and a replay issues none again', async () => {
+      const { repo, svc } = setup({})
+      repo.paidOnFlight.set(FLIGHT, [
+        withVoucher(paid('pay-a', 'AAA111', [['l1', 100]]), 100, 0),
+        withVoucher(paid('pay-b', 'BBB222', [['l2', 100]]), 100, 40),
+      ])
+
+      await svc.handleFlightCancelled(event('ev-1', 1))
+      await svc.handleFlightCancelled(event('ev-1', 1))
+
+      const vouchers = await repo.listVouchers()
+      expect(vouchers).toHaveLength(1)
+      expect(vouchers[0].amount).toBe(40)
+    })
+  })
 })

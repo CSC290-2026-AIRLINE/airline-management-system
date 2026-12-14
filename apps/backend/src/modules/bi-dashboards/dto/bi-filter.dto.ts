@@ -1,4 +1,5 @@
-import { IsDateString, IsIn, IsOptional, IsUUID, Matches, Validate, ValidatorConstraint } from 'class-validator'
+import { Type } from 'class-transformer'
+import { IsDateString, IsIn, IsInt, IsOptional, IsUUID, Matches, Max, Min, Validate, ValidatorConstraint } from 'class-validator'
 import type { ValidationArguments, ValidatorConstraintInterface } from 'class-validator'
 import { CABIN_KEYS, DELAY_CAUSES, PERIOD_GROUPS, REVENUE_MODES } from './bi-options'
 import type { CabinKey, DelayCause, PeriodGroup, RevenueMode } from './bi-options'
@@ -52,6 +53,28 @@ export class BiFilterDto {
   @IsOptional()
   @IsIn(['true', 'false'])
   departed_only?: 'true' | 'false'
+}
+
+/** Most rows one request may return: a screen's pages are small, and its "Show all" mode asks for this many at most. */
+export const BI_MAX_PAGE_SIZE = 1000
+export const BI_DEFAULT_PAGE_SIZE = 25
+
+/** The filters plus one page of rows, for the drill-down lists. The CSV exports take the filters alone and return every row. */
+export class BiPageQueryDto extends BiFilterDto {
+  /** Rows on the page. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(BI_MAX_PAGE_SIZE)
+  limit?: number
+
+  /** Rows to skip, a multiple of `limit` for the page number the screen asks for. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number
 }
 
 /** `YYYY-MM` for the finance month selector. */

@@ -119,13 +119,85 @@ token, and runs once per boot.
 | `code`       | string | yes      | Format `f<feature_no>.<snake_name>` per `schema.sql`. Lowercase letters, digits, `_`, `-` only. ≤ 64 chars. |
 | `name`       | string | yes      | Human-readable, ≤ 120 chars.                                                                                |
 | `kind`       | enum   | yes      | One of `core`, `admin`, `assignable`.                                                                       |
-| `feature_no` | string | yes      | The feature number, zero-padded to two digits (`"03"`). It groups the screen in the Role access matrix.     |
+| `feature_no` | string | yes      | The feature number, zero-padded to two digits (`"03"`). The Role access matrix searches on it (`F4`).       |
 
 `kind` semantics:
 
 - `core` — always visible (e.g. Home, My profile). **Cannot be granted** to a role.
 - `admin` — only reachable from inside an admin workspace, like this console. **Cannot be granted** to a role.
 - `assignable` — any role's grants can include this screen. **This is what you want for your real screens.**
+
+---
+
+## 2a. Protect your staff routes with `@RequireScreen`
+
+Registering a screen tells the admin console it exists. It does **not** stop a staff
+member without the grant from calling your endpoint — for that, name the screen on the
+route:
+
+```ts
+import { Controller, Get } from '@nestjs/common'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
+
+@Controller('staff/route-plans')
+@RequireScreen('f03.route_plans')
+export class RoutePlansController {
+  @Get()
+  list() {
+    return this.plans.list()
+  }
+}
+```
+
+`RequireScreen` attaches Feature 15's `ScreenAccessGuard` to the route. The guard asks
+the same question `GET /api/me/screens` answers — "may this role open this screen?" —
+and refuses with `403` and an `access_denied` row in the audit log when it may not.
+
+### The rules
+
+| Rule                                                 | Why                                                                                                                                                       |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Put it **above** the feature's own `@UseGuards(...)` | Decorators apply bottom-up, so the staff guard runs first. A customer token then gets the staff message, not the screen 403 with an audit row against it. |
+| One screen per page                                  | The screen is the page's identity. A role granted `f03.bookings` should get the bookings page and nothing else.                                           |
+| Several screens for a shared route                   | A route two pages call names both: `@RequireScreen('f02.airports', 'f12.stock')`. Holding **either** one opens it.                                        |
+| The code must be registered                          | A code that is not in the `screen` table is refused, not ignored — a typo cannot open a route.                                                            |
+| A customer's own routes stay open                    | A route a customer token reaches (`POST /api/checkout`, `GET /api/payments/:id`) carries no staff screen.                                                 |
+
+`@RequireScreen` also works on a single route, which overrides the controller's screen:
+
+```ts
+@Get('summary')
+@RequireScreen('f12.flight_report')
+summary() {
+  return this.report.summary()
+}
+```
+
+### What the module needs
+
+The guard writes the refusal to the audit log, so the module must import the audit
+writer:
+
+```ts
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
+
+@Module({ imports: [AuditModule], controllers: [RoutePlansController] })
+export class RoutePlansModule {}
+```
+
+`DbService` is global, so there is nothing else to wire. A test module for a controller
+that carries `@RequireScreen` needs the same two providers — `admin-console/testing/screen-access-providers.ts`
+has them ready:
+
+```ts
+providers: [...screenAccessProviders('cs-agent'), ...]
+```
+
+### The whole staff app now does this
+
+Every staff route names its screen, and `menu-screen-guards.spec.ts` in
+`apps/backend/src/modules/admin-console/` fails the build when one does not. If your
+feature adds a staff route, add the screen with it — the spec will tell you.
 
 ---
 
@@ -305,6 +377,12 @@ GET /api/admin/screens
 Returns the registry grouped by feature so the admin console can render the
 matrix. **You don't need to call this from your feature** — the admin console
 reads it directly.
+
+The matrix itself groups the screens by the **menu page** behind them, not by
+the feature number: your screens sit under the sidebar group your pages live in
+(Feature 13 under "Service & Compensation", Features 3 and 7 under one "Customer
+Management" group). A screen with no page yet still gets a row of its own, so
+it stays grantable — add the page to the sidebar and the screen moves into it.
 
 ```json
 {
@@ -541,25 +619,27 @@ entry with a clear `summary` such as "correcting booking#1234 status (was X)".
 
 ## 6. Quick reference — what calls what
 
-| Caller                           | Endpoint                           | Auth      | Purpose                                              |
-| -------------------------------- | ---------------------------------- | --------- | ---------------------------------------------------- |
-| Your feature (backend module)    | `registerSelfScreens([...])`       | n/a       | Register the screens your feature exposes, on boot.  |
-| Admin console (frontend)         | `POST /api/admin/roles`            | admin     | Create a role, with its first grants.                |
-| Admin console (frontend)         | `DELETE /api/admin/roles/:id`      | admin     | Remove a role, moving its staff to another role.     |
-| Admin console (frontend)         | `GET /api/admin/screens`           | admin     | Render the matrix.                                   |
-| Admin console (frontend)         | `GET /api/admin/roles`             | admin     | Render the role selector and staff count.            |
-| Admin console (frontend)         | `GET /api/admin/roles/:id/screens` | admin     | Show which `assignable` screens a role has.          |
-| Admin console (frontend)         | `PUT /api/admin/roles/:id/screens` | admin     | Save the matrix; writes the audit row with it.       |
-| Your feature (frontend, on boot) | `GET /api/me/screens`              | signed-in | Filter your nav to what the signed-in user can open. |
-| Your feature (backend service)   | `AuditService.write(...)`          | n/a       | Record a sensitive / important action.               |
-| Admin console (frontend)         | `GET /api/admin/audit-log`         | admin     | Show the audit log, optionally filtered by feature.  |
-| Admin console (frontend)         | `GET /api/admin/audit-log/:id`     | admin     | Show one entry's full payload.                       |
+| Caller                            | Endpoint                           | Auth      | Purpose                                              |
+| --------------------------------- | ---------------------------------- | --------- | ---------------------------------------------------- |
+| Your feature (backend module)     | `registerSelfScreens([...])`       | n/a       | Register the screens your feature exposes, on boot.  |
+| Your feature (backend controller) | `@RequireScreen('f03.x')`          | n/a       | Refuse a caller whose role may not open the screen.  |
+| Admin console (frontend)          | `POST /api/admin/roles`            | admin     | Create a role, with its first grants.                |
+| Admin console (frontend)          | `DELETE /api/admin/roles/:id`      | admin     | Remove a role, moving its staff to another role.     |
+| Admin console (frontend)          | `GET /api/admin/screens`           | admin     | Render the matrix.                                   |
+| Admin console (frontend)          | `GET /api/admin/roles`             | admin     | Render the role selector and staff count.            |
+| Admin console (frontend)          | `GET /api/admin/roles/:id/screens` | admin     | Show which `assignable` screens a role has.          |
+| Admin console (frontend)          | `PUT /api/admin/roles/:id/screens` | admin     | Save the matrix; writes the audit row with it.       |
+| Your feature (frontend, on boot)  | `GET /api/me/screens`              | signed-in | Filter your nav to what the signed-in user can open. |
+| Your feature (backend service)    | `AuditService.write(...)`          | n/a       | Record a sensitive / important action.               |
+| Admin console (frontend)          | `GET /api/admin/audit-log`         | admin     | Show the audit log, optionally filtered by feature.  |
+| Admin console (frontend)          | `GET /api/admin/audit-log/:id`     | admin     | Show one entry's full payload.                       |
 
 ---
 
 ## 7. Things that break if you skip this
 
 - Your screens won't appear in the Role access tab → admins can't grant your feature to any role.
+- Your staff routes will answer anyone with a valid token → name the screen with `@RequireScreen` (section 2a). Hiding the page in the frontend is not access control.
 - If you register only some of your screens in one call, the ones you left out are turned off and leave every menu — list them all together.
 - Your audit writes will still work (the `audit_log` table is open to features) but no one will be able to find them by feature number if you use a number that hasn't been documented here.
 

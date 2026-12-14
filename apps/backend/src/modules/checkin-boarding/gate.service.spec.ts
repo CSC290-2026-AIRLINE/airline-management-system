@@ -20,12 +20,13 @@ import {
   LoggerAudit,
   LoggerNotify,
 } from './providers/fixture-providers'
+import type { PoliceProvider } from './providers/providers'
 import { CheckInStore } from './store/checkin-store'
 
 const staff: Actor = { userId: 'user-staff', staffId: 'staff-demo' }
 const cust: Actor = { userId: 'user-anna', staffId: null }
 
-function build() {
+function build(police: PoliceProvider = new FixturePolice()) {
   const clock = new FixtureClock()
   const store = new CheckInStore(clock)
   const payments = new FixturePayments()
@@ -66,20 +67,7 @@ function build() {
     checkins,
     store,
   )
-  const gate = new GateService(
-    clock,
-    flights,
-    bookings,
-    new FixturePolice(),
-    seats,
-    screening,
-    sensor,
-    notify,
-    audit,
-    settings,
-    checkins,
-    store,
-  )
+  const gate = new GateService(clock, flights, bookings, police, seats, screening, sensor, notify, audit, settings, checkins, store)
   return { gate, checkins, counter, store, clock, notify, audit, sensor, screening, flights, seats }
 }
 
@@ -106,6 +94,73 @@ describe('GateService.passengerList', () => {
     expect(list.groups['4']).toHaveLength(3)
     expect(list.boardedCount).toBe(0)
     expect(list.groups['4'].every((p) => !p.isPolice)).toBe(true)
+  })
+
+  describe("feature 8's rostered marshals", () => {
+    const fixture = new FixturePolice()
+    const withRoster = (rosteredOfficers: PoliceProvider['rosteredOfficers']): PoliceProvider => ({
+      policePassengerIds: (flightId) => fixture.policePassengerIds(flightId),
+      rosteredOfficers,
+    })
+    const passengerRows = (list: Awaited<ReturnType<GateService['passengerList']>>) => [
+      ...list.police,
+      ...Object.values(list.groups).flat(),
+    ]
+
+    it('lists them apart from the passenger rows, so the counts and statuses only ever cover passengers', async () => {
+      const { gate } = build(withRoster(() => Promise.resolve([{ crewId: 'crew-1', name: 'Arthit Pongsa' }])))
+      const plain = await build().gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+      const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+
+      expect(list.rosteredOfficers).toEqual([{ crewId: 'crew-1', name: 'Arthit Pongsa', possibleDuplicate: false }])
+      expect(list.rosterUnavailable).toBe(false)
+      expect(passengerRows(list).some((row) => row.passengerName === 'Arthit Pongsa')).toBe(false)
+      expect(passengerRows(list)).toHaveLength(passengerRows(plain).length)
+      expect(list.boardedCount).toBe(plain.boardedCount)
+    })
+
+    it('keeps an officer whose name matches a police passenger, marked as a possible duplicate', async () => {
+      const { gate } = build(
+        withRoster(() =>
+          Promise.resolve([
+            { crewId: 'crew-1', name: '  narong   SUKJAI ' },
+            { crewId: 'crew-2', name: 'Arthit Pongsa' },
+          ]),
+        ),
+      )
+      const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+
+      expect(list.police.map((p) => p.passengerName)).toEqual(['Narong Sukjai'])
+      expect(list.rosteredOfficers).toEqual([
+        { crewId: 'crew-1', name: '  narong   SUKJAI ', possibleDuplicate: true },
+        { crewId: 'crew-2', name: 'Arthit Pongsa', possibleDuplicate: false },
+      ])
+    })
+
+    it('does not mark an officer whose name only matches a passenger who is not police', async () => {
+      const { gate } = build()
+      const nonPolice = (await gate.passengerList(staff, 'gate-a1', 'flt-fy204')).groups['4'][0]?.passengerName
+      expect(nonPolice).toBeDefined()
+      const roster = build(withRoster(() => Promise.resolve([{ crewId: 'crew-1', name: nonPolice }])))
+      const list = await roster.gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+
+      expect(list.rosteredOfficers).toEqual([{ crewId: 'crew-1', name: nonPolice, possibleDuplicate: false }])
+    })
+
+    it('still loads the gate list when the roster lookup fails, with no rostered officers', async () => {
+      const { gate } = build(withRoster(() => Promise.reject(new Error('database is down'))))
+      const list = await gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+
+      expect(list.rosteredOfficers).toEqual([])
+      expect(list.rosterUnavailable).toBe(true)
+      expect(list.police.map((p) => p.passengerName)).toEqual(['Narong Sukjai'])
+    })
+
+    it('has none when the police provider has no roster (memory mode)', async () => {
+      const list = await build().gate.passengerList(staff, 'gate-a1', 'flt-fy204')
+      expect(list.rosteredOfficers).toEqual([])
+      expect(list.rosterUnavailable).toBe(false)
+    })
   })
 
   it('refuses a flight that is at another gate and names the right gate', async () => {
@@ -276,9 +331,21 @@ describe('GateService notifications', () => {
     await gate.addGates(staff, 'BKK', ['D1'])
     await gate.setGate(staff, 'flt-fy204', { gateId: 'gate-bkk-d1' })
     expect(spy).toHaveBeenCalledWith('gate_changed', expect.objectContaining({ flightId: 'flt-fy204' }))
-    await gate.setHeadcount(staff, 'flt-fy204', { source: 'manual', count: 0 })
+  })
+
+  it('calls boarding when a passenger boards, not on a refused scan or when the gate closes', async () => {
+    const { gate, notify } = build()
+    const spy = jest.spyOn(notify, 'send')
+    await gate.scan(staff, 'gate-a1', { flightId: 'flt-fy204', reference: 'NOPE0000' })
+    expect(spy).not.toHaveBeenCalledWith('boarding_call', expect.anything())
+
+    expect(await gate.scan(staff, 'gate-a1', { flightId: 'flt-fy204', reference: 'R8KD2WQN' })).toMatchObject({ event: 'boarded' })
+    expect(spy).toHaveBeenCalledWith('boarding_call', { flightId: 'flt-fy204', gate: 'A1' })
+
+    spy.mockClear()
+    await gate.setHeadcount(staff, 'flt-fy204', { source: 'manual', count: 1 })
     await gate.closeGate(staff, 'flt-fy204', {})
-    expect(spy).toHaveBeenCalledWith('boarding_call', expect.objectContaining({ flightId: 'flt-fy204' }))
+    expect(spy).not.toHaveBeenCalledWith('boarding_call', expect.anything())
   })
 })
 
@@ -643,7 +710,7 @@ describe('GateService head-count and close', () => {
   })
 
   it('a pass that boarded while the gate closed is not a no-show', async () => {
-    const { gate, store, notify } = build()
+    const { gate, store, audit } = build()
     const original = store.appendEvent.bind(store)
     const pass = await store.passByReference('R8KD2WQN')
     if (!pass) throw new Error('the seeded pass is missing')
@@ -654,10 +721,10 @@ describe('GateService head-count and close', () => {
       return { ...input, id: 'ev-race', created_at: new Date(), event: 'rejected', reason: 'ALREADY_BOARDED' }
     })
     await gate.setHeadcount(staff, 'flt-fy204', { source: 'manual', count: 0 })
-    const notifySpy = jest.spyOn(notify, 'send')
+    const auditSpy = jest.spyOn(audit, 'record')
     await gate.closeGate(staff, 'flt-fy204', { confirmMismatch: true })
     expect((await store.getCheckIn(await idOf(store, 'SA224B')))?.status).not.toBe('no_show')
-    expect(notifySpy).toHaveBeenCalledWith('boarding_call', expect.objectContaining({ noShow: 7 }))
+    expect(auditSpy).toHaveBeenCalledWith(expect.objectContaining({ action: 'gate.close', after: expect.objectContaining({ noShow: 7 }) }))
   })
 
   it('closing the gate cancels the check-in of a booking cancelled since, never a no-show', async () => {
@@ -716,10 +783,9 @@ describe('GateService head-count and close', () => {
     expect((await store.getBag(tagged.bag.id))?.status).toBe('offloaded')
   })
 
-  it('of two closes at the same moment only one runs: one audit and one boarding call', async () => {
-    const { gate, notify, audit } = build()
+  it('of two closes at the same moment only one runs: one audit', async () => {
+    const { gate, audit } = build()
     await gate.setHeadcount(staff, 'flt-fy204', { source: 'manual', count: 0 })
-    const notifySpy = jest.spyOn(notify, 'send')
     const auditSpy = jest.spyOn(audit, 'record')
     const results = await Promise.allSettled([
       gate.closeGate(staff, 'flt-fy204', { confirmMismatch: true }),
@@ -727,7 +793,6 @@ describe('GateService head-count and close', () => {
     ])
     expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected'])
     expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { code: 'INVALID_STATE' } })
-    expect(notifySpy.mock.calls.filter(([type]) => type === 'boarding_call')).toHaveLength(1)
     expect(auditSpy.mock.calls.filter(([entry]) => entry.action === 'gate.close')).toHaveLength(1)
   })
 

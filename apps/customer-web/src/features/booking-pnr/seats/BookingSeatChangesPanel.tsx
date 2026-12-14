@@ -114,6 +114,8 @@ export function BookingSeatChangesPanel({ reference, onChanged, id = 'seats' }: 
       </Card>
     )
   if (!booking || !EDITABLE_STATUSES.includes(booking.status)) return null
+  // Award seats are chosen once the taxes are paid.
+  if (booking.paymentType === 'miles' && booking.status === 'held') return null
   const coupon = booking.coupons.find((item) => item.couponId === selectedCoupon)
   const segment = booking.segments.find((item) => item.bookingSegmentId === coupon?.bookingSegmentId)
   const passenger = booking.passengers.find((item) => item.bookingPassengerId === coupon?.bookingPassengerId)

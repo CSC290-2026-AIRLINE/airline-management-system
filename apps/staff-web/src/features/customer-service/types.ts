@@ -41,6 +41,9 @@ export interface Complaint {
   ownerStaffId?: string | null
   location: string | null
   staffName: string | null
+  /** The staff record linked to an employee complaint. */
+  linkedStaffId?: string | null
+  linkedStaffName?: string | null
   flightNumber: string | null
   serviceDate: string | null
   issue: string | null
@@ -55,10 +58,14 @@ export interface Complaint {
   age?: string
   unread?: boolean
   bookingRef?: string | null
+  /** Another account made that booking, so a card refund pays them: warn before sending one. */
+  bookedByOther?: boolean
   flightRoute?: string
   mealDetail?: string | null
   openedLabel?: string
   compensation?: CompensationDecision | null
+  /** The case this one is a duplicate of. */
+  duplicateOfCaseNumber?: string | null
   /** Only on the single-case response. */
   events?: CaseEvent[]
 }
@@ -78,7 +85,38 @@ export function humanize(code: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** One page of `GET /staff/complaints`. */
+export interface ComplaintPage {
+  rows: Complaint[]
+  /** Cases matching the filters, over every page. */
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** Queue filters, applied by the backend. */
+export interface ComplaintFilters {
+  search?: string
+  type?: ComplaintType
+  status?: 'open' | 'resolved' | 'closed' | 'all'
+  /** A staff id, or `unassigned`. */
+  owner?: string
+  page?: number
+}
+
+/** `GET /staff/complaints/counts`: cases per status over every case. */
+export interface StaffComplaintCounts {
+  withSupervisor: number
+  assigned: number
+  resolved: number
+  closed: number
+}
+
 export interface StaffChartsResponse {
+  /** The month the numbers cover (`2026-11`), or null for all time. */
+  month: string | null
+  /** The months with complaints, newest first. */
+  months: string[]
   totalComplaints: number
   openNow: number
   withSupervisorCount: number
@@ -119,7 +157,7 @@ export interface DeliveryLogRowView {
   feature: string
   recipient: string
   channel: 'Email' | 'SMS' | 'Push'
-  status: 'Sent' | 'Sent on retry' | 'Failed · retrying' | 'Queued'
+  status: 'Sent' | 'Sent on retry' | 'Failed' | 'Queued'
   linkedTo: string
   linkedIsCase: boolean
   tries: number
@@ -134,7 +172,23 @@ export interface StaffDeliveryLogResponse {
     messagesSent: number
     failedRetrying: number
   }
+  /** Every notification type, for the event filter. */
+  eventTypes: { code: string; name: string }[]
+  /** Messages matching the filters, over every page. */
+  total: number
+  page: number
+  pageSize: number
   rows: DeliveryLogRowView[]
+}
+
+/** Delivery log filters, applied by the backend. */
+export interface DeliveryLogFilters {
+  search?: string
+  status?: 'sent' | 'failed' | 'queued'
+  channel?: 'email' | 'sms' | 'push'
+  /** A notification type code. */
+  type?: string
+  page?: number
 }
 
 export interface StaffTemplateItemView {

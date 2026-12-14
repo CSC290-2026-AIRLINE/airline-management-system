@@ -4,7 +4,8 @@
 -- Prisma cannot express most of this (exclusion constraints, expression and trigram indexes, check constraints, triggers),
 -- so the migration in prisma/migrations/*_level1_schema is this file with the old scaffold tables dropped first and the
 -- 'admin' role inserted last. Later migrations: prisma/migrations/*_feature2_schedule_approval adds to Part 2 and Part
--- 18; prisma/migrations/*_feature8_crew_rostering is Part 8 plus its foreign keys in Part 18;
+-- 18; prisma/migrations/*_feature2_aircraft_request adds aircraft_request to Part 2 and Part 18;
+-- prisma/migrations/*_feature8_crew_rostering is Part 8 plus its foreign keys in Part 18;
 -- prisma/migrations/*_feature7_screening_iteration_03 changes watchlist_entry and the screening tables in Part 5;
 -- prisma/migrations/*_feature6_check_in_boarding is Part 9 plus its foreign keys in Part 18;
 -- prisma/migrations/*_feature10_lost_and_found is Part 10 plus its foreign keys in Part 18;
@@ -435,6 +436,50 @@ CREATE TABLE schedule_approval_offer (
   CHECK ((kind = 'window') = (ends_at IS NOT NULL)),
   CHECK (ends_at IS NULL OR ends_at > starts_at)
 );
+
+-- "Request aircraft": a scheduler asks for an aircraft, a fleet controller offers one or rejects, the scheduler accepts.
+-- flight_aircraft_id is the flight's aircraft when a replacement was requested. Expiry is computed by the backend.
+CREATE TABLE aircraft_request (
+  id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  purpose             TEXT NOT NULL CHECK (purpose IN ('new_flight', 'replacement')),
+  flight_id           UUID REFERENCES flight (id),          -- replacement only
+  flight_aircraft_id  UUID,                                 -- replacement only; feature 9 (cross-module FK)
+  route_id            UUID NOT NULL REFERENCES route (id),
+  flight_number       TEXT NOT NULL,
+  service_date        DATE NOT NULL,
+  dep_at              TIMESTAMPTZ NOT NULL,
+  arr_at              TIMESTAMPTZ NOT NULL,
+  reason              TEXT[] NOT NULL DEFAULT '{}',
+  note                TEXT,
+  status              TEXT NOT NULL DEFAULT 'pending' CHECK (status IN (
+                        'pending', 'offered', 'accepted', 'rejected', 'cancelled', 'expired', 'consumed')),
+  offered_aircraft_id UUID,                                 -- feature 9 (cross-module FK)
+  response_note       TEXT,
+  requested_by        UUID NOT NULL REFERENCES staff (id),
+  requested_at        TIMESTAMPTZ NOT NULL,
+  responded_by        UUID REFERENCES staff (id),
+  responded_at        TIMESTAMPTZ,
+  resulting_flight_id UUID REFERENCES flight (id),          -- new_flight only, set by confirm
+  closed_by           UUID REFERENCES staff (id),           -- empty when the backend closed it
+  closed_at           TIMESTAMPTZ,
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (arr_at > dep_at),
+  CHECK ((purpose = 'replacement') = (flight_id IS NOT NULL)),
+  CHECK ((purpose = 'replacement') = (flight_aircraft_id IS NOT NULL)),
+  CHECK (status NOT IN ('offered', 'accepted') OR offered_aircraft_id IS NOT NULL),
+  CHECK (status NOT IN ('offered', 'accepted', 'rejected') OR responded_at IS NOT NULL),
+  CHECK (status <> 'pending' OR (responded_at IS NULL AND offered_aircraft_id IS NULL)),
+  CHECK ((responded_by IS NULL) = (responded_at IS NULL)),
+  CHECK (closed_by IS NULL OR closed_at IS NOT NULL),
+  CHECK (status <> 'consumed' OR (purpose = 'new_flight' AND resulting_flight_id IS NOT NULL))
+);
+
+-- One open request per flight number and service date.
+CREATE UNIQUE INDEX aircraft_request_open_uq ON aircraft_request (flight_number, service_date)
+  WHERE status IN ('pending', 'offered');
+CREATE INDEX aircraft_request_requested_at_idx ON aircraft_request (requested_at);
+CREATE INDEX aircraft_request_flight_idx ON aircraft_request (flight_id) WHERE flight_id IS NOT NULL;
+CREATE INDEX aircraft_request_route_idx ON aircraft_request (route_id);
 
 -- Settings -------------------------------------------------------------------------------------------
 
@@ -2604,6 +2649,29 @@ INSERT INTO notification_template (type_code, channel, subject_template, body_te
   ('service_request_updated', 'sms', NULL, 'Flython booking {{reference}}: assistance request {{status}}.'),
   ('service_request_updated', 'push', 'Assistance request update', 'Booking {{reference}}: assistance request {{status}}.');
 
+-- Feature 8's crew emails (crew rostering, prisma/migrations/*_feature8_crew_notifications), sent by feature 13 to crew, not customers. Feature 8 calls the notification
+-- service with the crew member as the recipient, only for a published roster: when it is published, when someone is added to
+-- or taken off a pairing (swap, sick call, or a cancelled leg), and when a cancelled flight takes a whole pairing off the roster.
+-- source_event_id is the type and the assignment rows the email is about. Email only: crew have no customer account for SMS or
+-- push. The types are hidden from the customer's notification settings.
+-- Placeholders the backend fills: {{passenger_name}} (the crew member), {{pairing_code}}, {{role}} (captain, first officer,
+-- cabin crew or police officer) and {{flights}} (the crew member's flights on the pairing, at local departure time).
+INSERT INTO notification_type (code, source_feature, name, is_mandatory) VALUES
+  ('roster_published', '8', 'Roster published', true),
+  ('crew_duty_added', '8', 'Added to a pairing', true),
+  ('crew_duty_removed', '8', 'Removed from a pairing', true),
+  ('crew_pairing_cancelled', '8', 'Pairing cancelled', true);
+
+INSERT INTO notification_template (type_code, channel, subject_template, body_template) VALUES
+  ('roster_published', 'email', 'Your roster: pairing {{pairing_code}}',
+   'Dear {{passenger_name}}, your roster is published. You are rostered as {{role}} on pairing {{pairing_code}}: {{flights}}. Times are local to each departure airport.'),
+  ('crew_duty_added', 'email', 'New duty: pairing {{pairing_code}}',
+   'Dear {{passenger_name}}, you have been added as {{role}} to pairing {{pairing_code}}: {{flights}}. Times are local to each departure airport.'),
+  ('crew_duty_removed', 'email', 'Duty removed: pairing {{pairing_code}}',
+   'Dear {{passenger_name}}, you have been taken off pairing {{pairing_code}} for these flights: {{flights}}. Times are local to each departure airport.'),
+  ('crew_pairing_cancelled', 'email', 'Pairing {{pairing_code}} cancelled',
+   'Dear {{passenger_name}}, pairing {{pairing_code}} was cancelled because one of its flights was cancelled, so you are no longer on: {{flights}}. Times are local to each departure airport.');
+
 -- No row = email on, SMS and push off.
 CREATE TABLE notification_preference (
   customer_id UUID NOT NULL REFERENCES customer (id),
@@ -4403,6 +4471,8 @@ ALTER TABLE flight              ADD CONSTRAINT flight_aircraft_fk             FO
 ALTER TABLE flight_event        ADD CONSTRAINT flight_event_old_aircraft_fk   FOREIGN KEY (old_aircraft_id)   REFERENCES aircraft (id);
 ALTER TABLE flight_event        ADD CONSTRAINT flight_event_new_aircraft_fk   FOREIGN KEY (new_aircraft_id)   REFERENCES aircraft (id);
 ALTER TABLE schedule_approval   ADD CONSTRAINT schedule_approval_aircraft_fk  FOREIGN KEY (aircraft_id)       REFERENCES aircraft (id);
+ALTER TABLE aircraft_request ADD CONSTRAINT aircraft_request_flight_aircraft_fk FOREIGN KEY (flight_aircraft_id) REFERENCES aircraft (id);
+ALTER TABLE aircraft_request ADD CONSTRAINT aircraft_request_offered_aircraft_fk FOREIGN KEY (offered_aircraft_id) REFERENCES aircraft (id);
 ALTER TABLE aircraft            ADD CONSTRAINT aircraft_base_airport_fk       FOREIGN KEY (base_airport_code) REFERENCES airport (iata_code);
 ALTER TABLE aircraft_turnaround ADD CONSTRAINT aircraft_turnaround_flight_fk  FOREIGN KEY (flight_id)         REFERENCES flight (id);
 ALTER TABLE aircraft_turnaround ADD CONSTRAINT aircraft_turnaround_airport_fk FOREIGN KEY (airport_code)      REFERENCES airport (iata_code);

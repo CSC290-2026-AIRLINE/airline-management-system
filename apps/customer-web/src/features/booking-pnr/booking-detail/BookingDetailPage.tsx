@@ -9,20 +9,11 @@ import { HoldBanner } from '../components/HoldBanner'
 import { StatusChip } from '../components/StatusChip'
 import { formatDateWithYear, formatMoney } from '../lib/format'
 import { CancelBookingDialog } from './CancelBookingDialog'
-import { FeatureAction } from './FeatureAction'
 import { FlightsCard } from './FlightsCard'
 import { PassengersCard } from './PassengersCard'
 import { PaymentCard } from './PaymentCard'
-import {
-  bookingChip,
-  CHANGE_BOOKING_DISABLED,
-  CHECK_IN_DISABLED,
-  COMPLAINT_DISABLED,
-  LOST_BAG_DISABLED,
-  partyLabel,
-} from './booking-detail-model'
+import { bookingChip, partyLabel } from './booking-detail-model'
 import { Alert, AlertDescription } from '@customer-web/components/ui/alert'
-import { Badge } from '@customer-web/components/ui/badge'
 import { Button } from '@customer-web/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@customer-web/components/ui/card'
 import { MessageCard, PageShell } from '../components/PageShell'
@@ -36,7 +27,7 @@ const RELOAD_AFTER_EXPIRY_MS = 15_000
 
 /**
  * The Booking Detail page (B12, design frames 08 and 08a): the flights of a booking with their seats and tickets, the
- * passengers with their assistance requests, the payment and the links to the features that are not connected yet.
+ * passengers with their assistance requests, the payment and the links to check-in, baggage and complaints.
  */
 export function BookingDetailPage({ reference }: { reference: string }) {
   const { booking, error, isLoading, reload } = useBooking(reference)
@@ -115,9 +106,8 @@ function BookingDetailView({ booking, onReload }: { booking: BookingDetail; onRe
         title={
           <span className="inline-flex flex-wrap items-center gap-3">
             Booking {booking.reference}
-            <span className="rounded-md bg-white">
-              <StatusChip label={chip.label} tone={chip.tone} />
-            </span>
+            {/* The tones are translucent tints, so on the dark header the chip gets a solid fill of its own. */}
+            <StatusChip label={chip.label} tone={chip.tone} className="bg-white" />
           </span>
         }
         subtitle={
@@ -136,8 +126,9 @@ function BookingDetailView({ booking, onReload }: { booking: BookingDetail; onRe
                 </Link>
               </Button>
             ) : null}
-            {status === 'confirmed' ? <FeatureAction label="Change booking" reason={CHANGE_BOOKING_DISABLED} variant="outline" /> : null}
-            <FeatureAction label="Report a problem" reason={COMPLAINT_DISABLED} variant="outline" />
+            <Button variant="outline" asChild>
+              <Link to="/complaints">Report a problem</Link>
+            </Button>
             {cancellable ? (
               <Button
                 variant="outline"
@@ -207,14 +198,14 @@ function BookingDetailView({ booking, onReload }: { booking: BookingDetail; onRe
           <Card>
             <CardHeader>
               <CardTitle>Check-in and boarding pass</CardTitle>
-              <CardDescription>Available once check-in is complete. Scan the QR code at the gate.</CardDescription>
+              <CardDescription>
+                Check in with your booking reference and surname to get your boarding pass, then scan its QR code at the gate.
+              </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex flex-wrap gap-2">
-                <FeatureAction label="Download boarding pass" reason={CHECK_IN_DISABLED} />
-                <FeatureAction label="Add to wallet" reason={CHECK_IN_DISABLED} variant="outline" />
-              </div>
-              <div className="size-20 rounded-md border border-dashed bg-muted" aria-hidden="true" />
+            <CardContent>
+              <Button asChild>
+                <Link to="/check-in">Go to check-in</Link>
+              </Button>
             </CardContent>
           </Card>
         )}
@@ -229,11 +220,15 @@ function BookingDetailView({ booking, onReload }: { booking: BookingDetail; onRe
         <PaymentCard booking={booking} />
 
         <div className="grid gap-6 md:grid-cols-2">
-          <HelpCard title="Lost or delayed baggage?" feature="F10" text="Report a lost bag or follow a bag case for this booking.">
-            <FeatureAction label="Report a lost bag" reason={LOST_BAG_DISABLED} variant="link" />
+          <HelpCard title="Lost or delayed baggage?" text="Report a lost bag or follow a bag case for this booking.">
+            <Button variant="link" className="h-auto p-0" asChild>
+              <Link to="/report-lost-bag">Report a lost bag</Link>
+            </Button>
           </HelpCard>
-          <HelpCard title="Something went wrong?" feature="F13" text="Tell us about the flight, the food or a staff member.">
-            <FeatureAction label="Report a problem" reason={COMPLAINT_DISABLED} variant="link" />
+          <HelpCard title="Something went wrong?" text="Tell us about the flight, the food or a staff member.">
+            <Button variant="link" className="h-auto p-0" asChild>
+              <Link to="/complaints">Report a problem</Link>
+            </Button>
           </HelpCard>
         </div>
       </PageShell>
@@ -286,16 +281,11 @@ function statusOfError(error: ApiError): string | null {
 }
 
 /** A link to another feature's page about this booking. */
-function HelpCard({ title, feature, text, children }: { title: string; feature: string; text: string; children: React.ReactNode }) {
+function HelpCard({ title, text, children }: { title: string; text: string; children: React.ReactNode }) {
   return (
     <Card className="gap-3">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          {title}
-          <Badge variant="secondary" className="font-mono">
-            {feature}
-          </Badge>
-        </CardTitle>
+        <CardTitle>{title}</CardTitle>
         <CardDescription>{text}</CardDescription>
       </CardHeader>
       <CardContent>{children}</CardContent>

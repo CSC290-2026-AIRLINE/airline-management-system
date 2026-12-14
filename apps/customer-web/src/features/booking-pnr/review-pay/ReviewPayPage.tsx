@@ -1,6 +1,8 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Button } from '@customer-web/components/ui/button'
 import { useEffect, useRef, useState } from 'react'
+import { useRefundsApi } from '@customer-web/features/payments-refunds/api/refunds'
+import type { MyVoucherDto } from '@customer-web/features/payments-refunds/types'
 import { ApiError, useBookingPnrApi } from '../api/client'
 import type { BookingDetail, BookingServiceRequest, InsuranceOffer, InsurancePolicySummary } from '../api/types'
 import { useBooking } from '../api/useBooking'
@@ -19,7 +21,7 @@ import { ChangeFlightsDialog } from './ChangeFlightsDialog'
 import { ConfirmedState } from './ConfirmedState'
 import { EditContactDialog } from './EditContactDialog'
 import { EditPassengersDialog } from './EditPassengersDialog'
-import { searchParamsForBooking } from './search-params-for-booking'
+import { awardSearchForBooking, searchParamsForBooking } from './search-params-for-booking'
 import controls from '../styles/controls'
 import '../styles/tokens.css'
 
@@ -111,8 +113,13 @@ function HeldReview({
   const [passengersOpen, setPassengersOpen] = useState(false)
   const [insuranceOffer, setInsuranceOffer] = useState<InsuranceOffer>({ kind: 'none' })
   const [addInsurance, setAddInsurance] = useState(false)
-  // One key for this booking's checkout, so a double click or a second tab is the same payment.
-  const checkoutKey = useRef(crypto.randomUUID())
+  // The customer's usable vouchers (feature 5b) and the one picked for this payment.
+  const refundsApi = useRefundsApi()
+  const [vouchers, setVouchers] = useState<MyVoucherDto[]>([])
+  const [voucherCode, setVoucherCode] = useState<string | null>(null)
+  // One key per order of this booking's checkout, so a double click or a second tab is the same payment. A changed order
+  // (insurance or a voucher added or dropped) needs a new key: the old one would answer with the payment it replaced.
+  const checkoutKeys = useRef(new Map<string, string>())
 
   const countdownPaused = isConfirming || isCancelling || cancelOpen || confirmError !== null || cancelError !== null
 
@@ -141,6 +148,37 @@ function HeldReview({
   }, [booking.reference])
   const insuranceAddOn = insuranceOffer.kind === 'member_price' && addInsurance ? insuranceOffer : null
 
+  /* Feature 5b's vouchers. Without them the page simply shows no voucher card. */
+  useEffect(() => {
+    let cancelled = false
+    refundsApi
+      .listMyVouchers()
+      .then((list) => {
+        if (!cancelled) setVouchers(list.items.filter((voucher) => voucher.status === 'active' && voucher.currency === booking.currency))
+      })
+      .catch(() => {
+        if (!cancelled) setVouchers([])
+      })
+    return () => {
+      cancelled = true
+    }
+    // The list depends only on the booking's currency; the api object is recreated on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [booking.currency])
+  const voucher = vouchers.find((candidate) => candidate.code === voucherCode) ?? null
+  const payTotal = booking.total + (insuranceAddOn?.price ?? 0)
+  // A voucher is used whole: it covers at most the total, and the rest of its value is forfeited.
+  const voucherAmount = voucher ? Math.min(voucher.amount, payTotal) : 0
+
+  /** The key of the order as it stands now, made once so a repeat click on the same order is the same payment. */
+  function checkoutKeyFor(order: string): string {
+    const known = checkoutKeys.current.get(order)
+    if (known) return known
+    const created = crypto.randomUUID()
+    checkoutKeys.current.set(order, created)
+    return created
+  }
+
   /** Opens another step of this booking, so the customer can walk back and forth while the hold runs. */
   function goToStep(next: BookingStep) {
     void navigate({
@@ -160,7 +198,11 @@ function HeldReview({
     setConfirmError(null)
 
     try {
-      const result = await api.checkoutBooking(booking.reference, { addInsurance: insuranceAddOn !== null }, checkoutKey.current)
+      const result = await api.checkoutBooking(
+        booking.reference,
+        { addInsurance: insuranceAddOn !== null, voucherCode: voucher?.code },
+        checkoutKeyFor(`${insuranceAddOn !== null}|${voucher?.code ?? ''}`),
+      )
       if (result.checkoutUrl) {
         window.location.assign(result.checkoutUrl)
         return
@@ -230,7 +272,8 @@ function HeldReview({
     setReleaseError(null)
     try {
       await api.cancelBooking(booking.reference)
-      void navigate({ to: '/search', search: searchParamsForBooking(booking) })
+      if (booking.paymentType === 'miles') void navigate({ to: '/loyalty/flights', search: awardSearchForBooking(booking) })
+      else void navigate({ to: '/search', search: searchParamsForBooking(booking) })
     } catch (error) {
       setReleaseError(toApiError(error))
     } finally {
@@ -306,10 +349,13 @@ function HeldReview({
             </div>
 
             <aside className="space-y-4 lg:sticky lg:top-16">
-              <PriceCard booking={booking} insuranceAddOn={insuranceAddOn} />
+              <PriceCard booking={booking} insuranceAddOn={insuranceAddOn} voucherAmount={voucherAmount} />
               {isPayStep ? <ExtrasNote /> : null}
               {isPayStep ? (
                 <InsuranceCard offer={insuranceOffer} checked={addInsurance} onChange={setAddInsurance} disabled={isConfirming} />
+              ) : null}
+              {isPayStep ? (
+                <VoucherCard vouchers={vouchers} selected={voucherCode} onChange={setVoucherCode} disabled={isConfirming} />
               ) : null}
 
               <div className="flex flex-col gap-2 [&>*]:w-full">
@@ -643,7 +689,73 @@ function InsuranceCard({
   )
 }
 
-function PriceCard({ booking, insuranceAddOn }: { booking: BookingDetail; insuranceAddOn: { price: number; currency: string } | null }) {
+/**
+ * Compensation vouchers (feature 5b) the customer can spend on this payment. One can be used, whole; checkout checks it again
+ * and says so if it can no longer be used. A customer with no usable voucher does not see the card.
+ */
+function VoucherCard({
+  vouchers,
+  selected,
+  onChange,
+  disabled,
+}: {
+  vouchers: MyVoucherDto[]
+  selected: string | null
+  onChange: (code: string | null) => void
+  disabled: boolean
+}) {
+  if (vouchers.length === 0) {
+    return null
+  }
+
+  return (
+    <section
+      className="flex flex-col gap-4 rounded-xl border bg-card p-6 text-card-foreground shadow-sm [&_h2]:m-0 [&_h2]:text-base [&_h2]:font-semibold"
+      aria-labelledby="rp-voucher-title"
+    >
+      <h2 id="rp-voucher-title">Voucher</h2>
+      <div className="flex flex-col gap-3" role="radiogroup" aria-labelledby="rp-voucher-title">
+        <label className="flex cursor-pointer items-start gap-2.5 text-sm [&_input]:mt-0.5 [&_input]:size-4 [&_input]:accent-primary">
+          <input type="radio" name="voucher" checked={selected === null} onChange={() => onChange(null)} disabled={disabled} />
+          <span>Don&apos;t use a voucher</span>
+        </label>
+        {vouchers.map((voucher) => (
+          <label
+            key={voucher.id}
+            className="flex cursor-pointer items-start gap-2.5 text-sm [&_input]:mt-0.5 [&_input]:size-4 [&_input]:accent-primary [&_small]:block"
+          >
+            <input
+              type="radio"
+              name="voucher"
+              checked={selected === voucher.code}
+              onChange={() => onChange(voucher.code)}
+              disabled={disabled}
+            />
+            <span>
+              <span className="font-mono">{voucher.code}</span> · {formatMoney(voucher.amount, voucher.currency)}
+              <small className="text-xs text-muted-foreground">
+                {voucher.description} Valid until {formatDate(voucher.expires_at)}.
+              </small>
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        A voucher is used once, in full. If it is worth more than your total, the excess is forfeited.
+      </p>
+    </section>
+  )
+}
+
+function PriceCard({
+  booking,
+  insuranceAddOn,
+  voucherAmount,
+}: {
+  booking: BookingDetail
+  insuranceAddOn: { price: number; currency: string } | null
+  voucherAmount: number
+}) {
   const totals = new Map<string, number>()
   for (const coupon of booking.coupons) {
     totals.set(coupon.bookingPassengerId, (totals.get(coupon.bookingPassengerId) ?? 0) + coupon.priceTotal)
@@ -670,6 +782,18 @@ function PriceCard({ booking, insuranceAddOn }: { booking: BookingDetail; insura
         <span>Total</span>
         <span>{formatMoney(booking.total + (insuranceAddOn?.price ?? 0), booking.currency)}</span>
       </div>
+      {voucherAmount > 0 ? (
+        <>
+          <div className="flex justify-between gap-3 text-sm tabular-nums">
+            <span>Voucher</span>
+            <span>−{formatMoney(voucherAmount, booking.currency)}</span>
+          </div>
+          <div className="flex justify-between gap-3 text-base font-semibold tabular-nums">
+            <span>To pay by card</span>
+            <span>{formatMoney(booking.total + (insuranceAddOn?.price ?? 0) - voucherAmount, booking.currency)}</span>
+          </div>
+        </>
+      ) : null}
       <p className="text-xs text-muted-foreground">Fares are quoted by pricing and fixed for this hold. Payment is taken at checkout.</p>
     </section>
   )
