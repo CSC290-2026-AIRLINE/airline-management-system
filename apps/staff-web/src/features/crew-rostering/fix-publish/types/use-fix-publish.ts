@@ -192,6 +192,8 @@ export function useFixPublish(): FixPublishState {
       .then((loaded) => {
         if (stale()) return
         setData(loaded)
+        // A reload that works clears the error an earlier failed one left, so a passing blip does not stay on screen.
+        setLoadError(null)
         setLoadState('idle')
       })
       .catch((error: unknown) => {
