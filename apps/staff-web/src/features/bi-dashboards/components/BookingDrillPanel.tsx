@@ -115,20 +115,20 @@ export function BookingDrillPanel({
             </TableBody>
           </Table>
         )}
-        {body && (
-          <BiPager
-            page={page}
-            pageSize={PAGE_SIZE}
-            total={body.total}
-            onPage={setPage}
-            mode={mode}
-            onMode={changeMode}
-            itemName="rows"
-            busy={rows.loading}
-            allCap={ALL_ROWS_LIMIT}
-          />
-        )}
       </CardContent>
+      {body && (
+        <BiPager
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={body.total}
+          onPage={setPage}
+          mode={mode}
+          onMode={changeMode}
+          itemName="rows"
+          busy={rows.loading}
+          allCap={ALL_ROWS_LIMIT}
+        />
+      )}
     </Card>
   )
 }

@@ -134,20 +134,20 @@ export function DrillPanel({ title, description, filters, onClose }: DrillPanelP
             </TableBody>
           </Table>
         )}
-        {body && (
-          <BiPager
-            page={page}
-            pageSize={PAGE_SIZE}
-            total={body.total}
-            onPage={setPage}
-            mode={mode}
-            onMode={changeMode}
-            itemName="flights"
-            busy={flights.loading}
-            allCap={ALL_ROWS_LIMIT}
-          />
-        )}
       </CardContent>
+      {body && (
+        <BiPager
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={body.total}
+          onPage={setPage}
+          mode={mode}
+          onMode={changeMode}
+          itemName="flights"
+          busy={flights.loading}
+          allCap={ALL_ROWS_LIMIT}
+        />
+      )}
     </Card>
   )
 }
