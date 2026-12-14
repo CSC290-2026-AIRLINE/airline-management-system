@@ -17,12 +17,12 @@ const FLIGHT = {
 
 /** A booking and the flights on it, to find the booking that holds a complaint's flight. */
 const BOOKING_FLIGHTS = {
-  select: { booking_reference: true, status: true, booking_segment: { select: { flight_id: true } } },
+  select: { booking_reference: true, customer_id: true, status: true, booking_segment: { select: { flight_id: true } } },
 } as const
 
 /** What `caseBookingReference` reads, for a query that does not load the whole case. */
 export const CASE_BOOKING_SELECT = {
-  booking_passenger: { select: { booking: { select: { booking_reference: true } } } },
+  booking_passenger: { select: { booking: { select: { booking_reference: true, customer_id: true } } } },
   customer: { select: { booking: BOOKING_FLIGHTS } },
   passenger: { select: { booking_passenger: { select: { booking: BOOKING_FLIGHTS } } } },
   flight_complaint: { select: { flight_id: true } },
@@ -34,13 +34,25 @@ export const CASE_BOOKING_SELECT = {
  * holds the complaint's flight, a confirmed one first. An employee complaint has none. The page shows it, and a
  * compensation payout goes to it, so both read it here.
  */
-export function caseBookingReference(row: Prisma.complaint_caseGetPayload<{ select: typeof CASE_BOOKING_SELECT }>): string | null {
-  if (row.booking_passenger?.booking) return row.booking_passenger.booking.booking_reference
+export function caseBookingReference(row: CaseBookingRow): string | null {
+  return caseBooking(row)?.booking_reference ?? null
+}
+
+/** The case's booking belongs to another account, so a card refund would pay that person and not the complainant. */
+function bookedByOther(row: CaseBookingRow & { customer_id: string | null }): boolean {
+  const booking = caseBooking(row)
+  return Boolean(row.customer_id && booking && booking.customer_id !== row.customer_id)
+}
+
+type CaseBookingRow = Prisma.complaint_caseGetPayload<{ select: typeof CASE_BOOKING_SELECT }>
+
+function caseBooking(row: CaseBookingRow): { booking_reference: string; customer_id: string } | null {
+  if (row.booking_passenger?.booking) return row.booking_passenger.booking
   const flightId = (row.flight_complaint ?? row.food_complaint)?.flight_id
   if (!flightId) return null
   const own = [...(row.customer?.booking ?? []), ...(row.passenger?.booking_passenger ?? []).map((bp) => bp.booking)]
   const onFlight = own.filter((b) => b.booking_segment.some((s) => s.flight_id === flightId))
-  return (onFlight.find((b) => b.status === 'confirmed') ?? onFlight[0])?.booking_reference ?? null
+  return onFlight.find((b) => b.status === 'confirmed') ?? onFlight[0] ?? null
 }
 
 /** Everything a list row needs, loaded in one query. */
@@ -50,7 +62,7 @@ export const CASE_INCLUDE = {
   staff: NAME,
   booking_passenger: {
     include: {
-      booking: { select: { booking_reference: true } },
+      booking: { select: { booking_reference: true, customer_id: true } },
     },
   },
   // The bookings the customer made.
@@ -137,6 +149,8 @@ export interface ComplaintView {
   age?: string
   unread?: boolean
   bookingRef?: string | null
+  /** Another account made that booking: a cash refund pays them, and the page warns about it. */
+  bookedByOther?: boolean
   flightRoute?: string
   mealDetail?: string | null
   openedLabel?: string
@@ -301,6 +315,7 @@ export function toComplaintView(row: CaseRow, now: Date): ComplaintView {
     age: computeAgeLabel(row.opened_at, now),
     unread: row.status === 'with_supervisor',
     bookingRef,
+    bookedByOther: bookedByOther(row),
     flightRoute,
     mealDetail,
     openedLabel,

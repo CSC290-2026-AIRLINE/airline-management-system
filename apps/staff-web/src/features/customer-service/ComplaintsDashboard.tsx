@@ -801,6 +801,14 @@ export function ComplaintsDashboard() {
                       placeholder="Reason (required, the customer sees it)"
                       className="h-9"
                     />
+                    {supervisor && compTypeDraft === 'refund' && selected.bookedByOther && (
+                      <Alert variant="destructive">
+                        <AlertDescription className="block">
+                          Another account booked this flight. A cash refund goes to whoever paid, not to the complainant. A travel voucher
+                          goes to the complainant.
+                        </AlertDescription>
+                      </Alert>
+                    )}
                     <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
                       <Button
                         type="button"

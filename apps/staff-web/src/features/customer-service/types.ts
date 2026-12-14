@@ -58,6 +58,8 @@ export interface Complaint {
   age?: string
   unread?: boolean
   bookingRef?: string | null
+  /** Another account made that booking, so a card refund pays them: warn before sending one. */
+  bookedByOther?: boolean
   flightRoute?: string
   mealDetail?: string | null
   openedLabel?: string

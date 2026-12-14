@@ -978,6 +978,7 @@ describe('CustomerServiceService', () => {
 
     const onFlight = (reference: string, status: string, flightId = 'flight-1') => ({
       booking_reference: reference,
+      customer_id: 'cust-1',
       status,
       booking_segment: [{ flight_id: flightId }],
     })
@@ -1011,6 +1012,21 @@ describe('CustomerServiceService', () => {
       await service.decideCompensation(USER_ID, CASE_ID, { ...dto, type: 'refund' })
 
       expect(payer).toHaveBeenCalledWith(expect.objectContaining({ bookingReference }))
+    })
+
+    it('allows a cash refund when another account booked the flight, and tells the page to warn', async () => {
+      db.complaint_case.findUnique.mockResolvedValue({
+        ...caseRow(),
+        customer_id: 'cust-1',
+        booking_passenger: { booking: { booking_reference: 'K7QF2M', customer_id: 'cust-booker' } },
+      })
+      tx.case_compensation.findFirst.mockResolvedValue(null)
+      tx.case_compensation.create.mockResolvedValue({ id: COMP_ID })
+
+      const view = await service.decideCompensation(USER_ID, CASE_ID, { ...dto, type: 'refund' })
+
+      expect(tx.case_compensation.create).toHaveBeenCalled()
+      expect(view.bookedByOther).toBe(true)
     })
 
     it('records what Feature 5b paid on the decision, with its payout reference', async () => {
