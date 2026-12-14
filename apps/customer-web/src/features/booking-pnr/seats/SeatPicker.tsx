@@ -18,6 +18,7 @@ export function SeatPicker({
   selectedCabin,
   bookingLegend = false,
   legendAction,
+  includedSeats = false,
   onSelect,
 }: SeatPickerWithCabinProps) {
   const visibleSeats = selectedCabin ? seats.filter((seat) => seat.cabin === selectedCabin) : seats
@@ -32,10 +33,12 @@ export function SeatPicker({
     if (mapRegion.current && cabinRow.current) mapRegion.current.scrollTop = Math.max(0, cabinRow.current.offsetTop - 48)
   }, [firstCabinRow, selectedCabin])
   const extraFees = [...new Set(visibleSeats.filter((seat) => seat.type === 'extra_legroom').map((seat) => seat.fee))]
-  const extraPrice = extraFees.length ? `${extraFees.length > 1 ? 'from ' : ''}${formatMoney(Math.min(...extraFees), currency)}` : null
+  const extraPrice =
+    !includedSeats && extraFees.length ? `${extraFees.length > 1 ? 'from ' : ''}${formatMoney(Math.min(...extraFees), currency)}` : null
   const standardFees = visibleSeats.filter((seat) => seat.type === 'standard').map((seat) => seat.fee)
-  const standardPrice =
-    standardFees.length && standardFees.some((fee) => fee > 0)
+  const standardPrice = includedSeats
+    ? 'Included'
+    : standardFees.length && standardFees.some((fee) => fee > 0)
       ? `Standard · ${new Set(standardFees).size > 1 ? 'from ' : ''}${formatMoney(Math.min(...standardFees), currency)}`
       : 'Free'
   const initials = passengerLabel?.trim().charAt(0).toUpperCase() ?? ''
@@ -109,7 +112,7 @@ export function SeatPicker({
                 const disabled = current || seat.state !== 'available' || disabledSeatCodes.includes(seat.seatCode)
                 const state = seat.state === 'available' && disabled ? 'unavailable' : seat.state
                 const displayState = bookingLegend && (state === 'held' || state === 'blocked') ? 'taken' : state
-                const price = seat.fee > 0 ? formatMoney(seat.fee, currency) : 'Free'
+                const price = includedSeats ? 'Included' : seat.fee > 0 ? formatMoney(seat.fee, currency) : 'Free'
                 const label = `${seat.seatCode}, ${formatCabin(seat.cabin)}, ${seat.type.replaceAll('_', ' ')}, ${current ? 'current seat' : partyLabel ? `chosen for ${partyLabel}` : state}, ${price}`
                 return (
                   <button

@@ -17,6 +17,8 @@ export async function quoteSeatChoices(
   promoCode?: string,
   signal?: AbortSignal,
 ): Promise<number> {
+  // An award seat has no fare class and no seat fee; Feature 4 prices only the taxes of the booking.
+  if (itinerary.paymentType === 'miles') return 0
   const groups = new Map<string, { flight_id: string; fare_class_id: string; seat_type?: string; count: number }>()
   for (const { flight, fare } of itinerary.selections) {
     for (const person of travellers.filter((item) => item.expectedType !== 'infant')) {

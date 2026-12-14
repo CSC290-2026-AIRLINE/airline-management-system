@@ -10,6 +10,8 @@ export interface SeatPickerProps {
   passengerLabel?: string
   seatLabels?: Record<string, string>
   currentSeatCode?: string | null
+  /** Award seats include every seat: no seat fee is charged, whatever the fare table says. */
+  includedSeats?: boolean
   onSelect: (seatCode: string) => void
 }
 

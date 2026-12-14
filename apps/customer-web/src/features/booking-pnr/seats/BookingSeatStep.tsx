@@ -95,6 +95,7 @@ export function BookingSeatStep({
       }),
   )
   const exitSelected = selectedSeat?.type === 'exit'
+  const award = itinerary.paymentType === 'miles'
 
   return (
     <>
@@ -184,6 +185,7 @@ export function BookingSeatStep({
                 seats={allSeats}
                 currency={currency}
                 bookingLegend
+                includedSeats={award}
                 selectedCabin={selection.fare.cabin}
                 selectedSeatCode={selected?.seatCode ?? null}
                 seatLabels={seatLabels}
@@ -262,13 +264,21 @@ export function BookingSeatStep({
                 </p>
               )}
               <p className="flex justify-between gap-3 text-sm font-medium tabular-nums">
-                <span>Seat fees (before tax)</span>
-                <strong>{maps ? formatMoney(seatFees, currency) : '—'}</strong>
+                <span>{award ? 'Miles fare' : 'Seat fees (before tax)'}</span>
+                <strong>
+                  {award
+                    ? `${new Intl.NumberFormat('en-US').format(itinerary.miles ?? 0)} miles`
+                    : maps
+                      ? formatMoney(seatFees, currency)
+                      : '—'}
+                </strong>
               </p>
               {/* The seat fees above are Feature 4's fee table; taxes apply on top of them, so show the quoted total as well. */}
               <p className="flex justify-between gap-3 text-sm font-medium tabular-nums">
-                <span>Booking total, incl. taxes</span>
-                <strong>{quote.total !== null ? formatMoney(quote.total, currency) : quote.loading ? 'Updating…' : '—'}</strong>
+                <span>{award ? 'Taxes & surcharges' : 'Booking total, incl. taxes'}</span>
+                <strong>
+                  {award ? 'By card' : quote.total !== null ? formatMoney(quote.total, currency) : quote.loading ? 'Updating…' : '—'}
+                </strong>
               </p>
               {quote.error && (
                 <div

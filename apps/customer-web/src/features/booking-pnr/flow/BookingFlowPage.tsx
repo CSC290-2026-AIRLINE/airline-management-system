@@ -30,6 +30,7 @@ import '../styles/tokens.css'
 
 /** "1 adult", "2 adults". */
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const milesLabel = (miles: number) => new Intl.NumberFormat('en-US').format(miles)
 
 export interface FlowProps extends FlowComponents {
   resolvePassengers?: ResolvePassengers
@@ -160,21 +161,22 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
       }))
       const request: HoldBookingRequest = retry ?? {
         tripType: itinerary.request.tripType,
-        paymentType: 'cash',
+        paymentType: itinerary.paymentType === 'miles' ? 'miles' : 'cash',
         passengers: travellers.map((person) => ({
           passengerId: idFor(person.key),
           passengerType: person.expectedType,
           ...(person.expectedType === 'infant' ? { lapOfPassengerId: idFor(person.lapOfKey) } : {}),
         })),
-        segments: itinerary.selections.map(({ flight, fare }) => ({
+        segments: itinerary.selections.map(({ flight, fare, award }) => ({
           flightId: flight.flightId,
           cabin: fare.cabin,
-          fareClassId: fare.fareClassId,
-          fareQuoteId: fare.fareQuoteId,
+          // An award seat has no fare class and no fare quote; Feature 4 prices only its taxes.
+          fareClassId: award ? null : fare.fareClassId,
+          ...(award ? {} : { fareQuoteId: fare.fareQuoteId }),
         })),
         contactEmail: contact.email.trim(),
         contactPhone: contact.phone.trim() || undefined,
-        promoCode: contact.promoCode.trim() || undefined,
+        promoCode: itinerary.paymentType === 'miles' ? undefined : contact.promoCode.trim() || undefined,
         expectedTotal: expectedTotal ?? itinerary.expectedTotal,
         seats,
         serviceRequests: travellers.flatMap((person) => {
@@ -208,7 +210,11 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
         setError('Those seats are no longer available. Return to flights and choose another option.')
       } else if (cause instanceof ApiError && cause.code === 'FARE_UNAVAILABLE') {
         // A sold-out fare class is not a seat conflict, so the seat dialog stays closed.
-        setError('This fare is no longer available. Return to flights and choose another option.')
+        setError(
+          itinerary.paymentType === 'miles'
+            ? 'Award seats are no longer available. Return to flights and choose another option.'
+            : 'This fare is no longer available. Return to flights and choose another option.',
+        )
       } else setError(cause instanceof Error ? cause.message : 'We could not create your booking. Please try again.')
     } finally {
       inFlight.current = false
@@ -247,7 +253,19 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
         {count(itinerary.request.adults, 'adult', 'adults')} · {count(itinerary.request.children, 'child', 'children')} ·{' '}
         {count(itinerary.request.infants, 'infant', 'infants')}
       </p>
-      {step !== 3 && (
+      {step !== 3 && itinerary.paymentType === 'miles' && (
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 tabular-nums">
+            <span>Miles fare</span>
+            <strong>{milesLabel(itinerary.miles ?? 0)} miles</strong>
+          </div>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-muted-foreground">
+            <span>Taxes &amp; surcharges</span>
+            <span>By card</span>
+          </div>
+        </div>
+      )}
+      {step !== 3 && itinerary.paymentType !== 'miles' && (
         <div className="flex flex-wrap items-baseline justify-between gap-2 tabular-nums">
           <span>Fare quote</span>
           <strong>{formatMoney(itinerary.expectedTotal, tripCurrency)}</strong>
@@ -436,7 +454,7 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
               <p>Your booking reference</p>
               <h2>{held.reference}</h2>
               <p>
-                Total:{' '}
+                {itinerary.paymentType === 'miles' ? 'Taxes & surcharges by card:' : 'Total:'}{' '}
                 {new Intl.NumberFormat('en-US', { style: 'currency', currency: held.currency, currencyDisplay: 'code' }).format(held.total)}
               </p>
               <p>

@@ -15,11 +15,17 @@ import { defaultFlightSearchValue, type FlightSearchPick, type FlightSearchSort,
 export interface SelectedFlight {
   flight: FlightOption
   fare: CabinAvailability
+  /** A miles search picks an award cabin: it has no fare class and no fare quote. */
+  award?: boolean
 }
 export interface SearchItinerary {
   request: FlightSearchRequest
   selections: SelectedFlight[]
   expectedTotal: number
+  /** Set by the miles search: every segment is an award seat and the fare is paid with miles. */
+  paymentType?: 'cash' | 'miles'
+  /** The miles the whole party pays for the fare, when it is a miles booking. Taxes stay cash. */
+  miles?: number
 }
 interface SearchProps {
   tripLink?: { href: string; label: string }

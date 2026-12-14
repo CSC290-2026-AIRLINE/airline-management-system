@@ -55,12 +55,13 @@ export function readItinerary(): SearchItinerary | null {
       value.selections.some(
         (selection) =>
           !selection?.flight?.flightId ||
-          !selection.fare?.fareClassId ||
+          (value.paymentType === 'miles' ? selection.award !== true : !selection.fare?.fareClassId) ||
           !Array.isArray(selection.flight.cabins) ||
           !Number.isFinite(selection.fare.pricePerPassenger),
       )
     )
       return null
+    if (value.miles !== undefined && (!Number.isSafeInteger(value.miles) || value.miles < 0)) return null
     const party = value.request
     if (
       ![party.adults, party.children, party.infants].every((count) => Number.isInteger(count) && count >= 0) ||
