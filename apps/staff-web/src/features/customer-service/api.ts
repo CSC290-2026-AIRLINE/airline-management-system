@@ -37,6 +37,10 @@ export function useComplaintsApi() {
     getCounts: () => request<StaffComplaintCounts>('/counts'),
     getMe: () => request<{ id: string; name: string; roleCode: string; roleName: string; isSupervisor: boolean }>('/me'),
     getStaffMembers: () => request<{ id: string; name: string; roleCode: string }[]>('/staff-members'),
+    /** Every staff member, for linking the person an employee complaint names. */
+    getLinkableStaff: () => request<{ id: string; name: string; roleName: string }[]>('/linkable-staff'),
+    linkStaff: (id: string, staffId: string | null) =>
+      request<Complaint>(`/${id}/linked-staff`, { method: 'PATCH', body: JSON.stringify({ staffId }) }),
     assignOwner: (id: string, staffId: string) =>
       request<Complaint>(`/${id}/assign`, { method: 'PATCH', body: JSON.stringify({ staffId }) }),
     setStatus: (id: string, status: CaseStatus, resolutionNote?: string, duplicateOfCaseId?: string) =>

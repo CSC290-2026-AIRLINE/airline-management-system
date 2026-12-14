@@ -144,6 +144,7 @@ export function ComplaintsDashboard() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [staffMembers, setStaffMembers] = useState<{ id: string; name: string; roleCode: string }[] | null>(null)
   const [staffError, setStaffError] = useState<string | null>(null)
+  const [linkableStaff, setLinkableStaff] = useState<{ id: string; name: string; roleName: string }[]>([])
   const [currentStaff, setCurrentStaff] = useState<{ id: string; name: string; roleCode: string; isSupervisor: boolean } | null>(null)
   const [meError, setMeError] = useState<string | null>(null)
 
@@ -162,6 +163,7 @@ export function ComplaintsDashboard() {
   const [ownerDraft, setOwnerDraft] = useState<string>('')
   const [resolutionDraft, setResolutionDraft] = useState<string>('Not a duplicate')
   const [originalDraft, setOriginalDraft] = useState<string>('')
+  const [linkedDraft, setLinkedDraft] = useState<string>('')
   const [noteDraft, setNoteDraft] = useState<string>('')
   const [compTypeDraft, setCompTypeDraft] = useState<'voucher' | 'refund'>('voucher')
   const [compAmountDraft, setCompAmountDraft] = useState<string>('1,000')
@@ -181,6 +183,10 @@ export function ComplaintsDashboard() {
     void api
       .getStaffMembers()
       .then(setStaffMembers)
+      .catch((e: unknown) => setStaffError(errorMessage(e)))
+    void api
+      .getLinkableStaff()
+      .then(setLinkableStaff)
       .catch((e: unknown) => setStaffError(errorMessage(e)))
     void api
       .getMe()
@@ -248,6 +254,7 @@ export function ComplaintsDashboard() {
     setOwnerDraft(selected.ownerStaffId ?? '')
     setResolutionDraft('Not a duplicate')
     setOriginalDraft('')
+    setLinkedDraft(selected.linkedStaffId ?? '')
     setNoteDraft('')
     // A decided case shows its decision instead of the form, so the form always starts empty.
     setCompTypeDraft('voucher')
@@ -278,6 +285,11 @@ export function ComplaintsDashboard() {
   async function handleAssign() {
     if (!selected || !ownerDraft) return
     await runAction(() => api.assignOwner(selected.id, ownerDraft))
+  }
+
+  async function handleLinkStaff() {
+    if (!selected) return
+    await runAction(() => api.linkStaff(selected.id, linkedDraft || null))
   }
 
   async function handleResolve() {
@@ -553,6 +565,37 @@ export function ComplaintsDashboard() {
                 {staffMembers === null && !staffError && <span className="text-xs text-muted-foreground">Loading staff…</span>}
                 {staffMembers?.length === 0 && <span className="text-xs text-muted-foreground">No staff members to assign yet.</span>}
               </ActionRow>
+
+              {selected.type === 'employee' && (
+                <ActionRow label="Staff record" hint="Who it is about">
+                  <div className="flex flex-wrap gap-2">
+                    <NativeSelect
+                      aria-label="Staff record"
+                      value={linkedDraft}
+                      onChange={(e) => setLinkedDraft(e.target.value)}
+                      disabled={!canWorkCase}
+                      className="h-9 min-w-56 flex-1"
+                    >
+                      <option value="">Not linked</option>
+                      {linkableStaff.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.roleName})
+                        </option>
+                      ))}
+                    </NativeSelect>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="shrink-0"
+                      disabled={busy || !canWorkCase || linkedDraft === (selected.linkedStaffId ?? '')}
+                      onClick={() => void handleLinkStaff()}
+                    >
+                      Save link
+                    </Button>
+                  </div>
+                  {selected.linkedStaffName && <span className="text-xs text-muted-foreground">Linked to {selected.linkedStaffName}.</span>}
+                </ActionRow>
+              )}
 
               <ActionRow label="Resolution">
                 <div className="flex flex-wrap gap-2">

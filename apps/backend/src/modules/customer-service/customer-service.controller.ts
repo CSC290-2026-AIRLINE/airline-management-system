@@ -23,6 +23,7 @@ import {
   AssignCaseOwnerDto,
   DecideCompensationDto,
   DeliveryLogQueryDto,
+  LinkStaffDto,
   StaffComplaintListQueryDto,
   UpdateCaseStatusDto,
   UpdateNotificationTemplateDto,
@@ -78,6 +79,12 @@ export class StaffComplaintsController {
     return this.service.getStaffMembers()
   }
 
+  /** Every staff member, for linking the person an employee complaint names. */
+  @Get('linkable-staff')
+  getLinkableStaff() {
+    return this.service.getLinkableStaff()
+  }
+
   @Get()
   list(@CurrentUser() user: AuthenticatedUser, @Query() query: StaffComplaintListQueryDto) {
     return this.service.listForStaff(user.id, query)
@@ -125,6 +132,11 @@ export class StaffComplaintsController {
   @Patch(':id/status')
   setStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCaseStatusDto, @CurrentUser() user: AuthenticatedUser) {
     return this.service.setStatus(user.id, id, dto.status, dto.resolutionNote, dto.duplicateOfCaseId)
+  }
+
+  @Patch(':id/linked-staff')
+  linkStaff(@Param('id', ParseUUIDPipe) id: string, @Body() dto: LinkStaffDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.linkStaff(user.id, id, dto.staffId)
   }
 
   @Post(':id/notes')

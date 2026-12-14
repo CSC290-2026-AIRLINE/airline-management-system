@@ -30,7 +30,7 @@ export const CASE_INCLUDE = {
   },
   // The bookings the customer made.
   customer: { include: { booking: BOOKING_FLIGHTS } },
-  employee_complaint: true,
+  employee_complaint: { include: { staff: NAME } },
   flight_complaint: FLIGHT,
   food_complaint: {
     ...FLIGHT,
@@ -94,6 +94,9 @@ export interface ComplaintView {
   /** Employee complaints. */
   location: string | null
   staffName: string | null
+  /** The staff record linked to an employee complaint. Staff only. */
+  linkedStaffId?: string | null
+  linkedStaffName?: string | null
   /** Flight and food complaints. */
   flightNumber: string | null
   serviceDate: string | null
@@ -262,6 +265,8 @@ export function toComplaintView(row: CaseRow, now: Date): ComplaintView {
     ownerStaffId: row.owner_staff_id,
     location: row.employee_complaint?.location ?? null,
     staffName: row.employee_complaint?.staff_name ?? null,
+    linkedStaffId: row.employee_complaint?.linked_staff_id ?? null,
+    linkedStaffName: fullName(row.employee_complaint?.staff ?? null),
     flightNumber: details?.flight.flight_number ?? null,
     serviceDate: details ? details.flight.service_date.toISOString().slice(0, 10) : null,
     issue: details?.issue ?? null,
@@ -299,5 +304,6 @@ export function toComplaintDetail(row: CaseRow, audience: 'staff' | 'customer', 
 /** The customer's copy of a case: no staff name or staff id, and no internal payment failure reason. */
 function withoutStaff(view: ComplaintView): ComplaintView {
   const compensation = view.compensation ? { ...view.compensation, failureReason: null } : view.compensation
-  return { ...view, ownerName: null, ownerStaffId: undefined, duplicateOfCaseNumber: undefined, compensation }
+  const hidden = { ownerStaffId: undefined, linkedStaffId: undefined, linkedStaffName: undefined, duplicateOfCaseNumber: undefined }
+  return { ...view, ...hidden, ownerName: null, compensation }
 }

@@ -41,6 +41,9 @@ export interface Complaint {
   ownerStaffId?: string | null
   location: string | null
   staffName: string | null
+  /** The staff record linked to an employee complaint. */
+  linkedStaffId?: string | null
+  linkedStaffName?: string | null
   flightNumber: string | null
   serviceDate: string | null
   issue: string | null

@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer'
-import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator'
+import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateIf } from 'class-validator'
 import { CASE_STATUSES, type CaseStatus } from '../customer-service.constants'
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value)
@@ -8,6 +8,13 @@ export class AssignCaseOwnerDto {
   @IsUUID()
   @IsNotEmpty()
   staffId!: string
+}
+
+/** The staff record of the person an employee complaint is about. `null` removes the link. */
+export class LinkStaffDto {
+  @ValidateIf((dto: LinkStaffDto) => dto.staffId !== null)
+  @IsUUID()
+  staffId!: string | null
 }
 
 export class UpdateCaseStatusDto {

@@ -259,6 +259,12 @@ async function routeToSupervisor(tx: Prisma.TransactionClient, caseId: string, n
   })
 }
 
+/** A food complaint's product, by the composite key Feature 12's `product` is referenced with. */
+interface MealOnFlight {
+  product_id: string
+  product_category: string
+}
+
 /** The status as the customer reads it in an update message, for example `with_supervisor` -> `With supervisor`. */
 function statusLabel(status: string): string {
   const words = status.replace(/_/g, ' ')
@@ -305,14 +311,15 @@ export class CustomerServiceService {
     const customer = await this.customerFor(userId)
 
     let flightId: string | null = null
+    let meal: MealOnFlight | null = null
     if (dto.type !== 'employee') {
       const issues: readonly string[] = dto.type === 'flight' ? FLIGHT_ISSUES : FOOD_ISSUES
       if (!dto.issue || !issues.includes(dto.issue)) {
         throw new BadRequestException(`issue must be one of: ${issues.join(', ')}`)
       }
 
-      const [flight] = await this.db.$queryRaw<{ id: string; dep_at: Date }[]>`
-        SELECT id, dep_at FROM flight
+      const [flight] = await this.db.$queryRaw<{ id: string; dep_at: Date; route_id: string }[]>`
+        SELECT id, dep_at, route_id FROM flight
         WHERE replace(upper(flight_number), ' ', '') = ${dto.flight_number} AND service_date = ${dto.service_date}::date
         LIMIT 1`
       if (!flight) throw new NotFoundException(`No flight ${dto.flight_number} on ${dto.service_date}`)
@@ -332,9 +339,10 @@ export class CustomerServiceService {
             OR: [{ customer_id: customer.id }, { booking_passenger: { some: { passenger_id: customer.passenger_id } } }],
           },
         },
-        select: { id: true },
+        select: { id: true, cabin: true },
       })
       if (!seg) throw new BadRequestException('FLIGHT_NOT_ON_BOOKING')
+      if (dto.type === 'food') meal = await this.mealFor(customer.passenger_id, flight, seg.cabin)
     }
 
     const now = this.clock.now()
@@ -368,7 +376,9 @@ export class CustomerServiceService {
       } else if (dto.type === 'flight') {
         await tx.flight_complaint.create({ data: { case_id: row.id, flight_id: flightId!, issue: dto.issue!, details: dto.description } })
       } else {
-        await tx.food_complaint.create({ data: { case_id: row.id, flight_id: flightId!, issue: dto.issue!, details: dto.description } })
+        await tx.food_complaint.create({
+          data: { case_id: row.id, flight_id: flightId!, issue: dto.issue!, details: dto.description, ...meal },
+        })
       }
       const event = await tx.case_event.create({
         data: { case_id: row.id, event_type: 'created', actor_type: 'complainant', occurred_at: now },
@@ -691,6 +701,74 @@ export class CustomerServiceService {
       roleCode: s.role.code,
       roleName: s.role.name,
     }))
+  }
+
+  async getLinkableStaff() {
+    const staff = await this.db.staff.findMany({
+      where: { deleted_at: null },
+      select: { id: true, first_name: true, last_name: true, role: { select: { name: true } } },
+      orderBy: [{ first_name: 'asc' }, { last_name: 'asc' }],
+    })
+    return staff.map((s) => ({ id: s.id, name: `${s.first_name} ${s.last_name}`, roleName: s.role.name }))
+  }
+
+  /** Links an employee complaint to the staff record of the person it is about, or removes the link. */
+  async linkStaff(userId: string, id: string, linkedStaffId: string | null): Promise<ComplaintView> {
+    const staff = await this.staffFor(userId)
+    const current = await this.db.complaint_case.findUnique({
+      where: { id },
+      select: { type: true, case_number: true, owner_staff_id: true },
+    })
+    if (!current) throw new NotFoundException(`Case ${id} not found`)
+    if (!staff.isSupervisor && current.owner_staff_id !== staff.id) throw new ForbiddenException('NOT_CASE_OWNER')
+    if (current.type !== 'employee') throw new BadRequestException('NOT_AN_EMPLOYEE_COMPLAINT')
+
+    let note = 'Removed the linked staff member'
+    if (linkedStaffId) {
+      const linked = await this.db.staff.findFirst({
+        where: { id: linkedStaffId, deleted_at: null },
+        select: { first_name: true, last_name: true },
+      })
+      if (!linked) throw new NotFoundException(`Staff ${linkedStaffId} not found`)
+      note = `Linked staff member: ${linked.first_name} ${linked.last_name}`
+    }
+
+    const now = this.clock.now()
+    await this.db.$transaction(async (tx) => {
+      await tx.employee_complaint.update({
+        where: { case_id_case_type: { case_id: id, case_type: 'employee' } },
+        data: { linked_staff_id: linkedStaffId },
+      })
+      await tx.case_event.create({
+        data: {
+          case_id: id,
+          event_type: 'note_added',
+          actor_type: 'staff',
+          actor_staff_id: staff.id,
+          note,
+          is_internal: true,
+          occurred_at: now,
+        },
+      })
+      await tx.complaint_case.update({ where: { id }, data: { updated_at: new Date() } })
+
+      if (this.audit) {
+        const actor = await this.audit.resolveActor(userId)
+        await this.audit.write(
+          {
+            actor,
+            sourceFeature: '13',
+            action: 'update',
+            entityType: 'complaint_case',
+            entityId: id,
+            summary: `${note} on case ${current.case_number}`,
+          },
+          tx,
+        )
+      }
+    })
+
+    return this.staffDetail(id)
   }
 
   async assignOwner(userId: string, id: string, targetStaffId: string): Promise<ComplaintView> {
@@ -1538,6 +1616,36 @@ export class CustomerServiceService {
     const repeats = await this.db.complaint_case.count({ where: { duplicate_of_case_id: id } })
     if (repeats > 0) throw new ConflictException('CASE_HAS_DUPLICATES')
     return original.case_number
+  }
+
+  /**
+   * The meal a food complaint is most likely about (Feature 12's data): the one ordered for this passenger on the flight,
+   * or else the default meal of their cabin. As in Feature 12's menu, the most specific level with any offering wins.
+   */
+  private async mealFor(passengerId: string, flight: { id: string; route_id: string }, cabin: string): Promise<MealOnFlight | null> {
+    const ordered = await this.db.product_order_line.findFirst({
+      where: {
+        flight_id: flight.id,
+        category: 'meal',
+        deleted_at: null,
+        product_order: { status: 'confirmed' },
+        booking_coupon: { booking_passenger: { passenger_id: passengerId } },
+      },
+      select: { product_id: true, category: true },
+    })
+    if (ordered) return { product_id: ordered.product_id, product_category: ordered.category }
+
+    const offerings = await this.db.product_offering.findMany({
+      where: {
+        cabin,
+        deleted_at: null,
+        OR: [{ scope: 'flight', flight_id: flight.id }, { scope: 'route', route_id: flight.route_id }, { scope: 'network' }],
+      },
+      select: { scope: true, is_default: true, is_active: true, product: { select: { id: true, category: true } } },
+    })
+    const level = ['flight', 'route', 'network'].find((scope) => offerings.some((o) => o.scope === scope))
+    const fallback = offerings.find((o) => o.scope === level && o.is_default && o.is_active && o.product.category === 'meal')
+    return fallback ? { product_id: fallback.product.id, product_category: fallback.product.category } : null
   }
 
   private async staffDetail(id: string): Promise<ComplaintView> {

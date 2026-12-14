@@ -94,7 +94,7 @@ describe('CustomerServiceService', () => {
   const tx = {
     $queryRaw: jest.fn(),
     complaint_case: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
-    employee_complaint: { create: jest.fn() },
+    employee_complaint: { create: jest.fn(), update: jest.fn() },
     flight_complaint: { create: jest.fn() },
     food_complaint: { create: jest.fn() },
     case_event: { create: jest.fn() },
@@ -118,6 +118,8 @@ describe('CustomerServiceService', () => {
     },
     case_event: { create: jest.fn() },
     booking_segment: { findFirst: jest.fn() },
+    product_order_line: { findFirst: jest.fn() },
+    product_offering: { findMany: jest.fn() },
     lost_bag_report: { findUnique: jest.fn() },
     notification_type: { findUnique: jest.fn(), findMany: jest.fn() },
     notification_preference: { findMany: jest.fn() },
@@ -223,7 +225,7 @@ describe('CustomerServiceService', () => {
             OR: [{ customer_id: CUSTOMER.id }, { booking_passenger: { some: { passenger_id: CUSTOMER.passenger_id } } }],
           },
         },
-        select: { id: true },
+        select: { id: true, cabin: true },
       })
       expect(db.$transaction).not.toHaveBeenCalled()
     })
@@ -306,6 +308,86 @@ describe('CustomerServiceService', () => {
       await expect(
         service.create(USER_ID, 'x@example.com', { type: 'employee', location: 'gate', description: DESCRIPTION }),
       ).rejects.toThrow(ForbiddenException)
+    })
+  })
+
+  describe('the meal on a food complaint', () => {
+    const food = {
+      type: 'food',
+      description: DESCRIPTION,
+      flight_number: 'FY204',
+      service_date: '2026-11-01',
+      issue: 'quality',
+    } as CreateComplaintDto
+    const offering = (scope: string, productId: string, flags: Record<string, boolean> = {}) => ({
+      scope,
+      is_default: true,
+      is_active: true,
+      ...flags,
+      product: { id: productId, category: 'meal' },
+    })
+    const savedMeal = () => tx.food_complaint.create.mock.calls[0][0].data.product_id
+
+    beforeEach(() => {
+      tx.$queryRaw.mockResolvedValue([{ n: 42n }])
+      tx.complaint_case.create.mockResolvedValue({ id: CASE_ID })
+      db.complaint_case.findFirst.mockResolvedValue(caseRow())
+      db.$queryRaw.mockResolvedValue([{ id: 'flight-1', dep_at: FLOWN, route_id: 'route-1' }])
+      db.booking_segment.findFirst.mockResolvedValue({ id: 'seg-1', cabin: 'economy' })
+      db.product_offering.findMany.mockResolvedValue([])
+    })
+
+    it('is the one ordered for the passenger', async () => {
+      db.product_order_line.findFirst.mockResolvedValue({ product_id: 'ordered', category: 'meal' })
+      await service.create(USER_ID, 'pax@example.com', food)
+      expect(tx.food_complaint.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ product_id: 'ordered', product_category: 'meal' }),
+      })
+    })
+
+    it('else the default of the most specific level, so a route default beats the network one', async () => {
+      db.product_offering.findMany.mockResolvedValue([offering('network', 'network-meal'), offering('route', 'route-meal')])
+      await service.create(USER_ID, 'pax@example.com', food)
+      expect(savedMeal()).toBe('route-meal')
+    })
+
+    it('is left blank when that level has no default', async () => {
+      db.product_offering.findMany.mockResolvedValue([
+        offering('network', 'network-meal'),
+        offering('flight', 'flight-meal', { is_default: false }),
+      ])
+      await service.create(USER_ID, 'pax@example.com', food)
+      expect(savedMeal()).toBeUndefined()
+    })
+  })
+
+  describe('linkStaff', () => {
+    const LINKED_ID = '99999999-9999-9999-9999-999999999999'
+    const employeeCase = { type: 'employee', case_number: 'CS-2026-000001', owner_staff_id: STAFF_ID }
+
+    it('links the staff record, with an internal note and an audit entry', async () => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(employeeCase).mockResolvedValue(caseRow())
+      db.staff.findFirst.mockResolvedValueOnce(AGENT).mockResolvedValueOnce({ first_name: 'Sam', last_name: 'Ng' })
+
+      await service.linkStaff(USER_ID, CASE_ID, LINKED_ID)
+
+      expect(tx.employee_complaint.update).toHaveBeenCalledWith({
+        where: { case_id_case_type: { case_id: CASE_ID, case_type: 'employee' } },
+        data: { linked_staff_id: LINKED_ID },
+      })
+      expect(tx.case_event.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ event_type: 'note_added', is_internal: true, note: 'Linked staff member: Sam Ng' }),
+      })
+      expect(audit.write).toHaveBeenCalled()
+    })
+
+    it.each([
+      ['an agent who does not own the case', { ...employeeCase, owner_staff_id: null }, 'NOT_CASE_OWNER'],
+      ['a flight complaint', { ...employeeCase, type: 'flight' }, 'NOT_AN_EMPLOYEE_COMPLAINT'],
+    ])('refuses %s', async (_name, found, code) => {
+      db.complaint_case.findUnique.mockResolvedValueOnce(found)
+      await expect(service.linkStaff(USER_ID, CASE_ID, LINKED_ID)).rejects.toThrow(code)
+      expect(db.$transaction).not.toHaveBeenCalled()
     })
   })
 
