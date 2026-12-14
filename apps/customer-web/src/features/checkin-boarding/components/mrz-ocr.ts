@@ -115,6 +115,13 @@ export function bandCrop(videoWidth: number, videoHeight: number, targetWidth = 
   return { sx, sy, sw, sh, width, height, aspect }
 }
 
+/** Absolute URLs of the files the OCR worker loads: the model folder, the worker script and the WASM core. */
+export interface OcrPaths {
+  langPath: string
+  workerPath: string
+  corePath: string
+}
+
 /**
  * Loads tesseract.js, creates the OCR-B worker and applies scanner parameters. Rejects if tesseract.js reports an error
  * via `errorHandler` (in tesseract.js 7, loadLanguage/initialize errors leave the `createWorker` promise unsettled),
@@ -128,14 +135,10 @@ export async function initOcrWorker<
   },
 >(
   loadModule: () => Promise<{
-    createWorker: (
-      langs: string,
-      oem: number,
-      options: { langPath: string; gzip: boolean; errorHandler: (err: unknown) => void },
-    ) => Promise<W>
+    createWorker: (langs: string, oem: number, options: OcrPaths & { gzip: boolean; errorHandler: (err: unknown) => void }) => Promise<W>
     PSM: { SINGLE_BLOCK: P }
   }>,
-  langPath: string,
+  paths: OcrPaths,
   whitelist: string,
   isCancelled: () => boolean,
 ): Promise<W | null> {
@@ -149,7 +152,7 @@ export async function initOcrWorker<
   })
 
   const createdPromise = createWorker('ocrb_int', 1, {
-    langPath,
+    ...paths,
     gzip: false,
     errorHandler: (err: unknown) => {
       if (!settled) {

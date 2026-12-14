@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Worker as OcrWorker } from 'tesseract.js'
+// Served by the app, so the scanner never loads code from a CDN (tesseract.js defaults to jsDelivr). The SIMD LSTM core
+// suits OEM 1 and every browser that can open the camera; the .wasm.js build carries its own WASM.
+import corePath from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
+import workerPath from 'tesseract.js/dist/worker.min.js?url'
 import { Button } from '@customer-web/components/ui/button'
 import { type MrzLines, bandCrop, initOcrWorker, mrzFromOcrText, passportGuide, sameRead } from './mrz-ocr.ts'
 import { Message } from './Message.tsx'
@@ -67,7 +71,8 @@ export function PassportScan({ onRead, onCancel }: { onRead: (lines: MrzLines) =
     element.addEventListener('resize', syncAspect)
     const stopCamera = () => {
       stream?.getTracks().forEach((track) => track.stop())
-      element.srcObject = null
+      // Only clear our own stream: in dev, StrictMode's cancelled first run can finish after the second one started.
+      if (element.srcObject === stream) element.srcObject = null
     }
     const stopWorker = () => {
       const current = worker
@@ -93,11 +98,11 @@ export function PassportScan({ onRead, onCancel }: { onRead: (lines: MrzLines) =
       }
 
       try {
-        // The worker fetches from inside a Web Worker, so the model URL must be absolute.
-        const langPath = new URL(`${import.meta.env.BASE_URL}tessdata`, window.location.href).href
+        // The worker loads these from inside a Web Worker started from a blob URL, so they must be absolute.
+        const absolute = (path: string) => new URL(path, window.location.href).href
         worker = await initOcrWorker(
           () => import('tesseract.js'),
-          langPath,
+          { langPath: absolute(`${import.meta.env.BASE_URL}tessdata`), workerPath: absolute(workerPath), corePath: absolute(corePath) },
           WHITELIST,
           () => cancelled,
         )

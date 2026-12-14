@@ -22,6 +22,12 @@ const DEMO: Array<[string, string]> = [
 ]
 const [ANNA, NARONG, , , , , , DANA, , , , NOK] = DEMO
 
+const PATHS = {
+  langPath: 'https://example.test/tessdata',
+  workerPath: 'https://example.test/worker.min.js',
+  corePath: 'https://example.test/core.wasm.js',
+}
+
 const read = (line1: string, line2: string) => mrzFromOcrText(`${line1}\n${line2}`)
 
 test('every demo passport is read back exactly', () => {
@@ -194,12 +200,30 @@ test('initOcrWorker rejects when errorHandler fires on an unsettled createWorker
             return new Promise(() => {})
           },
         }),
-        'https://example.test/tessdata',
+        PATHS,
         'ABC',
         () => false,
       ),
     /model 404/,
   )
+})
+
+test('initOcrWorker hands the self-hosted model, worker and core paths to tesseract.js', async () => {
+  let seen: unknown = null
+  const worker = await initOcrWorker(
+    async () => ({
+      PSM: { SINGLE_BLOCK: '6' },
+      createWorker: async (_langs, _oem, options) => {
+        seen = options
+        return { setParameters: async () => ({}), terminate: async () => ({}) }
+      },
+    }),
+    PATHS,
+    'ABC',
+    () => false,
+  )
+  assert.ok(worker)
+  assert.deepEqual({ ...(seen as object), errorHandler: undefined }, { ...PATHS, gzip: false, errorHandler: undefined })
 })
 
 test('initOcrWorker skips worker creation if cancelled while loading the module', async () => {
@@ -216,7 +240,7 @@ test('initOcrWorker skips worker creation if cancelled while loading the module'
         },
       }
     },
-    'https://example.test/tessdata',
+    PATHS,
     'ABC',
     () => cancelled,
   )
@@ -240,7 +264,7 @@ test('initOcrWorker terminates the worker if setParameters fails or cancel happe
             },
           }),
         }),
-        'https://example.test/tessdata',
+        PATHS,
         'ABC',
         () => false,
       ),
@@ -263,7 +287,7 @@ test('initOcrWorker terminates the worker if setParameters fails or cancel happe
         }
       },
     }),
-    'https://example.test/tessdata',
+    PATHS,
     'ABC',
     () => cancelled,
   )
