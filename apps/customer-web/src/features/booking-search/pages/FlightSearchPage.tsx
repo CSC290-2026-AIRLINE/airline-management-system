@@ -436,6 +436,9 @@ function FlightSearchContent({ onContinue, initialItinerary, tripLink, urlState,
                                     selected={pickedFare}
                                     onClick={() => pickFare(legIndex, flight, fare)}
                                   >
+                                    <span className="text-xs font-medium">
+                                      {fare.fareClassName} ({fare.fareClassCode})
+                                    </span>
                                     <strong>
                                       {fare.unavailableReason ? 'Not available' : money(fare.pricePerPassenger, fare.currency)}
                                     </strong>

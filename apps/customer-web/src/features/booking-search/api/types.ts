@@ -22,6 +22,8 @@ export interface CabinAvailability {
   fareClassId: string
   // For display, for example "Y".
   fareClassCode: string
+  // Feature 4's display name, for example "Economy Flex".
+  fareClassName: string
   // Feature 4's saved quote, when one is live. Search prices without saving, so a priced option can still be null;
   // a refused option is told by unavailableReason, not by this.
   fareQuoteId: string | null

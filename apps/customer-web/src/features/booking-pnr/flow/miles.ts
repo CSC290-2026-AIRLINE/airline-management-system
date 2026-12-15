@@ -68,6 +68,7 @@ export function milesItinerary(legs: MilesLeg[], party: { adults: number; childr
         cabin: leg.cabin,
         fareClassId: '',
         fareClassCode: '',
+        fareClassName: '',
         fareQuoteId: null,
         pricePerPassenger: taxes.amount,
         currency: taxes.currency,
