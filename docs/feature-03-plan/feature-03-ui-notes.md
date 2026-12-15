@@ -141,7 +141,7 @@ Content:
 - **Flight cell:**
   - "22:30 → 06:45", with a small "+1 day" when the flight lands the next day
   - below it, muted: "FL205 · 6 h 15 m · direct"
-- **Fare cell:** a bordered button showing "USD 398.00", and below it the seats left.
+- **Fare cell:** a bordered button showing the fare name and class code, for example "Economy Saver (Q)", then "USD 398.00", and below it the seats left.
   - Seats left: "9+ seats left" in muted text; a low count such as "4 seats left" in amber.
   - Unavailable cell: "Not available" plus the reason, for example "Fewer than 2 seats left", in muted text and not clickable.
   - Selected cell: light-blue fill and navy border.

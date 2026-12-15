@@ -39,7 +39,7 @@ function flight(id = 'flight-a', hour = 12) {
 function fixture(flights = [flight()]) {
   const db = {
     flight: { findMany: jest.fn(() => Promise.resolve(flights)) },
-    fare_class: { findMany: jest.fn(() => Promise.resolve([{ id: 'fare-y', code: 'Y', cabin: 'economy' }])) },
+    fare_class: { findMany: jest.fn(() => Promise.resolve([{ id: 'fare-y', code: 'Y', name: 'Economy Flex', cabin: 'economy' }])) },
   }
   const availability = jest.fn(() => Promise.resolve(flights.map((f) => ({ flightId: f.id, cabin: 'economy', seatsLeft: 12 }))))
   const quote = jest.fn(() => Promise.resolve({ fareQuoteId: null, fareClassId: 'fare-y', pricePerPassenger: 148.5, currency: 'USD' }))
@@ -58,7 +58,7 @@ function fixture(flights = [flight()]) {
 describe('SearchService', () => {
   it('does not advertise stale inventory for a cabin absent from the assigned aircraft', async () => {
     const { service, db, quote, availability } = fixture()
-    db.fare_class.findMany.mockResolvedValueOnce([{ id: 'fare-j', code: 'J', cabin: 'business' }])
+    db.fare_class.findMany.mockResolvedValueOnce([{ id: 'fare-j', code: 'J', name: 'Business', cabin: 'business' }])
     availability.mockResolvedValueOnce([{ flightId: 'flight-a', cabin: 'business', seatsLeft: 12 }])
     expect((await service.search(request)).legs[0].options).toHaveLength(0)
     expect(quote).not.toHaveBeenCalled()
@@ -73,7 +73,17 @@ describe('SearchService', () => {
     expect(result.legs[0].options[0]).toMatchObject({
       flightId: 'flight-a',
       durationMinutes: 90,
-      cabins: [{ fareClassId: 'fare-y', fareQuoteId: null, pricePerPassenger: 148.5, seatsLeft: 12, unavailableReason: null }],
+      cabins: [
+        {
+          fareClassId: 'fare-y',
+          fareClassCode: 'Y',
+          fareClassName: 'Economy Flex',
+          fareQuoteId: null,
+          pricePerPassenger: 148.5,
+          seatsLeft: 12,
+          unavailableReason: null,
+        },
+      ],
     })
   })
 

@@ -282,7 +282,7 @@ If you are the setup owner doing this before handoff, mark these done and remove
   - Airport and date pickers; the return date must be on or after the outbound date.
   - Party selector with the limits above.
   - The form is a reusable `<FlightSearchForm>`.
-  - Results grouped by leg. Each option shows flight number, times, duration, cabin and fare class, price per passenger (USD with cents) and seats left ("9+").
+  - Results grouped by leg. Each option shows flight number, times and duration; each fare shows its name and class code ("Economy Saver (Q)"), price per passenger (USD with cents) and seats left ("9+").
   - Unavailable options show their reason. Sort by price, time or duration.
   - States: loading, empty, **No results**, error.
   - Picking one option per leg builds the itinerary; Continue opens Passengers & Extras.
