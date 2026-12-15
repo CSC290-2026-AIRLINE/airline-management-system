@@ -12,10 +12,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint-test-build:
+  # One job per app, so the three run side by side instead of one after another.
+  checks:
+    name: checks (${{ matrix.app }})
     runs-on: ubuntu-latest
     env:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [backend, customer-web, staff-web]
 
     steps:
       - name: Checkout code
@@ -33,47 +39,32 @@ jobs:
       - name: Generate Prisma client
         run: npm run db:generate
 
+      # Covers the whole workspace, so one job is enough.
       - name: Audit production dependencies (high and critical)
+        if: matrix.app == 'backend'
         run: npm audit --omit=dev --audit-level=high
 
-      # ---- Backend ----
-      - name: Lint backend
-        run: npm run lint -w apps/backend
+      - name: Lint ${{ matrix.app }}
+        run: npm run lint -w apps/${{ matrix.app }}
 
-      - name: Check backend formatting
-        run: npm run format:check -w apps/backend
+      - name: Check ${{ matrix.app }} formatting
+        run: npm run format:check -w apps/${{ matrix.app }}
 
-      - name: Test backend
-        run: npm run test -w apps/backend
+      - name: Test ${{ matrix.app }}
+        run: npm run test -w apps/${{ matrix.app }}
 
-      - name: Build backend
-        run: npm run build -w apps/backend
+      - name: Build ${{ matrix.app }}
+        run: npm run build -w apps/${{ matrix.app }}
 
-      # ---- Customer Web ----
-      - name: Lint customer-web
-        run: npm run lint -w apps/customer-web
-
-      - name: Check customer-web formatting
-        run: npm run format:check -w apps/customer-web
-
-      - name: Test customer-web
-        run: npm run test -w apps/customer-web
-
-      - name: Build customer-web
-        run: npm run build -w apps/customer-web
-
-      # ---- Staff Web ----
-      - name: Lint staff-web
-        run: npm run lint -w apps/staff-web
-
-      - name: Check staff-web formatting
-        run: npm run format:check -w apps/staff-web
-
-      - name: Test staff-web
-        run: npm run test -w apps/staff-web
-
-      - name: Build staff-web
-        run: npm run build -w apps/staff-web
+  # The branch rulesets require a check named `lint-test-build`. It stays as the single result of the three jobs above.
+  lint-test-build:
+    needs: checks
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All app checks passed
+        run: |
+          test "${{ needs.checks.result }}" = "success" || { echo "::error::An app check ended as ${{ needs.checks.result }}"; exit 1; }
 
   # Applies every migration to an empty database, checks the result matches
   # schema.prisma, then runs the seed script against it.
