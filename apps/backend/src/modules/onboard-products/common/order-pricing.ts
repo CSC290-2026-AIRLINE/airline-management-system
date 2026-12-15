@@ -105,6 +105,12 @@ export function orderExpiresAt(createdAt: Date, paymentHoldMinutes: number, cuto
   return hold.getTime() < cutoff.getTime() ? hold : cutoff
 }
 
+// The last moment an order that needs a card can be started: F5 refuses a payment with less than
+// `minPaymentMinutes` left on its hold, and an order's hold never outlasts the cutoff.
+export function lastPaidOrderAt(cutoff: Date, minPaymentMinutes: number): Date {
+  return new Date(cutoff.getTime() - minPaymentMinutes * 60 * 1000)
+}
+
 // Ordering is open until the cutoff. The job that generates the
 // catering order runs at the same moment, so "now < cutoff" means
 // ordering is still open.

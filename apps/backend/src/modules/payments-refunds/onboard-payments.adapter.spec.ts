@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common'
 import { OnboardPaymentsAdapter } from './onboard-payments.adapter'
 import type { PaymentsCheckoutService } from '@backend/modules/payments-checkout/payments-checkout.service'
 import type { PaymentRecord } from '@backend/modules/payments-checkout/payment.types'
@@ -63,6 +64,27 @@ describe('OnboardPaymentsAdapter.startPayment', () => {
 
     expect((await adapter.startPayment({ reference: 'o', amount: 1, currency: 'USD', customerId: null })).status).toBe('failed')
     expect((await adapter.startPayment({ reference: 'o', amount: 1, currency: 'USD', customerId: 'c1' })).status).toBe('failed')
+  })
+})
+
+describe('OnboardPaymentsAdapter.startPayment when the hold is too short', () => {
+  const request = { reference: 'o', amount: 1, currency: 'USD', customerId: 'c1' }
+
+  it('says why when 5a refuses a hold with too little time left', async () => {
+    const tooShort = new ConflictException({
+      message: 'The hold has less than 3 minutes left, too little to pay',
+      error: { code: 'HOLD_TOO_SHORT', message: 'too short' },
+    })
+    const { adapter } = setup({ createPayment: jest.fn().mockRejectedValue(tooShort) })
+
+    expect(await adapter.startPayment(request)).toEqual({ paymentId: '', status: 'failed', reason: 'hold_too_short' })
+  })
+
+  it('gives no reason for any other refusal', async () => {
+    const other = new ConflictException({ message: 'x', error: { code: 'SOMETHING_ELSE', message: 'x' } })
+    const { adapter } = setup({ createPayment: jest.fn().mockRejectedValue(other) })
+
+    expect(await adapter.startPayment(request)).toEqual({ paymentId: '', status: 'failed' })
   })
 })
 

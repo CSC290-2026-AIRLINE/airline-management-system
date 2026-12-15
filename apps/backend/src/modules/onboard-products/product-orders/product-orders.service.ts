@@ -24,7 +24,15 @@ import { SystemClock } from '../common/clock'
 import { FlightContextService } from '../common/flight-context.service'
 import { resolveOfferings, type OfferingRow } from '../common/menu'
 import { toNumber, type F12Cabin } from '../common/mapping'
-import { cutoffAt, isOrderWindowOpen, orderExpiresAt, priceBasisFor, priceOrder, type OrderLineInput } from '../common/order-pricing'
+import {
+  cutoffAt,
+  isOrderWindowOpen,
+  lastPaidOrderAt,
+  orderExpiresAt,
+  priceBasisFor,
+  priceOrder,
+  type OrderLineInput,
+} from '../common/order-pricing'
 import { ReservationsService, validAtDepartureApplies } from '../common/reservations.service'
 import { DbBookingsService, StubPaymentsService, DbTierService } from '../common/cross-module-ports'
 import { CabinSettingsService } from '../cabin-settings/cabin-settings.service'
@@ -62,6 +70,16 @@ interface OfferingDbRow {
   is_active: boolean
 }
 
+/** The order window is still open, but the card payment would not have time to finish before it closes. */
+function closingSoon(cutoff: Date, minPaymentMinutes: number): ApiErrorException {
+  return new ApiErrorException(
+    'ORDER_WINDOW_CLOSED',
+    "Ordering for this flight is about to close, so there isn't enough time to pay. Please choose another flight.",
+    409,
+    { cutoffAt: cutoff.toISOString(), minPaymentMinutes },
+  )
+}
+
 @Injectable()
 export class ProductOrdersService {
   constructor(
@@ -92,6 +110,7 @@ export class ProductOrdersService {
     const settings = await this.settings.resolveForFlight(flightId, cabin)
     const now = this.clock.now()
     const cutoff = cutoffAt(flight.scheduledDeparture, settings.orderWindowHours)
+    const minPaymentMinutes = await this.cateringSettings.minPaymentMinutes()
 
     const menu = await this.menuFor(flightId, flight.routeId, cabin)
     const productIds = menu.map((m) => m.productId)
@@ -167,6 +186,9 @@ export class ProductOrdersService {
       catalogTime: now.toISOString(),
       cutoffAt: cutoff.toISOString(),
       orderWindowOpen: isOrderWindowOpen(now, cutoff),
+      // The last moment an order that needs a card can start; free orders can still be placed until the cutoff.
+      lastPaidOrderAt: lastPaidOrderAt(cutoff, minPaymentMinutes).toISOString(),
+      minPaymentMinutes,
       currency: await this.cateringSettings.baseCurrency(),
       products: products.map((p) => {
         const available = availableByProduct.get(p.id) ?? 0
@@ -311,6 +333,12 @@ export class ProductOrdersService {
           data: { status: 'confirmed', paid_at: now },
         })
       } else {
+        // The card needs a few minutes to be entered, and the order's hold ends at the cutoff. Say so before the payment is
+        // refused with a bare "not accepted". The transaction rolls back, so the reservation goes too.
+        const minPaymentMinutes = await this.cateringSettings.minPaymentMinutes()
+        if (!isOrderWindowOpen(now, lastPaidOrderAt(cutoff, minPaymentMinutes))) {
+          throw closingSoon(cutoff, minPaymentMinutes)
+        }
         const payment = await this.payments.startPayment({
           reference: order.id,
           amount: priced.totalAmount,
@@ -320,6 +348,7 @@ export class ProductOrdersService {
         })
         // F5 refused the payment at once: nothing is stored (the transaction rolls back, so the reservation goes too).
         if (payment.status === 'failed') {
+          if (payment.reason === 'hold_too_short') throw closingSoon(cutoff, minPaymentMinutes)
           throw new ApiErrorException('PAYMENT_FAILED', 'The payment was not accepted.', 402)
         }
         await tx.product_order.update({ where: { id: order.id }, data: { payment_id: payment.paymentId } })
