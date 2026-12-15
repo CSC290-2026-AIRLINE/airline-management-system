@@ -12,11 +12,12 @@ import type { FlightSearchUrlState } from '@customer-web/features/booking-search
 import { PassengersPage } from '@customer-web/features/booking-pnr/passengers/PassengersPage'
 import { travellersFor, validateTravellers, type BookingContact, type TravellerDraft } from '@customer-web/features/booking-pnr/flow/draft'
 import { validateSeatChoices, type SeatChoice } from '@customer-web/features/booking-pnr/flow/integration'
-import { resolveSavedTravellers } from '@customer-web/features/booking-pnr/passengers/saved-travellers'
+import type { SavedTraveller } from '@customer-web/features/booking-pnr/passengers/saved-travellers'
 import { ApiError, useBookingPnrApi } from '../api/client'
 import type { BookForCustomerRequest, HoldBookingResponse } from '../api/types'
 import { lookupMoney as money, ticketLabel } from '../booking-lookup/lookup-utils'
-import { useCustomerSearch, useStaffCustomer, type StaffBookingCustomer } from './useStaffCustomers'
+import { isUnchangedSavedTraveller } from './staff-travellers'
+import { useCustomerSearch, useStaffCustomer, useStaffTravellerSaver, type StaffBookingCustomer } from './useStaffCustomers'
 import { clearBookingDraft, readBookingDraft, saveBookingDraft, type StaffBookingStep, type StaffPaymentAttempt } from './booking-draft'
 import { STAFF_BOOKING_STAGES } from './booking-stages'
 import { StaffBookingStepper } from './StaffBookingStepper'
@@ -101,7 +102,9 @@ function StaffBookingContent() {
   const [accountId, setAccountId] = useState(restored?.accountId ?? '')
   const [searchTerm, setSearchTerm] = useState('')
   const account = useStaffCustomer(accountId)
+  const saveTraveller = useStaffTravellerSaver(accountId)
   const search = useCustomerSearch(searchTerm)
+  const [addedTravellers, setAddedTravellers] = useState<SavedTraveller[]>([])
   const [step, setStep] = useState<StaffBookingStep>(restored?.step ?? 'search')
   const [searchState, setSearchState] = useState<FlightSearchUrlState | null>(restored?.search ?? null)
   const [itinerary, setItinerary] = useState<SearchItinerary | null>(restored?.itinerary ?? null)
@@ -120,6 +123,10 @@ function StaffBookingContent() {
   const inFlight = useRef(false)
   const customer = account.customer
   const customerMissing = account.missing
+  const savedTravellers = [
+    ...account.travellers,
+    ...addedTravellers.filter((added) => !account.travellers.some((existing) => existing.id === added.id)),
+  ]
   const activeStep: StaffBookingStep = customerMissing && step !== 'held' ? 'search' : step
   const bookingReference = activeStep === 'held' && held ? held.reference : ''
   const {
@@ -169,6 +176,7 @@ function StaffBookingContent() {
     setSearchTerm('')
     setContact({ email: next.email, phone: next.phone, promoCode: '' })
     setTravellers([])
+    setAddedTravellers([])
     setItinerary(null)
     setChoices([])
     setHeld(null)
@@ -187,6 +195,7 @@ function StaffBookingContent() {
     setSearchState(null)
     setItinerary(null)
     setTravellers([])
+    setAddedTravellers([])
     setContact({ email: '', phone: '', promoCode: '' })
     setChoices([])
     setHeld(null)
@@ -206,7 +215,18 @@ function StaffBookingContent() {
     setStep('passengers')
   }
   function updateTraveller(key: string, change: Partial<TravellerDraft>) {
-    setTravellers((current) => current.map((person) => (person.key === key ? { ...person, ...change } : person)))
+    setTravellers((current) =>
+      current.map((person) => {
+        if (person.key !== key) return person
+        const next = { ...person, ...change }
+        /* Editing a picked saved traveller turns it into a new traveller to save to the customer. */
+        if (!('savedPassengerId' in change) && next.savedPassengerId) {
+          const profile = savedTravellers.find((candidate) => candidate.id === next.savedPassengerId)
+          if (!profile || !isUnchangedSavedTraveller(profile, next)) delete next.savedPassengerId
+        }
+        return next
+      }),
+    )
     /* A changed traveller may need another seat, so the chosen seats are dropped. */
     setChoices([])
     setError(null)
@@ -218,13 +238,34 @@ function StaffBookingContent() {
       setError(validation.message)
       return
     }
-    try {
-      resolveSavedTravellers(travellers, account.travellers)
-      setError(null)
-      setStep('seats')
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Choose one of the customer's saved travellers for every passenger.")
+    if (account.loading) {
+      setError('Loading the customer’s saved travellers. Try again in a moment.')
+      return
     }
+    setError(null)
+    setStep('seats')
+  }
+  async function resolveTravellers(current: TravellerDraft[]) {
+    const used = new Set<string>()
+    const ids: Array<{ key: string; passengerId: string }> = []
+    let working = current
+    for (const person of current) {
+      const profile = person.savedPassengerId ? savedTravellers.find((candidate) => candidate.id === person.savedPassengerId) : undefined
+      if (profile && isUnchangedSavedTraveller(profile, person)) {
+        if (used.has(profile.id)) throw new Error('Choose a different saved traveller for each passenger.')
+        used.add(profile.id)
+        ids.push({ key: person.key, passengerId: profile.id })
+        continue
+      }
+      if (person.savedPassengerId && !profile) throw new Error('The saved traveller could not be loaded. Choose the traveller again.')
+      const created = await saveTraveller(person)
+      used.add(created.id)
+      ids.push({ key: person.key, passengerId: created.id })
+      setAddedTravellers((existing) => (existing.some((item) => item.id === created.id) ? existing : [...existing, created]))
+      working = working.map((item) => (item.key === person.key ? { ...item, savedPassengerId: created.id } : item))
+      setTravellers(working)
+    }
+    return { ids, travellers: working }
   }
   async function createHold(expectedTotal: number, selectedSeats: SeatChoice[]) {
     if (!customer || !itinerary || inFlight.current) return
@@ -235,13 +276,13 @@ function StaffBookingContent() {
       const validation = validateTravellers(travellers, contact, itinerary)
       if (validation) throw new Error(validation.message)
       validateSeatChoices(selectedSeats, travellers, itinerary)
-      const ids = resolveSavedTravellers(travellers, account.travellers)
+      const { ids, travellers: resolvedTravellers } = await resolveTravellers(travellers)
       const idFor = (key: string) => ids.find((person) => person.key === key)!.passengerId
       const request: BookForCustomerRequest = {
         customerId: customer.customerId,
         tripType: itinerary.request.tripType,
         paymentType: 'cash',
-        passengers: travellers.map((person) => ({
+        passengers: resolvedTravellers.map((person) => ({
           passengerId: idFor(person.key),
           passengerType: person.expectedType,
           ...(person.expectedType === 'infant' ? { lapOfPassengerId: idFor(person.lapOfKey) } : {}),
@@ -272,7 +313,7 @@ function StaffBookingContent() {
         step,
         search: searchState,
         itinerary,
-        travellers,
+        travellers: resolvedTravellers,
         contact,
         choices: selectedSeats,
         held,
@@ -464,10 +505,10 @@ function StaffBookingContent() {
                   }}
                   onContinue={continueToSeats}
                   error={error}
-                  savedTravellers={account.travellers}
+                  savedTravellers={savedTravellers}
                   savedLoading={account.loading}
                   savedError={account.error}
-                  lockDetails
+                  savedForCustomer
                 />
               )}
               {activeStep === 'seats' && (

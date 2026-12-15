@@ -31,8 +31,8 @@ interface Props {
   savedTravellers?: SavedTraveller[]
   savedLoading?: boolean
   savedError?: string | null
-  /** Whether the passenger details are read-only, so every passenger must be a saved traveller (the staff console). */
-  lockDetails?: boolean
+  /** Saved travellers belong to the customer being booked for, rather than the signed-in user. */
+  savedForCustomer?: boolean
   renderAssistance?: (traveller: TravellerDraft) => ReactNode
   /** What is wrong with the details, with a message for every field that is wrong. */
   issues?: TravellerIssues | null
@@ -52,7 +52,7 @@ export function PassengersPage({
   savedTravellers,
   savedLoading,
   savedError,
-  lockDetails,
+  savedForCustomer,
   renderAssistance,
   issues,
   hidePromo,
@@ -62,7 +62,6 @@ export function PassengersPage({
     onContinue()
   }
   const departure = itinerary.request.legs[0].date
-  const locked = lockDetails ?? false
   /** The message under a field, when that field is the one that is wrong. */
   const problemFor = (id: string) => issues?.fields[id]
   return (
@@ -77,14 +76,14 @@ export function PassengersPage({
         <div className="rounded-lg border border-link/20 bg-link/5 px-4 py-3 text-sm text-link [&_p]:mt-1" role="status">
           <strong>Saved travellers</strong>
           <p>
-            {locked
-              ? "Choose one of the customer's saved travellers for each passenger. The options match ages on the first departure. Details are read-only."
+            {savedForCustomer
+              ? 'Pick a saved traveller to fill the details, or type new ones. New travellers are saved to the customer’s account when you hold the booking.'
               : 'Pick a saved traveller to fill the details, or type new ones. New travellers are saved to your account when you hold the booking.'}
           </p>
           {savedLoading && <p>Loading saved travellers…</p>}
           {savedError && <p>{savedError}</p>}
           {!savedLoading && !savedError && savedTravellers.length === 0 && (
-            <p>{locked ? 'This customer has no saved travellers yet.' : 'You have no saved travellers yet.'}</p>
+            <p>{savedForCustomer ? 'This customer has no saved travellers yet.' : 'You have no saved travellers yet.'}</p>
           )}
         </div>
       )}
@@ -128,7 +127,7 @@ export function PassengersPage({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="">{locked ? 'Choose a saved traveller' : 'New traveller'}</SelectItem>
+                      <SelectItem value="">New traveller</SelectItem>
                       {savedTravellers
                         .filter((profile) => passengerType(profile.dateOfBirth, departure) === person.expectedType)
                         .map((profile) => (
@@ -149,7 +148,6 @@ export function PassengersPage({
               <Field id={givenId} label="Given name (as on passport)" error={problemFor(givenId)}>
                 <Input
                   id={givenId}
-                  readOnly={locked}
                   autoComplete="given-name"
                   name={`givenName-${index}`}
                   maxLength={100}
@@ -163,7 +161,6 @@ export function PassengersPage({
               <Field id={familyId} label="Family name" error={problemFor(familyId)}>
                 <Input
                   id={familyId}
-                  readOnly={locked}
                   autoComplete="family-name"
                   name={`familyName-${index}`}
                   maxLength={100}
@@ -181,7 +178,6 @@ export function PassengersPage({
                   min={EARLIEST_BIRTH}
                   max={departure}
                   required
-                  readOnly={locked}
                   invalid={!!problemFor(birthId)}
                   ariaLabelledBy={`${birthId}-label`}
                   describedBy={problemFor(birthId) ? `${birthId}-error` : undefined}
@@ -191,7 +187,6 @@ export function PassengersPage({
               <Field id={passportId} label="Passport number" error={problemFor(passportId)}>
                 <Input
                   id={passportId}
-                  readOnly={locked}
                   autoComplete="off"
                   name={`passport-${index}`}
                   maxLength={30}
@@ -203,7 +198,7 @@ export function PassengersPage({
                 />
               </Field>
               <Field id={genderId} label="Gender (as on passport)" error={problemFor(genderId)}>
-                <Select value={person.gender} disabled={locked} onValueChange={(value) => onTravellerChange(person.key, { gender: value })}>
+                <Select value={person.gender} onValueChange={(value) => onTravellerChange(person.key, { gender: value })}>
                   <SelectTrigger
                     id={genderId}
                     aria-labelledby={`${genderId}-label`}
@@ -225,7 +220,6 @@ export function PassengersPage({
               <Field id={nationalityId} label="Nationality (country code, like TH)" error={problemFor(nationalityId)}>
                 <Input
                   id={nationalityId}
-                  readOnly={locked}
                   autoComplete="off"
                   name={`nationality-${index}`}
                   maxLength={2}

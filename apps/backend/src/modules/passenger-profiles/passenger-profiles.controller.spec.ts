@@ -11,6 +11,7 @@ import { APP_ORIGINS, getRefreshCookieName } from '@backend/auth/auth.constants'
 import { DbService } from '@backend/db/db.service'
 import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
 import { screenAccessAudit } from '@backend/modules/admin-console/testing/screen-access-providers'
+import { CustomerAccountProfilesService } from './customer-account-profiles.service'
 import { CustomerProfilesController } from './customer-profiles.controller'
 import { PassengerProfilesController } from './passenger-profiles.controller'
 import { PassengerProfilesService } from './passenger-profiles.service'
@@ -159,8 +160,10 @@ function linkRow(relationship: string, lastBookedAt: Date | null, deletedAt: Dat
 interface FakeDb {
   staff: { findFirst: jest.Mock }
   passenger: { findMany: jest.Mock; count: jest.Mock; findFirst: jest.Mock; update: jest.Mock; create: jest.Mock }
+  customer: { findFirst: jest.Mock }
+  customer_passenger: { create: jest.Mock }
   user: { findUnique: jest.Mock }
-  audit_log: { create: jest.Mock }
+  audit_log: { create: jest.Mock; createMany: jest.Mock }
   // Feature 15's screen guard reads the screen and the role's grant for it.
   screen: { findUnique: jest.Mock }
   role_screen: { findUnique: jest.Mock }
@@ -183,8 +186,16 @@ function makeDb(): FakeDb {
         customer: null,
       })),
     },
+    customer: { findFirst: jest.fn().mockResolvedValue({ id: 'c1' }) },
+    customer_passenger: {
+      create: jest.fn().mockImplementation(({ data }) => ({
+        id: 'link-1',
+        relationship_type: (data as { relationship_type?: string | null }).relationship_type ?? null,
+        passenger: travellerRow({ id: '44444444-4444-4444-8444-444444444444' }),
+      })),
+    },
     user: { findUnique: jest.fn().mockResolvedValue({ type: 'staff' }) },
-    audit_log: { create: jest.fn().mockResolvedValue({ seq: 1n }) },
+    audit_log: { create: jest.fn().mockResolvedValue({ seq: 1n }), createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     screen: { findUnique: jest.fn().mockResolvedValue({ id: 'screen-1', kind: 'assignable', is_active: true }) },
     role_screen: { findUnique: jest.fn().mockResolvedValue({ screen_id: 'screen-1' }) },
     $transaction: jest.fn(async (operations: unknown[] | ((tx: unknown) => unknown)) =>
@@ -208,6 +219,7 @@ beforeAll(async () => {
     providers: [
       { provide: ScreeningRescreenService, useValue: { run: jest.fn() } },
       PassengerProfilesService,
+      CustomerAccountProfilesService,
       StaffProfilesGuard,
       { provide: DbService, useValue: db },
       { provide: AuditService, useValue: screenAccessAudit('cs-agent') },
@@ -494,6 +506,83 @@ describe('GET /api/staff/customers/:id', () => {
 
     const { data } = db.audit_log.create.mock.calls[0][0] as { data: { action: string } }
     expect(data.action).toBe('view_sensitive')
+  })
+})
+
+describe('POST /api/staff/customers/:id/passengers', () => {
+  const body = {
+    firstName: 'Niran',
+    lastName: 'Petrov',
+    dateOfBirth: '2015-01-01',
+    gender: 'M',
+    nationality: 'TH',
+    passportNumber: 'CD987654',
+  }
+
+  it('creates a saved traveller for the customer and masks the passport', async () => {
+    const res = await request(app.getHttpServer())
+      .post(`/api/staff/customers/${HOLDER_ID}/passengers`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(body)
+      .expect(201)
+
+    expect(asJson(res)).toMatchObject({
+      id: '44444444-4444-4444-8444-444444444444',
+      firstName: 'Anya',
+      lastName: 'Petrov',
+      passportNumber: '•••• 4567',
+    })
+    expect(db.customer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ passenger_id: HOLDER_ID, deleted_at: null }),
+      }),
+    )
+    expect(db.passenger.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ first_name: 'Niran', last_name: 'Petrov', nationality: 'th', passport_number: 'CD987654' }),
+      }),
+    )
+    expect(db.customer_passenger.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ customer_id: 'c1', is_saved: true }),
+      }),
+    )
+  })
+
+  it('returns the full passport to security staff', async () => {
+    db.staff.findFirst.mockResolvedValue({ id: ACTOR.sub, role_id: 'role-1', role: { code: 'security', is_admin: false } })
+    const res = await request(app.getHttpServer())
+      .post(`/api/staff/customers/${HOLDER_ID}/passengers`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(body)
+      .expect(201)
+
+    expect(asJson(res).passportNumber).toBe('AB1234567')
+  })
+
+  it('404s a missing account holder without writing', async () => {
+    db.customer.findFirst.mockResolvedValue(null)
+    await request(app.getHttpServer())
+      .post(`/api/staff/customers/${HOLDER_ID}/passengers`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(body)
+      .expect(404)
+    expect(db.passenger.create).not.toHaveBeenCalled()
+    expect(db.customer_passenger.create).not.toHaveBeenCalled()
+  })
+
+  it('validates the body and the customer id', async () => {
+    await request(app.getHttpServer())
+      .post(`/api/staff/customers/${HOLDER_ID}/passengers`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ ...body, dateOfBirth: '2015-02-31' })
+      .expect(400)
+    await request(app.getHttpServer())
+      .post('/api/staff/customers/not-a-uuid/passengers')
+      .set('Authorization', `Bearer ${token}`)
+      .send(body)
+      .expect(400)
+    expect(db.passenger.create).not.toHaveBeenCalled()
   })
 })
 

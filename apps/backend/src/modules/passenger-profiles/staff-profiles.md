@@ -19,14 +19,15 @@ Paths follow the Feature 7 Artifact's route table, which mounts these under
 `staff/`; the global `/api` prefix supplies the leading `/api`. Writes use
 `POST` to create and `PUT` to update — the Artifact specifies no `PATCH`.
 
-| Method | Path                                 | Purpose                                                |
-| ------ | ------------------------------------ | ------------------------------------------------------ |
-| `POST` | `/api/staff/passengers`              | Create a passenger with no account behind it           |
-| `GET`  | `/api/staff/passengers`              | Search and page through passengers and account holders |
-| `GET`  | `/api/staff/passengers/:id`          | One profile, with the links that belong to it          |
-| `PUT`  | `/api/staff/passengers/:id/identity` | Staff identity correction, with an audit trail         |
-| `GET`  | `/api/staff/customers`               | Search and page through account holders                |
-| `GET`  | `/api/staff/customers/:id`           | One account holder's profile                           |
+| Method | Path                                  | Purpose                                                |
+| ------ | ------------------------------------- | ------------------------------------------------------ |
+| `POST` | `/api/staff/passengers`               | Create a passenger with no account behind it           |
+| `GET`  | `/api/staff/passengers`               | Search and page through passengers and account holders |
+| `GET`  | `/api/staff/passengers/:id`           | One profile, with the links that belong to it          |
+| `PUT`  | `/api/staff/passengers/:id/identity`  | Staff identity correction, with an audit trail         |
+| `GET`  | `/api/staff/customers`                | Search and page through account holders                |
+| `GET`  | `/api/staff/customers/:id`            | One account holder's profile                           |
+| `POST` | `/api/staff/customers/:id/passengers` | Add a saved traveller to an account holder             |
 
 The Artifact's route table mounts the account-holder reads under `staff/` alongside the
 passenger ones. They are separate routes rather than a client-side filter, so the contract
@@ -292,6 +293,17 @@ side, and answering it for a traveller would make the two routes indistinguishab
 
 That `404` is raised **before** the `view_sensitive` audit is written, so a rejected read
 leaves no audit row — the same rule the not-found path on the passenger route follows.
+
+### `POST /api/staff/customers/:id/passengers`
+
+Book for customer uses this to save a traveller typed by staff to the chosen customer's
+account. `:id` is the account-holder passenger id, as on `GET /api/staff/customers/:id`.
+The body is `CreateSavedPassengerDto` (the same shape as `POST /api/customers/me/passengers`),
+and the response is a `SavedPassengerResponse`, so the returned id can be booked straight
+away. It creates the `passenger` row and its `customer_passenger` link in one transaction;
+a missing, soft-deleted or non-account-holder id is `404`. The response follows the same
+passport visibility rule as the other staff routes: security staff get the full passport,
+others get it masked.
 
 ### `GET /api/staff/passengers/:id`
 

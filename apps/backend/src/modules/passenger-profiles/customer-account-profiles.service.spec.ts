@@ -521,6 +521,46 @@ describe('CustomerAccountProfilesService', () => {
     expect(db.$transaction).toHaveBeenCalledTimes(1)
   })
 
+  it('creates a saved passenger for an account holder addressed by passenger id', async () => {
+    db.customer_passenger.create.mockResolvedValue({
+      ...saved,
+      passenger: { ...saved.passenger, passport_number: 'AB12345' },
+    })
+    const result = await service.createPassengerForStaff('passenger-1', createBody)
+    expect(db.customer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          passenger_id: 'passenger-1',
+          deleted_at: null,
+          user: { type: 'customer', deleted_at: null, disabled_at: null },
+          passenger: { deleted_at: null },
+        },
+      }),
+    )
+    expect(db.customer_passenger.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ customer_id: 'customer-1', passenger_id: 'saved-1', is_saved: true }),
+      }),
+    )
+    expect(result.passportNumber).toBe('•••• 2345')
+  })
+
+  it('returns the full passport on the staff route when the caller has security access', async () => {
+    db.customer_passenger.create.mockResolvedValue({
+      ...saved,
+      passenger: { ...saved.passenger, passport_number: 'AB12345' },
+    })
+    const result = await service.createPassengerForStaff('passenger-1', createBody, true)
+    expect(result.passportNumber).toBe('AB12345')
+  })
+
+  it('rejects creating a saved passenger for a missing or non-account holder', async () => {
+    db.customer.findFirst.mockResolvedValue(null)
+    await expect(service.createPassengerForStaff('missing-holder', createBody)).rejects.toBeInstanceOf(NotFoundException)
+    expect(db.passenger.create).not.toHaveBeenCalled()
+    expect(db.customer_passenger.create).not.toHaveBeenCalled()
+  })
+
   it('does not edit another customer’s saved passenger', async () => {
     db.customer_passenger.findFirst.mockResolvedValue(null)
     await expect(service.updatePassenger('user-1', 'foreign-passenger', { firstName: 'Changed' })).rejects.toBeInstanceOf(NotFoundException)

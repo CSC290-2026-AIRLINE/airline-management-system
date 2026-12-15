@@ -20,6 +20,7 @@ import type {
 } from './dto/passenger-profiles.dto'
 import { ProfileResponseDto, SavedPassengerResponseDto } from './dto/passenger-profiles-response.dto'
 import type { IdentitySetupDto } from './dto/identity-setup.dto'
+import { maskPassport } from './passenger-profiles.service'
 
 const passengerSelect = {
   id: true,
@@ -78,14 +79,14 @@ function profileView(customer: Customer) {
     { excludeExtraneousValues: true },
   )
 }
-function savedView(saved: SavedPassenger) {
+function savedView(saved: SavedPassenger, fullPassport = true) {
   return plainToInstance(
     SavedPassengerResponseDto,
     {
       id: saved.passenger.id,
       ...identityView(saved.passenger),
       relationship: saved.relationship_type,
-      passportNumber: saved.passenger.passport_number,
+      passportNumber: fullPassport ? saved.passenger.passport_number : maskPassport(saved.passenger.passport_number),
     },
     { excludeExtraneousValues: true },
   )
@@ -375,7 +376,37 @@ export class CustomerAccountProfilesService {
         'passenger',
         page.map((saved) => saved.passenger.id),
       )
-      return { items: page.map(savedView), nextCursor: results.length > limit ? results[limit - 1].id : null }
+      return { items: page.map((saved) => savedView(saved)), nextCursor: results.length > limit ? results[limit - 1].id : null }
+    })
+  }
+
+  private async createSavedPassenger(
+    tx: Pick<Prisma.TransactionClient, 'passenger' | 'customer_passenger'>,
+    customerId: string,
+    body: CreateSavedPassengerDto,
+  ) {
+    // A new identity row belongs to this customer's booking context; do not deduplicate across accounts.
+    const passenger = await tx.passenger.create({
+      data: {
+        first_name: body.firstName,
+        last_name: body.lastName,
+        local_first_name: body.localFirstName,
+        local_last_name: body.localLastName,
+        date_of_birth: new Date(`${body.dateOfBirth}T00:00:00.000Z`),
+        gender: body.gender,
+        nationality: body.nationality,
+        passport_number: body.passportNumber,
+      },
+      select: { id: true },
+    })
+    return tx.customer_passenger.create({
+      data: {
+        customer_id: customerId,
+        passenger_id: passenger.id,
+        relationship_type: body.relationship,
+        is_saved: true,
+      },
+      select: savedSelect,
     })
   }
 
@@ -384,31 +415,36 @@ export class CustomerAccountProfilesService {
       this.db.$transaction(
         async (tx) => {
           const customer = await this.customerFor(tx, userId)
-          // A new identity row belongs to this customer's booking context; do not deduplicate across accounts.
-          const passenger = await tx.passenger.create({
-            data: {
-              first_name: body.firstName,
-              last_name: body.lastName,
-              local_first_name: body.localFirstName,
-              local_last_name: body.localLastName,
-              date_of_birth: new Date(`${body.dateOfBirth}T00:00:00.000Z`),
-              gender: body.gender,
-              nationality: body.nationality,
-              passport_number: body.passportNumber,
+          const saved = await this.createSavedPassenger(tx, customer.id, body)
+          await this.auditSensitiveRead(tx, userId, 'passenger', [saved.passenger.id])
+          return savedView(saved)
+        },
+        { isolationLevel: 'Serializable' },
+      ),
+    )
+  }
+
+  /**
+   * Staff version of {@link createPassenger}. The customer is addressed by the account holder's
+   * passenger id (the same id `GET /api/staff/customers/:id` uses), and the response follows the
+   * staff passport-visibility rule.
+   */
+  createPassengerForStaff(accountHolderPassengerId: string, body: CreateSavedPassengerDto, fullPassport = false) {
+    return this.databaseOperation(() =>
+      this.db.$transaction(
+        async (tx) => {
+          const customer = await tx.customer.findFirst({
+            where: {
+              passenger_id: accountHolderPassengerId,
+              deleted_at: null,
+              user: { type: 'customer', deleted_at: null, disabled_at: null },
+              passenger: { deleted_at: null },
             },
             select: { id: true },
           })
-          const saved = await tx.customer_passenger.create({
-            data: {
-              customer_id: customer.id,
-              passenger_id: passenger.id,
-              relationship_type: body.relationship,
-              is_saved: true,
-            },
-            select: savedSelect,
-          })
-          await this.auditSensitiveRead(tx, userId, 'passenger', [saved.passenger.id])
-          return savedView(saved)
+          if (!customer) throw new NotFoundException('Customer not found')
+          const saved = await this.createSavedPassenger(tx, customer.id, body)
+          return savedView(saved, fullPassport)
         },
         { isolationLevel: 'Serializable' },
       ),
