@@ -2,6 +2,12 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/geist';
+/* index.css scans customer-web's booking pages too. This sheet is loaded after it and also emits plain utilities such as `grid-cols-1`,
+   so it must scan the same files, or its plain rules land after index.css's `md:` rules and override them. */
+@source '../../customer-web/src/features/booking-search';
+@source '../../customer-web/src/features/booking-pnr';
+@source '../../customer-web/src/components/ui';
+@source '../../customer-web/src/components/Page.tsx';
 
 @custom-variant dark (&:is(.dark *));
 
