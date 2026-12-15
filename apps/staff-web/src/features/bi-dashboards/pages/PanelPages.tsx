@@ -19,7 +19,7 @@ import { useBiLoad } from '../hooks/useBiLoad'
 import { exportPdf } from '../lib-pdf'
 import { useBiRefresh } from '../hooks/useBiRefresh'
 import { useSimulationDefaults } from '../hooks/useSimulationDefaults'
-import { defaultFilters } from '../lib-comparison'
+import { useAppliedFilters } from '../hooks/useAppliedFilters'
 import { dataAsOf, formatCompact, formatCount, formatDateRange, formatPercent, formatThb, periodLabel } from '../lib-format'
 import { maintenanceReason } from '../lib-maintenance'
 import { CHART_GRID, KPI_GRID, TABLE_GRID } from '../lib-styles'
@@ -142,7 +142,7 @@ function BiFiltersRouted({
 
 export function NoShowsView() {
   const api = useBiApi()
-  const [filters, setFilters] = useState<FilterState>(defaultFilters)
+  const [filters, setFilters] = useAppliedFilters()
   const data = useBiLoad(`no-shows|${JSON.stringify(filters)}`, () => api.getNoShows(filters))
   const body = data.data ?? data.previousData
   const weeks = body?.weeks ?? []
@@ -254,7 +254,7 @@ const EXTRA_TYPES: { key: string; label: string; color: string }[] = [
 
 export function ExtraRevenueView() {
   const api = useBiApi()
-  const [filters, setFilters] = useState<FilterState>(defaultFilters)
+  const [filters, setFilters] = useAppliedFilters()
   const data = useBiLoad(`extra-revenue|${JSON.stringify(filters)}`, () => api.getExtraRevenue(filters))
   const periods = data.data ?? data.previousData ?? []
   const sum = <K extends 'gross' | 'refunds' | 'net' | 'passengers'>(key: K) => periods.reduce((t, p) => t + p[key], 0)
@@ -395,7 +395,11 @@ const DOWNTIME_PAGE_SIZE = 5
 
 export function AircraftUseView() {
   const api = useBiApi()
-  const [filters, setFilters] = useState<FilterState>(defaultFilters)
+  // Fleet-wide figures: the route list is hidden here, so a route applied on another view must not narrow them. Applying
+  // here keeps that route for the other views.
+  const [shared, setShared] = useAppliedFilters()
+  const filters: FilterState = { ...shared, routeId: '' }
+  const setFilters = (next: FilterState) => setShared({ ...next, routeId: shared.routeId })
   const data = useBiLoad(`aircraft-use|${JSON.stringify(filters)}`, () => api.getAircraftUse(filters))
   const body = data.data ?? data.previousData
   const aircraft = body?.aircraft ?? []

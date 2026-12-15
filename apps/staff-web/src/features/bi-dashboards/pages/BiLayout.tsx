@@ -55,7 +55,7 @@ export function BiLayout() {
     // No child route: the address is `/bi` itself. Links saved before the views had their own URLs used the hash
     // (`/bi#finance`); they still open that view.
     const target = views.find((view) => view.id === hash.replace(/^#/, '')) ?? views[0]
-    return <Navigate to={target.path} replace />
+    return <Navigate to={target.path} search replace />
   }
   if (!views.includes(current)) return <NoAccessScreen screenName={current.label} roleName={access.role?.name} recorded={false} />
 
