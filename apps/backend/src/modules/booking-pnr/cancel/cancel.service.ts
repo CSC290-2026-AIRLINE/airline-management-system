@@ -87,6 +87,8 @@ interface CancelOptions {
     actor: AuditActor
     reason: string
   }
+  // Coupons whose fare Feature 5 has already refunded: they are cancelled with the booking but left out of the refund.
+  refundedCouponIds?: string[]
 }
 
 function keyId(flightId: string, cabin: string): string {
@@ -170,6 +172,24 @@ export class CancelService {
     return { ...result, feeWaived: applied && result.status === 'cancelled' && input.waiveFee }
   }
 
+  /**
+   * Feature 5 approved a customer's refund of one fare, so the ticket is given up and the whole booking is cancelled
+   * (Feature 3 cannot cancel a single coupon). The refunded coupon is left out of the quote, so the other coupons are
+   * refunded as a normal cancellation would (fare less fee) and the refunded fare is not paid twice. Already cancelled
+   * is not an error: a retried approval finds the booking closed and goes on. A checked-in passenger blocks it.
+   */
+  async cancelForRefundedFare(input: { reference: string; couponId: string; actorId: string; reason: string }): Promise<void> {
+    const actor = await this.resolveStaffActor(input.actorId)
+    const detail = await this.loadBooking(input.reference)
+    await this.cancelBookingFor(detail, {
+      cancelReason: 'customer_request',
+      refundReason: 'customer_request',
+      feeWaived: false,
+      audit: { actor, reason: `Fare refund approved: ${input.reason}` },
+      refundedCouponIds: [input.couponId],
+    })
+  }
+
   /** The cancellation itself, shared by B6 (customer) and B7 (staff). */
   private async cancelBookingFor(
     detail: BookingDetail,
@@ -198,7 +218,7 @@ export class CancelService {
     }
 
     await this.assertNotCheckedIn(detail.bookingId)
-    const quote = await this.quoteCancellation(detail)
+    const quote = await this.quoteCancellation(detail, options.refundedCouponIds)
     const amounts = this.cancelAmounts(quote, options.feeWaived, detail.currency)
 
     const outcome = await this.db.$transaction(async (tx) => {
@@ -467,10 +487,12 @@ export class CancelService {
     }
   }
 
-  private quoteCancellation(detail: BookingDetail): Promise<CancelQuote> {
+  private quoteCancellation(detail: BookingDetail, refundedCouponIds: string[] = []): Promise<CancelQuote> {
     return this.pricing.cancelQuote({
       bookingId: detail.bookingId,
-      couponIds: detail.coupons.filter((coupon) => coupon.status === 'confirmed').map((coupon) => coupon.couponId),
+      couponIds: detail.coupons
+        .filter((coupon) => coupon.status === 'confirmed' && !refundedCouponIds.includes(coupon.couponId))
+        .map((coupon) => coupon.couponId),
     })
   }
 

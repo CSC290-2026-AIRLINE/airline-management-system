@@ -134,6 +134,12 @@ export class InMemoryRefundRepository implements RefundRepository {
     return Promise.resolve(found ? { ...found, currency: 'THB', total: 1000 } : undefined)
   }
 
+  /** The mock lines are not tied to coupons, so no refund here cancels a ticket. */
+  findTicketCoupon(refundId: string): Promise<string | null> {
+    void refundId
+    return Promise.resolve(null)
+  }
+
   resolveCustomerId(userId: string): Promise<string | undefined> {
     void userId
     return Promise.resolve(DEMO_CUSTOMER_ID)

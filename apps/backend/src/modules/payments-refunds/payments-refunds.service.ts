@@ -59,6 +59,9 @@ import {
 } from './refund-status'
 import type { BookingInfo, FlightCancellation, RefundableLine, RefundContext, RefundRecord, VoucherRecord } from './refund.types'
 
+/** Feature 3's cancellation of a booking whose fare (`couponId`) staff approved a refund for. */
+export type BookingCanceller = (input: { reference: string; couponId: string; actorId: string; reason: string }) => Promise<unknown>
+
 const DAY = 24 * 60 * 60 * 1000
 const CURRENCY = 'THB'
 /** The characters a voucher code may use. The schema leaves out the ones that are easy to misread (I, O, 0, 1). */
@@ -113,6 +116,8 @@ export class PaymentsRefundsService {
   private readonly logger = new Logger(PaymentsRefundsService.name)
   /** Feature 13, told how a compensation decision's card refund ended once the provider answers (registered by the module). */
   private compensationSettled: ((caseCompensationId: string, outcome: CompensationOutcome) => Promise<unknown>) | null = null
+  /** Feature 3, which cancels the booking when a refund of one of its fares is approved (registered by Feature 3's module). */
+  private bookingCanceller: BookingCanceller | null = null
 
   constructor(
     @Inject(REFUND_REPOSITORY) private readonly repo: RefundRepository,
@@ -187,6 +192,17 @@ export class PaymentsRefundsService {
       )
     }
     let voucher: VoucherRecord | undefined
+
+    /*
+     * Money back on a fare gives the ticket up, so Feature 3 cancels the booking first (refunding its other fares less the
+     * fee). If it cannot (a passenger has checked in), the approval fails and nothing is paid.
+     */
+    if (dto.decision !== 'reject' && refund.reason === 'customer_request' && this.bookingCanceller) {
+      const couponId = await this.repo.findTicketCoupon(refund.id)
+      if (couponId) {
+        await this.bookingCanceller({ reference: refund.context.booking_reference, couponId, actorId, reason: dto.reason })
+      }
+    }
 
     if (dto.decision === 'reject') {
       refund.status = 'rejected'
@@ -1162,6 +1178,11 @@ export class PaymentsRefundsService {
   /* ---- Feature 13: paying a compensation decision ---------------------------------------------------------- */
 
   /** Feature 13 hears here how a decision's card refund ended when the provider answers after `payCaseCompensation` returned. */
+  /** Feature 3 registers how a booking is cancelled once a refund of one of its fares is approved. */
+  registerBookingCanceller(canceller: BookingCanceller): void {
+    this.bookingCanceller = canceller
+  }
+
   onCaseCompensationSettled(listener: (caseCompensationId: string, outcome: CompensationOutcome) => Promise<unknown>): void {
     this.compensationSettled = listener
   }
