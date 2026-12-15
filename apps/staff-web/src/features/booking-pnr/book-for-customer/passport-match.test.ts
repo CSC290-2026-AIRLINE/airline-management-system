@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { maskedPassportMatchesTyped, passportMatchesSaved } from './passport-match.ts'
+import { passportMatchesSaved } from './passport-match.ts'
 
 describe('passportMatchesSaved', () => {
   it('matches an untouched masked passport, ignoring spaces and dashes', () => {
@@ -23,18 +23,8 @@ describe('passportMatchesSaved', () => {
     assert.equal(passportMatchesSaved('', 'AB2345'), false)
     assert.equal(passportMatchesSaved('AB2345', ''), false)
   })
-})
 
-describe('maskedPassportMatchesTyped', () => {
-  it('matches a full typed passport to a masked saved one with the same last four characters', () => {
-    assert.equal(maskedPassportMatchesTyped('•••• 2345', 'AB2345'), true)
-    assert.equal(maskedPassportMatchesTyped('•••• 2345', 'ab-2345'), true)
-    assert.equal(maskedPassportMatchesTyped('•••• 2345', 'ZZ2345'), true)
-  })
-
-  it('rejects different last four characters and masked typed values', () => {
-    assert.equal(maskedPassportMatchesTyped('•••• 2345', 'AB9999'), false)
-    assert.equal(maskedPassportMatchesTyped('•••• 2345', '•••• 2345'), false)
-    assert.equal(maskedPassportMatchesTyped('AB2345', 'AB2345'), false)
+  it('detects a corrected typed passport even when its last four characters stay the same', () => {
+    assert.equal(passportMatchesSaved('AB2345', 'ZZ2345'), false)
   })
 })

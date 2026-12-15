@@ -221,15 +221,21 @@ function StaffBookingContent() {
         if (person.key !== key) return person
         const next: StaffTravellerDraft = { ...person, ...change }
         /* Picking from the saved list starts a picked traveller, not one saved from typed details. */
-        if ('savedPassengerId' in change) delete next.savedFromTypedDetails
-        else if (next.savedPassengerId) {
+        if ('savedPassengerId' in change) {
+          delete next.savedFromTypedDetails
+          delete next.savedPassportNumber
+        } else if (next.savedPassengerId) {
           /* Editing a saved traveller turns it into a new traveller to save to the customer. */
           const profile = savedTravellers.find((candidate) => candidate.id === next.savedPassengerId)
           const unchanged =
-            profile && (next.savedFromTypedDetails ? isUnchangedTypedTraveller(profile, next) : isUnchangedSavedTraveller(profile, next))
+            profile &&
+            (next.savedFromTypedDetails
+              ? isUnchangedTypedTraveller(profile, next, next.savedPassportNumber)
+              : isUnchangedSavedTraveller(profile, next))
           if (!unchanged) {
             delete next.savedPassengerId
             delete next.savedFromTypedDetails
+            delete next.savedPassportNumber
           }
         }
         return next
@@ -262,7 +268,7 @@ function StaffBookingContent() {
       const unchanged =
         profile &&
         (isUnchangedSavedTraveller(profile, person) ||
-          (person.savedFromTypedDetails === true && isUnchangedTypedTraveller(profile, person)))
+          (person.savedFromTypedDetails === true && isUnchangedTypedTraveller(profile, person, person.savedPassportNumber)))
       if (profile && unchanged) {
         if (used.has(profile.id)) throw new Error('Choose a different saved traveller for each passenger.')
         used.add(profile.id)
@@ -275,7 +281,9 @@ function StaffBookingContent() {
       ids.push({ key: person.key, passengerId: created.id })
       setAddedTravellers((existing) => (existing.some((item) => item.id === created.id) ? existing : [...existing, created]))
       working = working.map((item) =>
-        item.key === person.key ? { ...item, savedPassengerId: created.id, savedFromTypedDetails: true } : item,
+        item.key === person.key
+          ? { ...item, savedPassengerId: created.id, savedFromTypedDetails: true, savedPassportNumber: person.passportNumber }
+          : item,
       )
       setTravellers(working)
     }

@@ -85,6 +85,7 @@ function isTraveller(value: unknown): value is StaffTravellerDraft {
   const fields = ['givenName', 'familyName', 'dateOfBirth', 'passportNumber', 'gender', 'nationality', 'lapOfKey']
   if (!fields.every((field) => isText(value[field]))) return false
   if (value.savedFromTypedDetails !== undefined && typeof value.savedFromTypedDetails !== 'boolean') return false
+  if (value.savedPassportNumber !== undefined && !isText(value.savedPassportNumber)) return false
   return value.savedPassengerId === undefined || isText(value.savedPassengerId)
 }
 
@@ -178,7 +179,15 @@ export function readBookingDraft(): StaffBookingDraft | null {
     const accountId = isText(value.accountId) ? value.accountId : ''
     const itinerary = isItinerary(value.itinerary) ? value.itinerary : null
     const held = isHeld(value.held) ? value.held : null
-    const restored = Array.isArray(value.travellers) ? value.travellers.filter(isTraveller) : []
+    const restored = Array.isArray(value.travellers)
+      ? value.travellers
+          .filter(isTraveller)
+          .map((person) =>
+            person.savedFromTypedDetails && person.savedPassengerId && person.savedPassportNumber === undefined
+              ? { ...person, savedPassportNumber: person.passportNumber }
+              : person,
+          )
+      : []
     const travellers = itinerary ? travellersFor(itinerary, restored) : []
     /* A choice for a traveller or a flight that is no longer in the booking is dropped. */
     const choices = itinerary
