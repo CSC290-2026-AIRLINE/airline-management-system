@@ -204,6 +204,8 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+  /* Inputs share a baseline even when one label wraps to two lines. */
+  align-items: end;
 }
 
 .f9-metrics {
