@@ -319,6 +319,12 @@ describe('every staff route names a screen', () => {
     expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, CustomerProfilesController)).toEqual(['f07.customer_search', 'f03.book_for_customer'])
   })
 
+  /** Book for customer takes payment for a held booking too, so either screen opens the staff checkout. */
+  it('opens the staff checkout to both pages that call it', () => {
+    const checkout = StaffCheckoutController.prototype as unknown as Record<string, object>
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, checkout.checkout)).toEqual(['f5.payment_lookup', 'f03.book_for_customer'])
+  })
+
   /** The airport list is read by four F2 pages and by the catering stock page, so any of those screens opens it. */
   it('opens the airport list to every page that calls it', () => {
     const airport = AirportController.prototype as unknown as Record<string, object>

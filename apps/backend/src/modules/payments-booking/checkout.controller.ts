@@ -27,7 +27,10 @@ export class CheckoutController {
   }
 }
 
-/** `/api/staff/checkout` — the same checkout for a booking an agent made; the payer is the booking's customer. */
+/**
+ * `/api/staff/checkout` — the same checkout for a booking an agent made; the payer is the booking's customer. Payment
+ * lookup and Book for customer both take payment here, so either screen opens it.
+ */
 @Controller('staff/checkout')
 @UseFilters(PaymentsErrorFilter)
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
@@ -35,7 +38,7 @@ export class StaffCheckoutController {
   constructor(private readonly svc: BookingCheckoutService) {}
 
   @Post()
-  @RequireScreen('f5.payment_lookup')
+  @RequireScreen('f5.payment_lookup', 'f03.book_for_customer')
   @HttpCode(200)
   checkout(@Headers('idempotency-key') idempotencyKey: string | undefined, @Body() dto: CheckoutDto): Promise<CheckoutResultDto> {
     return this.svc.staffCheckout(idempotencyKey, dto)
