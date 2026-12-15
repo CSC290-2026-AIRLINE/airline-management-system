@@ -5,9 +5,10 @@ import {
   type FlightSearchUrlState,
 } from '@customer-web/features/booking-search/search-params'
 import type { SearchItinerary } from '@customer-web/features/booking-search/pages/FlightSearchPage'
-import { travellersFor, type BookingContact, type TravellerDraft } from '@customer-web/features/booking-pnr/flow/draft'
+import { travellersFor, type BookingContact } from '@customer-web/features/booking-pnr/flow/draft'
 import type { SeatChoice } from '@customer-web/features/booking-pnr/flow/integration'
 import type { HoldBookingResponse, PassengerType } from '../api/types'
+import type { StaffTravellerDraft } from './staff-travellers'
 
 export type StaffBookingStep = 'search' | 'passengers' | 'seats' | 'held'
 
@@ -30,7 +31,7 @@ export interface StaffBookingDraft {
   step: StaffBookingStep
   search: FlightSearchUrlState | null
   itinerary: SearchItinerary | null
-  travellers: TravellerDraft[]
+  travellers: StaffTravellerDraft[]
   contact: BookingContact
   /** The seats chosen on the seat step, so a refresh keeps them. */
   choices: SeatChoice[]
@@ -77,12 +78,13 @@ function isItinerary(value: unknown): value is SearchItinerary {
   })
 }
 
-function isTraveller(value: unknown): value is TravellerDraft {
+function isTraveller(value: unknown): value is StaffTravellerDraft {
   if (!isRecord(value)) return false
   if (!isText(value.key) || !value.key) return false
   if (!isText(value.expectedType) || !PASSENGER_TYPES.includes(value.expectedType as PassengerType)) return false
   const fields = ['givenName', 'familyName', 'dateOfBirth', 'passportNumber', 'gender', 'nationality', 'lapOfKey']
   if (!fields.every((field) => isText(value[field]))) return false
+  if (value.savedFromTypedDetails !== undefined && typeof value.savedFromTypedDetails !== 'boolean') return false
   return value.savedPassengerId === undefined || isText(value.savedPassengerId)
 }
 

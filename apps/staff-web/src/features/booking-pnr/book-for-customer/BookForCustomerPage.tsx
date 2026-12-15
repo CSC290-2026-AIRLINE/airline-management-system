@@ -16,7 +16,7 @@ import type { SavedTraveller } from '@customer-web/features/booking-pnr/passenge
 import { ApiError, useBookingPnrApi } from '../api/client'
 import type { BookForCustomerRequest, HoldBookingResponse } from '../api/types'
 import { lookupMoney as money, ticketLabel } from '../booking-lookup/lookup-utils'
-import { isUnchangedSavedTraveller } from './staff-travellers'
+import { isUnchangedSavedTraveller, isUnchangedTypedTraveller, type StaffTravellerDraft } from './staff-travellers'
 import { paymentAttemptIsDead, paymentResultMessage } from './payment-result'
 import { useCustomerSearch, useStaffCustomer, useStaffTravellerSaver, type StaffBookingCustomer } from './useStaffCustomers'
 import { clearBookingDraft, readBookingDraft, saveBookingDraft, type StaffBookingStep, type StaffPaymentAttempt } from './booking-draft'
@@ -109,7 +109,7 @@ function StaffBookingContent() {
   const [step, setStep] = useState<StaffBookingStep>(restored?.step ?? 'search')
   const [searchState, setSearchState] = useState<FlightSearchUrlState | null>(restored?.search ?? null)
   const [itinerary, setItinerary] = useState<SearchItinerary | null>(restored?.itinerary ?? null)
-  const [travellers, setTravellers] = useState<TravellerDraft[]>(restored?.travellers ?? [])
+  const [travellers, setTravellers] = useState<StaffTravellerDraft[]>(restored?.travellers ?? [])
   const [contact, setContact] = useState<BookingContact>(restored?.contact ?? { email: '', phone: '', promoCode: '' })
   const [choices, setChoices] = useState<SeatChoice[]>(restored?.choices ?? [])
   const [error, setError] = useState<string | null>(null)
@@ -219,11 +219,18 @@ function StaffBookingContent() {
     setTravellers((current) =>
       current.map((person) => {
         if (person.key !== key) return person
-        const next = { ...person, ...change }
-        /* Editing a picked saved traveller turns it into a new traveller to save to the customer. */
-        if (!('savedPassengerId' in change) && next.savedPassengerId) {
+        const next: StaffTravellerDraft = { ...person, ...change }
+        /* Picking from the saved list starts a picked traveller, not one saved from typed details. */
+        if ('savedPassengerId' in change) delete next.savedFromTypedDetails
+        else if (next.savedPassengerId) {
+          /* Editing a saved traveller turns it into a new traveller to save to the customer. */
           const profile = savedTravellers.find((candidate) => candidate.id === next.savedPassengerId)
-          if (!profile || !isUnchangedSavedTraveller(profile, next)) delete next.savedPassengerId
+          const unchanged =
+            profile && (next.savedFromTypedDetails ? isUnchangedTypedTraveller(profile, next) : isUnchangedSavedTraveller(profile, next))
+          if (!unchanged) {
+            delete next.savedPassengerId
+            delete next.savedFromTypedDetails
+          }
         }
         return next
       }),
@@ -246,13 +253,17 @@ function StaffBookingContent() {
     setError(null)
     setStep('seats')
   }
-  async function resolveTravellers(current: TravellerDraft[]) {
+  async function resolveTravellers(current: StaffTravellerDraft[]) {
     const used = new Set<string>()
     const ids: Array<{ key: string; passengerId: string }> = []
     let working = current
     for (const person of current) {
       const profile = person.savedPassengerId ? savedTravellers.find((candidate) => candidate.id === person.savedPassengerId) : undefined
-      if (profile && isUnchangedSavedTraveller(profile, person)) {
+      const unchanged =
+        profile &&
+        (isUnchangedSavedTraveller(profile, person) ||
+          (person.savedFromTypedDetails === true && isUnchangedTypedTraveller(profile, person)))
+      if (profile && unchanged) {
         if (used.has(profile.id)) throw new Error('Choose a different saved traveller for each passenger.')
         used.add(profile.id)
         ids.push({ key: person.key, passengerId: profile.id })
@@ -263,7 +274,9 @@ function StaffBookingContent() {
       used.add(created.id)
       ids.push({ key: person.key, passengerId: created.id })
       setAddedTravellers((existing) => (existing.some((item) => item.id === created.id) ? existing : [...existing, created]))
-      working = working.map((item) => (item.key === person.key ? { ...item, savedPassengerId: created.id } : item))
+      working = working.map((item) =>
+        item.key === person.key ? { ...item, savedPassengerId: created.id, savedFromTypedDetails: true } : item,
+      )
       setTravellers(working)
     }
     return { ids, travellers: working }
