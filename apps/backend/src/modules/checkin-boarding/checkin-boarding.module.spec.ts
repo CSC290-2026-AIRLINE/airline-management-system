@@ -12,6 +12,14 @@ import { F06_SCREENS } from './checkin-boarding.screens'
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 // Feature 5's module reads @nestjs/config, which is ESM only as well; the spec stands in for the whole module.
 jest.mock('@nestjs/config', () => ({ ConfigService: class ConfigService {} }))
+// Feature 5's checkout imports Feature 4's pricing module (promo code release), whose DTOs are built with
+// @nestjs/mapped-types. That package is ESM only, so Jest cannot load it; the spec never inspects a DTO.
+jest.mock('@nestjs/mapped-types', () => ({
+  PartialType: (classRef: unknown) => classRef,
+  PickType: (classRef: unknown) => classRef,
+  OmitType: (classRef: unknown) => classRef,
+  IntersectionType: (...classRefs: unknown[]) => classRefs[classRefs.length - 1],
+}))
 
 /** Feature 5's checkout, reduced to the service feature 6 charges its fees through. */
 @Module({ providers: [{ provide: PaymentsCheckoutService, useValue: {} }], exports: [PaymentsCheckoutService] })
