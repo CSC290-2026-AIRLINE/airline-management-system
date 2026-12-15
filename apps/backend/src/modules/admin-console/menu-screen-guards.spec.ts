@@ -319,6 +319,12 @@ describe('every staff route names a screen', () => {
     expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, CustomerProfilesController)).toEqual(['f07.customer_search', 'f03.book_for_customer'])
   })
 
+  /** Saving a passenger is a Book for customer write, not part of the read-only Customer search page. */
+  it('restricts saving a passenger to the Book for customer screen', () => {
+    const controller = CustomerProfilesController.prototype as unknown as Record<string, object>
+    expect(Reflect.getMetadata(REQUIRE_SCREEN_KEY, controller.createSavedPassenger)).toEqual(['f03.book_for_customer'])
+  })
+
   /** Book for customer takes payment for a held booking too, so either screen opens the staff checkout. */
   it('opens the staff checkout to both pages that call it', () => {
     const checkout = StaffCheckoutController.prototype as unknown as Record<string, object>

@@ -164,7 +164,7 @@ export class CustomerAccountProfilesService {
 
   private async auditSensitiveRead(
     db: Pick<DbService, 'audit_log'>,
-    userId: string,
+    actor: { type: 'customer' | 'staff'; id: string },
     entityType: 'customer' | 'passenger' | 'user',
     ids: string[],
   ) {
@@ -173,8 +173,8 @@ export class CustomerAccountProfilesService {
     await db.audit_log.createMany({
       data: ids.map((id) => ({
         occurred_at: occurredAt,
-        actor_type: 'customer',
-        actor_id: userId,
+        actor_type: actor.type,
+        actor_id: actor.id,
         source_feature: '7',
         action: 'view_sensitive',
         entity_type: entityType,
@@ -196,7 +196,7 @@ export class CustomerAccountProfilesService {
           select: { email: true },
         })
         if (!pending) throw error
-        await this.auditSensitiveRead(this.db, userId, 'user', [userId])
+        await this.auditSensitiveRead(this.db, { type: 'customer', id: userId }, 'user', [userId])
         return plainToInstance(
           ProfileResponseDto,
           {
@@ -218,7 +218,7 @@ export class CustomerAccountProfilesService {
           { excludeExtraneousValues: true },
         )
       }
-      await this.auditSensitiveRead(this.db, userId, 'customer', [customer.id])
+      await this.auditSensitiveRead(this.db, { type: 'customer', id: userId }, 'customer', [customer.id])
       return profileView(customer)
     })
   }
@@ -266,7 +266,7 @@ export class CustomerAccountProfilesService {
           })
           if (accountWrite.count !== 1) throw new ConflictException('Profile changed; reload and try again')
           const updated = await this.customerFor(tx, userId)
-          await this.auditSensitiveRead(tx, userId, 'customer', [customer.id])
+          await this.auditSensitiveRead(tx, { type: 'customer', id: userId }, 'customer', [customer.id])
           if (identityChanged(customer.passenger, body))
             await this.rescreen.run(tx, new Date(), 'customer_profile', 'identity_change', customer.passenger.id)
           return profileView(updated)
@@ -327,7 +327,7 @@ export class CustomerAccountProfilesService {
             if (written.count !== 1) throw new ConflictException('Identity setup changed; reload and try again')
           }
           const customer = await this.customerFor(tx, userId)
-          await this.auditSensitiveRead(tx, userId, 'customer', [customer.id])
+          await this.auditSensitiveRead(tx, { type: 'customer', id: userId }, 'customer', [customer.id])
           return profileView(customer)
         },
         { isolationLevel: 'Serializable' },
@@ -372,7 +372,7 @@ export class CustomerAccountProfilesService {
       const page = results.slice(0, limit)
       await this.auditSensitiveRead(
         this.db,
-        userId,
+        { type: 'customer', id: userId },
         'passenger',
         page.map((saved) => saved.passenger.id),
       )
@@ -416,7 +416,7 @@ export class CustomerAccountProfilesService {
         async (tx) => {
           const customer = await this.customerFor(tx, userId)
           const saved = await this.createSavedPassenger(tx, customer.id, body)
-          await this.auditSensitiveRead(tx, userId, 'passenger', [saved.passenger.id])
+          await this.auditSensitiveRead(tx, { type: 'customer', id: userId }, 'passenger', [saved.passenger.id])
           return savedView(saved)
         },
         { isolationLevel: 'Serializable' },
@@ -429,7 +429,7 @@ export class CustomerAccountProfilesService {
    * passenger id (the same id `GET /api/staff/customers/:id` uses), and the response follows the
    * staff passport-visibility rule.
    */
-  createPassengerForStaff(accountHolderPassengerId: string, body: CreateSavedPassengerDto, fullPassport = false) {
+  createPassengerForStaff(accountHolderPassengerId: string, body: CreateSavedPassengerDto, actorId: string, fullPassport = false) {
     return this.databaseOperation(() =>
       this.db.$transaction(
         async (tx) => {
@@ -444,6 +444,7 @@ export class CustomerAccountProfilesService {
           })
           if (!customer) throw new NotFoundException('Customer not found')
           const saved = await this.createSavedPassenger(tx, customer.id, body)
+          await this.auditSensitiveRead(tx, { type: 'staff', id: actorId }, 'passenger', [saved.passenger.id])
           return savedView(saved, fullPassport)
         },
         { isolationLevel: 'Serializable' },
@@ -483,7 +484,7 @@ export class CustomerAccountProfilesService {
           })
           if (linkWrite.count !== 1) throw new ConflictException('Saved passenger changed; reload and try again')
           const updated = await this.savedFor(tx, customer.id, passengerId)
-          await this.auditSensitiveRead(tx, userId, 'passenger', [passengerId])
+          await this.auditSensitiveRead(tx, { type: 'customer', id: userId }, 'passenger', [passengerId])
           if (identityChanged(before.passenger, body))
             await this.rescreen.run(tx, new Date(), 'saved_passenger', 'identity_change', passengerId)
           return savedView(updated)

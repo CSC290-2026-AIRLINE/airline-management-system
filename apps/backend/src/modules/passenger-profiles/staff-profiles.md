@@ -303,7 +303,10 @@ and the response is a `SavedPassengerResponse`, so the returned id can be booked
 away. It creates the `passenger` row and its `customer_passenger` link in one transaction;
 a missing, soft-deleted or non-account-holder id is `404`. The response follows the same
 passport visibility rule as the other staff routes: security staff get the full passport,
-others get it masked.
+others get it masked. The route requires `f03.book_for_customer`; the controller's
+`f07.customer_search` permission still opens the account-holder reads but cannot save a
+passenger. The same transaction records a `view_sensitive` audit row for the new passenger
+with the signed-in staff user as the actor.
 
 ### `GET /api/staff/passengers/:id`
 

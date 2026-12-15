@@ -547,6 +547,20 @@ describe('POST /api/staff/customers/:id/passengers', () => {
         data: expect.objectContaining({ customer_id: 'c1', is_saved: true }),
       }),
     )
+    expect(db.audit_log.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          occurred_at: expect.any(Date),
+          actor_type: 'staff',
+          actor_id: ACTOR.sub,
+          source_feature: '7',
+          action: 'view_sensitive',
+          entity_type: 'passenger',
+          entity_id: '44444444-4444-4444-8444-444444444444',
+          is_sensitive: true,
+        },
+      ],
+    })
   })
 
   it('returns the full passport to security staff', async () => {
@@ -569,6 +583,7 @@ describe('POST /api/staff/customers/:id/passengers', () => {
       .expect(404)
     expect(db.passenger.create).not.toHaveBeenCalled()
     expect(db.customer_passenger.create).not.toHaveBeenCalled()
+    expect(db.audit_log.createMany).not.toHaveBeenCalled()
   })
 
   it('validates the body and the customer id', async () => {

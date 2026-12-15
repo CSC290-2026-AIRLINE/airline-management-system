@@ -64,13 +64,15 @@ export class CustomerProfilesController {
   }
 
   /** Book for customer saves a traveller typed by staff directly to the chosen customer's account. */
+  @RequireScreen('f03.book_for_customer')
   @Post(':id/passengers')
   @HttpCode(201)
   createSavedPassenger(
     @Param('id', CUSTOMER_ID_PIPE) id: string,
     @Body() body: CreateSavedPassengerDto,
+    @CurrentUser() actor: AuthenticatedUser,
     @FullPassportAccess() fullPassport: boolean,
   ) {
-    return this.customerProfiles.createPassengerForStaff(id, body, fullPassport)
+    return this.customerProfiles.createPassengerForStaff(id, body, actor.id, fullPassport)
   }
 }

@@ -526,7 +526,7 @@ describe('CustomerAccountProfilesService', () => {
       ...saved,
       passenger: { ...saved.passenger, passport_number: 'AB12345' },
     })
-    const result = await service.createPassengerForStaff('passenger-1', createBody)
+    const result = await service.createPassengerForStaff('passenger-1', createBody, 'staff-user-1')
     expect(db.customer.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -542,6 +542,20 @@ describe('CustomerAccountProfilesService', () => {
         data: expect.objectContaining({ customer_id: 'customer-1', passenger_id: 'saved-1', is_saved: true }),
       }),
     )
+    expect(db.audit_log.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          occurred_at: expect.any(Date),
+          actor_type: 'staff',
+          actor_id: 'staff-user-1',
+          source_feature: '7',
+          action: 'view_sensitive',
+          entity_type: 'passenger',
+          entity_id: 'saved-1',
+          is_sensitive: true,
+        },
+      ],
+    })
     expect(result.passportNumber).toBe('•••• 2345')
   })
 
@@ -550,15 +564,16 @@ describe('CustomerAccountProfilesService', () => {
       ...saved,
       passenger: { ...saved.passenger, passport_number: 'AB12345' },
     })
-    const result = await service.createPassengerForStaff('passenger-1', createBody, true)
+    const result = await service.createPassengerForStaff('passenger-1', createBody, 'staff-user-1', true)
     expect(result.passportNumber).toBe('AB12345')
   })
 
   it('rejects creating a saved passenger for a missing or non-account holder', async () => {
     db.customer.findFirst.mockResolvedValue(null)
-    await expect(service.createPassengerForStaff('missing-holder', createBody)).rejects.toBeInstanceOf(NotFoundException)
+    await expect(service.createPassengerForStaff('missing-holder', createBody, 'staff-user-1')).rejects.toBeInstanceOf(NotFoundException)
     expect(db.passenger.create).not.toHaveBeenCalled()
     expect(db.customer_passenger.create).not.toHaveBeenCalled()
+    expect(db.audit_log.createMany).not.toHaveBeenCalled()
   })
 
   it('does not edit another customer’s saved passenger', async () => {
