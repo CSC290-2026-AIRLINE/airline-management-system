@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
+import type { TravellerDraft } from '@customer-web/features/booking-pnr/flow/draft'
 import { dateKey, type SavedTraveller } from '@customer-web/features/booking-pnr/passengers/saved-travellers'
 
 /** A Feature 7 person summary, the fields Book for Customer uses. */
@@ -108,7 +109,7 @@ interface LoadedCustomer {
 
 /**
  * The chosen customer and the travellers staff may book for them: the account holder and their saved travellers
- * (GET /api/staff/customers/:id). A booking only accepts those, so staff cannot type in someone new here.
+ * (GET /api/staff/customers/:id).
  */
 export function useStaffCustomer(accountId: string) {
   const { fetchWithAuth, isLoading } = useAppAuth()
@@ -168,4 +169,48 @@ export function useStaffCustomer(accountId: string) {
     missing: current?.missing ?? false,
     retry,
   }
+}
+
+/** Saves a traveller typed by staff to the selected customer's account (POST /api/staff/customers/:id/passengers). */
+export function useStaffTravellerSaver(accountId: string) {
+  const { fetchWithAuth } = useAppAuth()
+  return useCallback(
+    async (traveller: TravellerDraft): Promise<SavedTraveller> => {
+      if (!traveller.gender || !traveller.nationality.trim())
+        throw new Error(
+          `Add the gender and nationality of ${traveller.givenName || 'each new traveller'} to save them to the customer’s account.`,
+        )
+      const passport = traveller.passportNumber.trim()
+      if (passport.startsWith('•••• '))
+        throw new Error(`Enter the full passport number for ${traveller.givenName || 'the traveller'}; the saved one is masked.`)
+      const response = await fetchWithAuth(`/api/staff/customers/${encodeURIComponent(accountId)}/passengers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          firstName: traveller.givenName.trim(),
+          lastName: traveller.familyName.trim(),
+          dateOfBirth: traveller.dateOfBirth,
+          gender: traveller.gender,
+          nationality: traveller.nationality.trim(),
+          passportNumber: passport || null,
+        }),
+      })
+      if (!response.ok)
+        throw new Error(
+          await messageOf(response, `${traveller.givenName || 'The traveller'} could not be saved to the customer’s account.`),
+        )
+      const created = (await response.json()) as { id: string }
+      return {
+        id: created.id,
+        givenName: traveller.givenName.trim(),
+        familyName: traveller.familyName.trim(),
+        dateOfBirth: traveller.dateOfBirth,
+        passportNumber: passport,
+        gender: traveller.gender,
+        nationality: traveller.nationality.trim().toUpperCase(),
+        label: 'Saved traveller',
+      }
+    },
+    [accountId, fetchWithAuth],
+  )
 }

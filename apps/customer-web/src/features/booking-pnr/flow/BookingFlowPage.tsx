@@ -361,7 +361,6 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
                 savedTravellers={!resolvePassengers && saved.enabled ? saved.profiles : undefined}
                 savedLoading={saved.loading}
                 savedError={saved.error}
-                lockDetails={false}
                 renderAssistance={
                   AssistanceFields
                     ? (person) => (

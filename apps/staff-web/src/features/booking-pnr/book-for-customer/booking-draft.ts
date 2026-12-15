@@ -5,9 +5,10 @@ import {
   type FlightSearchUrlState,
 } from '@customer-web/features/booking-search/search-params'
 import type { SearchItinerary } from '@customer-web/features/booking-search/pages/FlightSearchPage'
-import { travellersFor, type BookingContact, type TravellerDraft } from '@customer-web/features/booking-pnr/flow/draft'
+import { travellersFor, type BookingContact } from '@customer-web/features/booking-pnr/flow/draft'
 import type { SeatChoice } from '@customer-web/features/booking-pnr/flow/integration'
 import type { HoldBookingResponse, PassengerType } from '../api/types'
+import type { StaffTravellerDraft } from './staff-travellers'
 
 export type StaffBookingStep = 'search' | 'passengers' | 'seats' | 'held'
 
@@ -17,23 +18,30 @@ export interface StaffBookingAttempt {
   key: string
 }
 
+/** The idempotency key of the staff checkout for the held booking, so a retry after a refresh is not a second payment. */
+export interface StaffPaymentAttempt {
+  reference: string
+  key: string
+}
+
 export interface StaffBookingDraft {
-  version: 2
+  version: 3
   /** The account holder's passenger id: Feature 7's staff routes address the customer by it. */
   accountId: string
   step: StaffBookingStep
   search: FlightSearchUrlState | null
   itinerary: SearchItinerary | null
-  travellers: TravellerDraft[]
+  travellers: StaffTravellerDraft[]
   contact: BookingContact
   /** The seats chosen on the seat step, so a refresh keeps them. */
   choices: SeatChoice[]
   held: HoldBookingResponse | null
   attempt: StaffBookingAttempt | null
+  checkout: StaffPaymentAttempt | null
 }
 
 const STORAGE_KEY = 'f03-staff-booking-draft'
-const VERSION = 2
+const VERSION = 3
 const STEPS: StaffBookingStep[] = ['search', 'passengers', 'seats', 'held']
 const PASSENGER_TYPES: PassengerType[] = ['adult', 'child', 'infant']
 
@@ -70,12 +78,14 @@ function isItinerary(value: unknown): value is SearchItinerary {
   })
 }
 
-function isTraveller(value: unknown): value is TravellerDraft {
+function isTraveller(value: unknown): value is StaffTravellerDraft {
   if (!isRecord(value)) return false
   if (!isText(value.key) || !value.key) return false
   if (!isText(value.expectedType) || !PASSENGER_TYPES.includes(value.expectedType as PassengerType)) return false
   const fields = ['givenName', 'familyName', 'dateOfBirth', 'passportNumber', 'gender', 'nationality', 'lapOfKey']
   if (!fields.every((field) => isText(value[field]))) return false
+  if (value.savedFromTypedDetails !== undefined && typeof value.savedFromTypedDetails !== 'boolean') return false
+  if (value.savedPassportNumber !== undefined && !isText(value.savedPassportNumber)) return false
   return value.savedPassengerId === undefined || isText(value.savedPassengerId)
 }
 
@@ -129,6 +139,13 @@ function parseAttempt(value: unknown): StaffBookingAttempt | null {
   return { body: value.body, key: value.key }
 }
 
+function parseCheckout(value: unknown): StaffPaymentAttempt | null {
+  if (!isRecord(value)) return null
+  if (!isText(value.reference) || !value.reference) return null
+  if (!isText(value.key) || !value.key) return null
+  return { reference: value.reference, key: value.key }
+}
+
 /** The chosen seats. A choice that lost its shape in storage is dropped rather than restored. */
 function parseChoices(value: unknown): SeatChoice[] {
   if (!Array.isArray(value)) return []
@@ -157,11 +174,20 @@ export function readBookingDraft(): StaffBookingDraft | null {
     const stored = sessionStorage.getItem(STORAGE_KEY)
     if (!stored) return null
     const value: unknown = JSON.parse(stored)
-    if (!isRecord(value) || value.version !== VERSION) return null
+    // Version 2 had the same shape without `checkout`; keep in-progress drafts and upgrade them on the next save.
+    if (!isRecord(value) || (value.version !== 2 && value.version !== VERSION)) return null
     const accountId = isText(value.accountId) ? value.accountId : ''
     const itinerary = isItinerary(value.itinerary) ? value.itinerary : null
     const held = isHeld(value.held) ? value.held : null
-    const restored = Array.isArray(value.travellers) ? value.travellers.filter(isTraveller) : []
+    const restored = Array.isArray(value.travellers)
+      ? value.travellers
+          .filter(isTraveller)
+          .map((person) =>
+            person.savedFromTypedDetails && person.savedPassengerId && person.savedPassportNumber === undefined
+              ? { ...person, savedPassportNumber: person.passportNumber }
+              : person,
+          )
+      : []
     const travellers = itinerary ? travellersFor(itinerary, restored) : []
     /* A choice for a traveller or a flight that is no longer in the booking is dropped. */
     const choices = itinerary
@@ -171,6 +197,8 @@ export function readBookingDraft(): StaffBookingDraft | null {
             itinerary.selections.some((selection) => selection.flight.flightId === choice.flightId),
         )
       : []
+    /* A checkout key only belongs to the held booking it was made for. */
+    const checkout = parseCheckout(value.checkout)
     return {
       version: VERSION,
       accountId,
@@ -182,6 +210,7 @@ export function readBookingDraft(): StaffBookingDraft | null {
       choices,
       held,
       attempt: parseAttempt(value.attempt),
+      checkout: held && checkout?.reference === held.reference ? checkout : null,
     }
   } catch {
     return null

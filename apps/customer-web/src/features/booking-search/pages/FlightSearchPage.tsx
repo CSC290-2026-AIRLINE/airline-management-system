@@ -48,6 +48,9 @@ const day = (value: string) =>
     new Date(`${value}T12:00:00Z`),
   )
 const cabins = { economy: 'Economy', premium_economy: 'Premium economy', business: 'Business', first: 'First' }
+/** The fare's display name and class code, for example "Economy Saver (Q)". An award-seat fare has neither. */
+const fareLabel = (fare: CabinAvailability) =>
+  [fare.fareClassName, fare.fareClassCode && `(${fare.fareClassCode})`].filter(Boolean).join(' ')
 
 /** The request the API takes: the form without the cabin, which is a display-only choice for now. */
 function requestFrom(value: FlightSearchFormValue): FlightSearchRequest {
@@ -428,6 +431,7 @@ function FlightSearchContent({ onContinue, initialItinerary, tripLink, urlState,
                                 const pickedFare =
                                   selected[legIndex]?.flight.flightId === flight.flightId &&
                                   selected[legIndex]?.fare.fareClassId === fare.fareClassId
+                                const label = fareLabel(fare)
                                 return (
                                   <SelectTile
                                     key={`${fare.cabin}/${fare.fareClassId}`}
@@ -436,9 +440,7 @@ function FlightSearchContent({ onContinue, initialItinerary, tripLink, urlState,
                                     selected={pickedFare}
                                     onClick={() => pickFare(legIndex, flight, fare)}
                                   >
-                                    <span className="text-xs font-medium">
-                                      {fare.fareClassName} ({fare.fareClassCode})
-                                    </span>
+                                    {label && <span className="text-xs font-medium">{label}</span>}
                                     <strong>
                                       {fare.unavailableReason ? 'Not available' : money(fare.pricePerPassenger, fare.currency)}
                                     </strong>
