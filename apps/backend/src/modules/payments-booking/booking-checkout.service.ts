@@ -1,5 +1,13 @@
-import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
-import { APP_ORIGINS } from '@backend/auth/auth.constants'
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common'
+import { APP_ORIGINS, type AppOriginConfig } from '@backend/auth/auth.constants'
 import { DbService } from '@backend/db/db.service'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { ConfirmService } from '@backend/modules/booking-pnr/confirm/confirm.service'
@@ -40,9 +48,14 @@ function statusOf(error: unknown): number | null {
  * Where a hosted checkout page comes back to: the customer app's payment result screen, or, when a staff member takes
  * the payment for a held booking, the staff booking lookup opened on that reference.
  */
-export function checkoutResultUrl(paymentId: string, staffReference?: string): string {
+export function checkoutResultUrl(
+  paymentId: string,
+  staffReference?: string,
+  origins: Record<string, Pick<AppOriginConfig, 'userType'>> = APP_ORIGINS,
+): string {
   const userType = staffReference ? 'staff' : 'customer'
-  const origin = Object.entries(APP_ORIGINS).find(([, config]) => config.userType === userType)?.[0] ?? ''
+  const origin = Object.entries(origins).find(([, config]) => config.userType === userType)?.[0]
+  if (!origin) throw new InternalServerErrorException(`No ${userType} web origin is configured`)
   return staffReference
     ? `${origin}/booking-lookup?reference=${encodeURIComponent(staffReference)}`
     : `${origin}/payments/result?payment=${encodeURIComponent(paymentId)}`

@@ -1,3 +1,4 @@
+import { InternalServerErrorException } from '@nestjs/common'
 import { APP_ORIGINS } from '@backend/auth/auth.constants'
 import type { DbService } from '@backend/db/db.service'
 import type { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
@@ -74,6 +75,16 @@ describe('checkoutResultUrl', () => {
 
   it('sends a staff-made booking checkout back to the staff booking lookup for that reference', () => {
     expect(checkoutResultUrl('pay-1', 'AB12CD')).toBe(`${originOf('staff')}/booking-lookup?reference=AB12CD`)
+  })
+
+  it('rejects a staff checkout when no staff web origin is configured', () => {
+    const origins = Object.fromEntries(Object.entries(APP_ORIGINS).filter(([, config]) => config.userType === 'customer'))
+    expect(() => checkoutResultUrl('pay-1', 'AB12CD', origins)).toThrow(InternalServerErrorException)
+  })
+
+  it('rejects a customer checkout when no customer web origin is configured', () => {
+    const origins = Object.fromEntries(Object.entries(APP_ORIGINS).filter(([, config]) => config.userType === 'staff'))
+    expect(() => checkoutResultUrl('pay-1', undefined, origins)).toThrow(InternalServerErrorException)
   })
 })
 
