@@ -9,11 +9,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { CateringApiError, useOnboardApi } from '@staff-web/features/onboard-products/api'
 import { toast } from 'sonner'
-import { Alert, AlertDescription } from '@staff-web/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@staff-web/components/ui/alert'
 import { Badge } from '@staff-web/components/ui/badge'
 import { Button } from '@staff-web/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@staff-web/components/ui/card'
 import { Input } from '@staff-web/components/ui/input'
+import { Label } from '@staff-web/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@staff-web/components/ui/native-select'
 import { Skeleton } from '@staff-web/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
@@ -405,6 +406,7 @@ export function CateringOrdersPage() {
   const selectedStatus: UiStatus | null = selectedFlight ? uiStatus(selectedFlight, selectedOrder) : null
   const selectedWarehouse = selectedFlight ? (warehouses.find((w) => w.id === selectedFlight.warehouseId) ?? null) : null
   const shortLineCount = selectedOrder ? selectedOrder.lines.filter(lineIsShort).length : 0
+  const waitingForFlight = selectedOrder?.waitingForFlight
   const totalUnits = selectedOrder ? selectedOrder.lines.reduce((acc, l) => acc + l.quantityRequired, 0) : 0
   const totalShort = selectedOrder ? selectedOrder.lines.reduce((acc, l) => acc + l.quantityShort, 0) : 0
 
@@ -519,9 +521,12 @@ export function CateringOrdersPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-                Departure date
+              <div className="flex min-w-0 flex-col gap-1">
+                <Label htmlFor="catering-date-filter" className="text-xs font-normal text-muted-foreground">
+                  Departure date
+                </Label>
                 <Input
+                  id="catering-date-filter"
                   type="date"
                   className="min-w-0"
                   value={dateFilter}
@@ -530,10 +535,13 @@ export function CateringOrdersPage() {
                     setPageSize(8)
                   }}
                 />
-              </label>
-              <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
-                Sort by departure
+              </div>
+              <div className="flex min-w-0 flex-col gap-1">
+                <Label htmlFor="catering-departure-sort" className="text-xs font-normal text-muted-foreground">
+                  Sort by departure
+                </Label>
                 <NativeSelect
+                  id="catering-departure-sort"
                   className="w-full"
                   value={departureSort}
                   onChange={(e) => {
@@ -544,7 +552,7 @@ export function CateringOrdersPage() {
                   <NativeSelectOption value="latest">Latest first</NativeSelectOption>
                   <NativeSelectOption value="earliest">Earliest first</NativeSelectOption>
                 </NativeSelect>
-              </label>
+              </div>
             </div>
 
             {loading ? (
@@ -625,8 +633,16 @@ export function CateringOrdersPage() {
                     <Button
                       type="button"
                       onClick={() => setPendingAction('transfer')}
-                      disabled={busy || shortLineCount > 0}
-                      title={shortLineCount > 0 ? 'Some items are short: receive stock first' : undefined}
+                      disabled={busy || shortLineCount > 0 || waitingForFlight != null}
+                      title={
+                        waitingForFlight
+                          ? waitingForFlight.waitingFor === 'report'
+                            ? `Submit the flight report for ${waitingForFlight.flightNumber} first`
+                            : `${waitingForFlight.flightNumber} flies this aircraft first`
+                          : shortLineCount > 0
+                            ? 'Some items are short: receive stock first'
+                            : undefined
+                      }
                     >
                       Transfer to aircraft
                     </Button>
@@ -750,12 +766,59 @@ export function CateringOrdersPage() {
                 {selectedOrder && selectedOrder.status !== 'open' && selectedStatus !== 'void' && (
                   <>
                     <h3 className="text-sm font-semibold">Catering plan</h3>
+                    {waitingForFlight?.waitingFor === 'report' && (
+                      <Alert variant="destructive">
+                        <AlertTitle>Waiting for the {waitingForFlight.flightNumber} flight report</AlertTitle>
+                        <AlertDescription>
+                          {waitingForFlight.flightNumber} on {waitingForFlight.serviceDate} flew this aircraft before and its flight report
+                          is not in yet. Its stock is still on board, so it does not count toward this order. Submit that report before
+                          transferring.
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    {waitingForFlight?.waitingFor === 'load' && (
+                      <Alert variant="destructive">
+                        <AlertTitle>{waitingForFlight.flightNumber} flies this aircraft first</AlertTitle>
+                        <AlertDescription>
+                          {waitingForFlight.flightNumber} on {waitingForFlight.serviceDate} uses this aircraft before this flight and has
+                          not departed yet. Its catering goes on board first, so transfer this order after it departs.
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    {selectedOrder.onboardWarnings && selectedOrder.onboardWarnings.length > 0 && (
+                      <Alert>
+                        <AlertTitle>Check the stock already on board</AlertTitle>
+                        <AlertDescription>
+                          <ul className="list-disc pl-4">
+                            {selectedOrder.onboardWarnings.map((warning, index) => (
+                              <li key={index}>
+                                {warning.productName} ({warning.quantity}):{' '}
+                                {
+                                  {
+                                    damaged: 'Damaged - remove',
+                                    expired: 'Expired - remove',
+                                    expires_before_arrival: 'Expires before arrival - replace',
+                                    expiring_soon: 'Expiring soon after arrival',
+                                  }[warning.reason]
+                                }
+                              </li>
+                            ))}
+                          </ul>
+                        </AlertDescription>
+                      </Alert>
+                    )}
                     <Table>
                       <TableHeader>
                         <TableRow>
                           <TableHead>Item</TableHead>
                           <TableHead>Cabin</TableHead>
                           <TableHead className="text-right">Required</TableHead>
+                          {selectedStatus === 'order_ready' && (
+                            <>
+                              <TableHead className="text-right">Usable onboard</TableHead>
+                              <TableHead className="text-right">To load</TableHead>
+                            </>
+                          )}
                           <TableHead className="text-right">In warehouse</TableHead>
                           <TableHead className="text-right">Shortfall</TableHead>
                         </TableRow>
@@ -781,6 +844,14 @@ export function CateringOrdersPage() {
                                   <Badge variant="outline">{cabinLabel(line.cabin)}</Badge>
                                 </TableCell>
                                 <TableCell className="text-right tabular-nums">{formatQuantity(line.quantityRequired)}</TableCell>
+                                {selectedStatus === 'order_ready' && (
+                                  <>
+                                    <TableCell className="text-right tabular-nums">{formatQuantity(line.quantityOnboard ?? 0)}</TableCell>
+                                    <TableCell className="text-right tabular-nums">
+                                      {formatQuantity(line.quantityToLoad ?? line.quantityRequired)}
+                                    </TableCell>
+                                  </>
+                                )}
                                 <TableCell className="text-right tabular-nums">{formatQuantity(inWh)}</TableCell>
                                 <TableCell className={cn('text-right tabular-nums', short > 0 && 'font-semibold text-destructive')}>
                                   {formatQuantity(short)}

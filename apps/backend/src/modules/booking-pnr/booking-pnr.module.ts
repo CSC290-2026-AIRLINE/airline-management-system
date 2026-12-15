@@ -45,7 +45,8 @@ import { BookingChargeAdapter } from '@backend/modules/payments-checkout/booking
 import { SchedulingFlightEventSource } from './providers/scheduling-flight-events.adapter'
 import { FlightSchedulingModule } from '@backend/modules/flight-scheduling/flight-scheduling.module'
 import { InventoryService } from './inventory/inventory.service'
-import { LoyaltyStub } from './stubs/loyalty.stub'
+import { AwardTaxesController } from './hold/award-taxes.controller'
+import { LoyaltyAdapter } from './providers/loyalty.adapter'
 import { PaymentsRefundsModule } from '@backend/modules/payments-refunds/payments-refunds.module'
 import { BookingRefundAdapter } from '@backend/modules/payments-refunds/booking-refund.adapter'
 import { ScreeningModule } from '@backend/modules/screening/screening.module'
@@ -84,7 +85,7 @@ import { BookingInsuranceService } from './insurance/insurance.service'
 @Module({
   // Feature 15's audit writer, for the staff cancellation entry (B7).
   // Feature 4's pricing module, so the pricing port is the real adapter.
-  // Feature 11's loyalty module, for the travel insurance policy. Feature 7's screening module, for screening at booking.
+  // Feature 11's loyalty module, for miles bookings and the travel insurance policy. Feature 7's screening module, for screening at booking.
   imports: [
     AuditModule,
     PricingModule,
@@ -102,6 +103,7 @@ import { BookingInsuranceService } from './insurance/insurance.service'
     CustomerBookingsController,
     CancelController,
     HoldController,
+    AwardTaxesController,
     StaffBookingController,
     SeatMapController,
     SeatChangeController,
@@ -145,7 +147,7 @@ import { BookingInsuranceService } from './insurance/insurance.service'
     { provide: SEAT_PORT, useClass: SeatService },
     { provide: SERVICE_REQUEST_PORT, useExisting: AssistanceService },
     { provide: PRICING_PORT, useClass: PricingAdapter },
-    { provide: LOYALTY_PORT, useClass: LoyaltyStub },
+    { provide: LOYALTY_PORT, useClass: LoyaltyAdapter },
     // Feature 5 records the add-on payment with its line, receipt and journal rows; the stub only wrote the payment row.
     { provide: CHECKOUT_PORT, useExisting: BookingChargeAdapter },
     // Feature 5 pays refunds (and voids a payment that was only authorised); the stub only recorded the request.

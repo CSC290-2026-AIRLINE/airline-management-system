@@ -145,12 +145,15 @@ The Dev Lead agreed to internal provider calls in this monolith. The spec labels
 until Core/Infra provides system authentication. No new auth mechanism or public
 route is introduced; this documented exception does not block this PR.
 
-`BookingsPort.listUpcomingPassengerFlights(tx, now)` is the F3b integration seam.
+`BookingsPort.listUpcomingPassengerFlights(tx, now, scope?)` is the F3b integration seam.
 Return every active booking's upcoming passenger-flight pair, including checked-in
 passengers and passengers without a screening record. Each item contains
 `passengerId`, `flightId` and optional `pnrId`. Screening history is never a
-booking source. The installed `StubBookingsPort` returns an empty list until F3b
-supplies its real adapter; local queue fixtures do not replace that integration.
+booking source. The installed `DbBookingsPort` reads F3's held or confirmed
+`booking_coupon` rows on upcoming, non-cancelled flights in the same transaction.
+The optional scope narrows the list to one passenger (`identity_change`) or to
+passengers who could match one entry (`new_entry`, `entry_change`).
+`StubBookingsPort` (empty list, `bookingSource: stub`) remains for tests.
 
 Watchlist creation uses `new_entry`; active edits/reactivation use `entry_change`.
 These runs target the changed entry and read its latest persisted identity.
@@ -162,9 +165,9 @@ write flagged matches rather than held/denied outcomes; clean runs write a
 `match_level: none` / `outcome: clear` row. Existing human decisions remain effective.
 
 The port and checks run inside the originating database transaction; adapters must
-not perform external delivery there. The current sequential batch is intended for
-the stub integration; large F3b batches will need an agreed transactional job/outbox
-contract before production rollout.
+not perform external delivery there. The batch runs sequentially; the scope keeps
+it to the passengers who could match, but very large F3b batches will need an agreed
+transactional job/outbox contract before production rollout.
 
 ## Error responses
 

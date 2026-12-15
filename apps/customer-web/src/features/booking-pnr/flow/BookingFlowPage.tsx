@@ -1,7 +1,7 @@
 import { useSavedTravellers } from '../passengers/useSavedTravellers'
 import { Button } from '@customer-web/components/ui/button'
 import { useEffect, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { FlightSearchPage, type SearchItinerary } from '../../booking-search/pages/FlightSearchPage'
 import type { FlightSearchUrlState } from '../../booking-search/search-params'
 import { ApiError, useBookingPnrApi } from '../api/client'
@@ -25,6 +25,7 @@ import { priceChangedDetails, validateSeatChoices, type FlowComponents, type Sea
 import type { AssistanceValue } from '../components/contracts'
 import type { PriceChangedDetails } from '../api/types'
 import { formatMoney } from '../lib/format'
+import { awardSearchFor } from './miles'
 import controls from '../styles/controls'
 import '../styles/tokens.css'
 
@@ -60,6 +61,10 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
   const resolved = useRef<{ signature: string; ids: Array<{ key: string; passengerId: string }> } | null>(null)
   const inFlight = useRef(false)
   const { holdBooking } = useBookingPnrApi()
+  const navigate = useNavigate()
+  const miles = itinerary?.paymentType === 'miles'
+  // Award seats are chosen after the taxes are paid, so a miles booking has no seat map before the hold.
+  const PickSeats = miles ? undefined : SeatStep
   const saved = useSavedTravellers(!resolvePassengers)
   const passengerResolver = resolvePassengers ?? saved.resolve
   /* The contact starts with the account email once it has loaded, unless an email is already there. Done once, so
@@ -122,11 +127,18 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
     setError(null)
     setStep(3)
   }
+  /** The flights of a miles booking are picked on the loyalty search, not on the cash one. */
+  function backToFlights() {
+    setError(null)
+    if (miles && itinerary) void navigate({ to: '/loyalty/flights', search: awardSearchFor(itinerary) })
+    else setStep(1)
+  }
   /** The route bar sends the customer back to a step they have finished. */
   function goToStep(next: BookingStep) {
     if (next >= step) return
     setError(null)
     setPriceChange(null)
+    if (next === 1) return backToFlights()
     setStep(next)
   }
   async function createHold(selected: SeatChoice[] = choices, retry?: HoldBookingRequest, expectedTotal?: number) {
@@ -160,7 +172,7 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
       }))
       const request: HoldBookingRequest = retry ?? {
         tripType: itinerary.request.tripType,
-        paymentType: 'cash',
+        paymentType: miles ? 'miles' : 'cash',
         passengers: travellers.map((person) => ({
           passengerId: idFor(person.key),
           passengerType: person.expectedType,
@@ -169,13 +181,14 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
         segments: itinerary.selections.map(({ flight, fare }) => ({
           flightId: flight.flightId,
           cabin: fare.cabin,
-          fareClassId: fare.fareClassId,
+          fareClassId: miles ? null : fare.fareClassId,
           fareQuoteId: fare.fareQuoteId,
         })),
         contactEmail: contact.email.trim(),
         contactPhone: contact.phone.trim() || undefined,
-        promoCode: contact.promoCode.trim() || undefined,
+        promoCode: miles ? undefined : contact.promoCode.trim() || undefined,
         expectedTotal: expectedTotal ?? itinerary.expectedTotal,
+        ...(miles ? { expectedMiles: itinerary.miles ?? 0 } : {}),
         seats,
         serviceRequests: travellers.flatMap((person) => {
           const value = assistance[person.key]
@@ -201,6 +214,7 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
       }
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'PRICE_CHANGED') {
+        // For a miles booking the details also carry the new miles; nothing was spent and nothing is held.
         setPriceChange(priceChangedDetails(cause.details))
         setError('The price has changed. Return to flights to check the latest price. No seats have been held.')
       } else if (cause instanceof ApiError && cause.code === 'SEAT_UNAVAILABLE') {
@@ -249,8 +263,14 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
       </p>
       {step !== 3 && (
         <div className="flex flex-wrap items-baseline justify-between gap-2 tabular-nums">
-          <span>Fare quote</span>
+          <span>{miles ? 'Taxes by card' : 'Fare quote'}</span>
           <strong>{formatMoney(itinerary.expectedTotal, tripCurrency)}</strong>
+        </div>
+      )}
+      {miles && (
+        <div className="flex flex-wrap items-baseline justify-between gap-2 tabular-nums">
+          <span>Miles</span>
+          <strong>{(itinerary.miles ?? 0).toLocaleString('en-US')}</strong>
         </div>
       )}
     </div>
@@ -289,13 +309,18 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
             onCancel: () => {
               if (!inFlight.current) {
                 setPriceChange(null)
-                setStep(1)
+                backToFlights()
               }
             },
             onContinue: () => {
               if (inFlight.current || !pendingRequest.current) return
-              const request = { ...pendingRequest.current, expectedTotal: priceChange.newTotal }
-              setItinerary({ ...itinerary, expectedTotal: priceChange.newTotal })
+              const newMiles = priceChange.newMiles
+              const request = {
+                ...pendingRequest.current,
+                expectedTotal: priceChange.newTotal,
+                ...(newMiles !== undefined ? { expectedMiles: newMiles } : {}),
+              }
+              setItinerary({ ...itinerary, expectedTotal: priceChange.newTotal, ...(newMiles !== undefined ? { miles: newMiles } : {}) })
               setPriceChange(null)
               void createHold(choices, request)
             },
@@ -317,7 +342,7 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
         />
       )}
       <div
-        className={`grid items-start gap-6 [&>div]:min-w-0 ${step === 3 && SeatStep ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-[minmax(0,1fr)_260px]'}`}
+        className={`grid items-start gap-6 [&>div]:min-w-0 ${step === 3 && PickSeats ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-[minmax(0,1fr)_260px]'}`}
       >
         <div>
           {step === 2 && (
@@ -328,11 +353,9 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
                 contact={contact}
                 onTravellerChange={updateTraveller}
                 onContactChange={setContact}
-                onBack={() => {
-                  setError(null)
-                  setStep(1)
-                }}
+                onBack={backToFlights}
                 onContinue={continueToSeats}
+                hidePromo={miles}
                 error={error}
                 issues={attempted ? validateTravellers(travellers, contact, itinerary) : null}
                 savedTravellers={!resolvePassengers && saved.enabled ? saved.profiles : undefined}
@@ -360,8 +383,8 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
             </>
           )}
           {step === 3 &&
-            (SeatStep ? (
-              <SeatStep
+            (PickSeats ? (
+              <PickSeats
                 {...{
                   itinerary,
                   currency: tripCurrency,
@@ -395,7 +418,11 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
             ) : (
               <section className="rounded-xl border bg-card text-card-foreground shadow-sm min-w-0 space-y-4 p-5 sm:p-6 [&>p]:text-sm [&>p]:text-muted-foreground">
                 <h2>Choose seats later</h2>
-                <p>Your booking can be created without seat assignments. Seats are not held until you continue to review.</p>
+                <p>
+                  {miles
+                    ? 'You can choose seats after the taxes are paid. Holding the booking spends your miles; they come back if it expires or is cancelled.'
+                    : 'Your booking can be created without seat assignments. Seats are not held until you continue to review.'}
+                </p>
                 <ul>
                   {travellers.map((person) => (
                     <li key={person.key}>
@@ -421,7 +448,7 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
                     Back to passengers
                   </Button>
                   <Button type="button" disabled={busy} onClick={() => void createHold()}>
-                    {busy ? 'Creating booking…' : 'Skip, choose seats later'}
+                    {busy ? 'Creating booking…' : miles ? 'Hold seats and spend miles' : 'Skip, choose seats later'}
                   </Button>
                 </div>
               </section>
@@ -451,7 +478,7 @@ export function BookingFlowPage({ resolvePassengers, onHeld, AssistanceFields, S
             </section>
           )}
         </div>
-        {!(step === 3 && SeatStep) && (
+        {!(step === 3 && PickSeats) && (
           <aside
             className="order-2 space-y-3 rounded-xl border bg-card text-card-foreground shadow-sm p-5 md:order-none lg:sticky lg:top-16 [&_article]:border-b [&_article]:pb-3 [&_article_p]:mt-1 [&_article_p]:text-xs [&_article_p]:text-muted-foreground [&>strong]:block [&>strong]:text-xl [&>strong]:tabular-nums"
             aria-label="Your trip"

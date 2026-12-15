@@ -8,14 +8,17 @@ import { RedeemPromoDto } from './dto/redeem-promo.dto'
 import { UpdatePromoCodeDto } from './dto/update-promo-code.dto'
 import { PromoCodeService } from './promo-code.service'
 import { pricingValidationPipe } from '../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/promo-codes')
+@RequireScreen('f04.taxes_promos')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class PromoCodeController {
   constructor(private readonly promoCodeService: PromoCodeService) {}
 
   @Get()
+  @RequireScreen('f04.taxes_promos', 'f04.pricing_rules')
   findAll(@Query('include_inactive') includeInactive?: string) {
     return this.promoCodeService.findAll(includeInactive === 'true')
   }
@@ -51,6 +54,7 @@ export class PromoCodeController {
 // Staff only. Feature 3b and 5a count a use when a booking is paid, and release it on a refund or a failed payment, by calling
 // PromoCodeService directly (not over HTTP). Retrying either is safe.
 @Controller('promo-codes')
+@RequireScreen('f04.taxes_promos')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class PromoRedemptionController {

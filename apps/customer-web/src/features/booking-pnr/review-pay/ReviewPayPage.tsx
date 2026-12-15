@@ -21,7 +21,7 @@ import { ChangeFlightsDialog } from './ChangeFlightsDialog'
 import { ConfirmedState } from './ConfirmedState'
 import { EditContactDialog } from './EditContactDialog'
 import { EditPassengersDialog } from './EditPassengersDialog'
-import { searchParamsForBooking } from './search-params-for-booking'
+import { awardSearchForBooking, searchParamsForBooking } from './search-params-for-booking'
 import controls from '../styles/controls'
 import '../styles/tokens.css'
 
@@ -272,7 +272,8 @@ function HeldReview({
     setReleaseError(null)
     try {
       await api.cancelBooking(booking.reference)
-      void navigate({ to: '/search', search: searchParamsForBooking(booking) })
+      if (booking.paymentType === 'miles') void navigate({ to: '/loyalty/flights', search: awardSearchForBooking(booking) })
+      else void navigate({ to: '/search', search: searchParamsForBooking(booking) })
     } catch (error) {
       setReleaseError(toApiError(error))
     } finally {

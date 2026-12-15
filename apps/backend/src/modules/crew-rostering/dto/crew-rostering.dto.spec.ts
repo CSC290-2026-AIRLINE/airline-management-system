@@ -66,12 +66,39 @@ describe('CrewProfileDto', () => {
     languages: ['TH', 'en'],
     licenceNumber: 'LIC-D0019',
     licenceExpiresOn: '2028-12-31',
+    email: ' chai.b@flython.test ',
+    phone: ' +66 81 234 5678 ',
   }
 
   it('trims and normalises, and turns missing optional fields into null', async () => {
-    const dto = await validate(CrewProfileDto, { ...profile, phone: '  ', unknownField: 'dropped' })
-    expect(dto).toMatchObject({ firstName: 'Chai', base: 'BKK', languages: ['th', 'en'], dateOfBirth: null, email: null, phone: null })
+    const dto = await validate(CrewProfileDto, { ...profile, dateOfBirth: '  ', unknownField: 'dropped' })
+    expect(dto).toMatchObject({
+      firstName: 'Chai',
+      base: 'BKK',
+      languages: ['th', 'en'],
+      dateOfBirth: null,
+      email: 'chai.b@flython.test',
+      phone: '+66 81 234 5678',
+    })
     expect(dto).not.toHaveProperty('unknownField')
+  })
+
+  it('requires an email, because roster emails are sent there', async () => {
+    for (const email of [undefined, null, '', '   ']) {
+      expect(await messages(validate(CrewProfileDto, { ...profile, email }))).toContain('email is required')
+    }
+  })
+
+  it('requires a phone number, so Ops can call the crew member, and refuses text that is not one', async () => {
+    for (const phone of [undefined, null, '', '   ']) {
+      expect(await messages(validate(CrewProfileDto, { ...profile, phone }))).toContain('phone is required')
+    }
+    for (const phone of ['call me', '12345', '+66 81 234 5678 ext 9', '(--) ----']) {
+      expect(await messages(validate(CrewProfileDto, { ...profile, phone }))).toContain('phone must be a phone number')
+    }
+    for (const phone of ['081-234-5678', '(02) 123 4567', '+6681234567']) {
+      await expect(validate(CrewProfileDto, { ...profile, phone })).resolves.toMatchObject({ phone })
+    }
   })
 
   it('refuses a blank name, an unknown role and a bad email, naming each field', async () => {

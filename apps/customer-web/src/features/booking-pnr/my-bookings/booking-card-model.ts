@@ -9,8 +9,6 @@ export type CardActionKind = 'complete-payment' | 'add-meals' | 'report-problem'
 export interface CardAction {
   kind: CardActionKind
   label: string
-  // Why the action cannot be used yet. Null when the action works.
-  disabledReason: string | null
 }
 
 export interface CardModel {
@@ -22,13 +20,10 @@ export interface CardModel {
   mobileNote: string
 }
 
-const COMPLAINT_DISABLED = 'Complaints (feature 13) are not connected yet.'
-const RECEIPT_DISABLED = 'Refunds (feature 5b) are not connected yet.'
-
 // Meals close 48 hours before departure.
 const MEALS_CUTOFF_MS = 48 * 60 * 60 * 1000
 
-const NO_ACTION: CardAction = { kind: 'none', label: '', disabledReason: null }
+const NO_ACTION: CardAction = { kind: 'none', label: '' }
 
 /**
  * The chip of a booking card. A held booking shows the countdown; the other chips show the status only.
@@ -62,26 +57,26 @@ function actionFor(item: BookingListItem, tab: TripTab, expired: boolean, server
   }
 
   if (item.status === 'held') {
-    return { kind: 'complete-payment', label: 'Complete payment', disabledReason: null }
+    return { kind: 'complete-payment', label: 'Complete payment' }
   }
 
   if (item.status === 'confirmed') {
     if (tab === 'past') {
-      return { kind: 'report-problem', label: 'Report a problem', disabledReason: COMPLAINT_DISABLED }
+      return { kind: 'report-problem', label: 'Report a problem' }
     }
     // Meals close 48 hours before departure (B11).
     if (!mealsStillOpen(item, serverNow)) {
       return NO_ACTION
     }
     // Feature 12's shop for this booking (/bookings/$reference/shop).
-    return { kind: 'add-meals', label: 'Add meals', disabledReason: null }
+    return { kind: 'add-meals', label: 'Add meals' }
   }
 
   if (item.status === 'cancelled') {
-    return { kind: 'view-receipt', label: 'View receipt', disabledReason: RECEIPT_DISABLED }
+    return { kind: 'view-receipt', label: 'View receipt' }
   }
 
-  return { kind: 'report-problem', label: 'Report a problem', disabledReason: COMPLAINT_DISABLED }
+  return { kind: 'report-problem', label: 'Report a problem' }
 }
 
 /** Meals can be added until 48 hours before departure. */

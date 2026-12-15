@@ -195,3 +195,40 @@ describe('SearchFlightsDto', () => {
     expect(await validate(plainToInstance(SearchFlightsDto, request))).toHaveLength(0)
   })
 })
+
+describe('SearchService destinations', () => {
+  const route = (destination: string, city: string, origin = 'BKK') => ({
+    origin,
+    destination,
+    airport_route_originToairport: { city: 'Bangkok', timezone: 'Asia/Bangkok' },
+    airport_route_destinationToairport: { city, country: 'th' },
+  })
+  function withRoutes(routes: ReturnType<typeof route>[]) {
+    const context = fixture()
+    const findRoutes = jest.fn(() => Promise.resolve(routes))
+    Object.assign(context.db, { route: { findMany: findRoutes } })
+    return context
+  }
+
+  it('returns the cheapest fare per destination and leaves out those without one', async () => {
+    const { service } = withRoutes([route('CNX', 'Chiang Mai'), route('HKT', 'Phuket')])
+    expect((await service.destinations('BKK')).destinations).toEqual([
+      { code: 'HKT', city: 'Phuket', country: 'th', date: '2026-11-10', price: 148.5, currency: 'USD' },
+    ])
+  })
+
+  it('searches the 20 days after today in the departure airport time zone', async () => {
+    const { service, db } = withRoutes([route('HKT', 'Phuket')])
+    await service.destinations('BKK')
+    const [[query]] = db.flight.findMany.mock.calls as unknown as [[{ where: { OR: { service_date: Date }[] } }]]
+    expect(query.where.OR).toHaveLength(20)
+    expect(query.where.OR[0].service_date).toEqual(new Date('2026-11-10T00:00:00Z'))
+    expect(query.where.OR[19].service_date).toEqual(new Date('2026-11-29T00:00:00Z'))
+  })
+
+  it('lists each departure airport once and searches nothing for one without routes', async () => {
+    const { service, db } = withRoutes([route('CNX', 'Chiang Mai'), route('HKT', 'Phuket')])
+    expect(await service.destinations('NRT')).toEqual({ origins: [{ code: 'BKK', city: 'Bangkok' }], destinations: [] })
+    expect(db.flight.findMany).not.toHaveBeenCalled()
+  })
+})

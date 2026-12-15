@@ -45,6 +45,7 @@ import { LoyaltyJobsService, isJobName } from './loyalty-jobs.service'
 import { LoyaltyLoungeService } from './loyalty-lounge.service'
 import { LoyaltyRulesService } from './loyalty-rules.service'
 import { LoyaltyStaffService } from './loyalty-staff.service'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 const memberId = new ParseUUIDPipe({ exceptionFactory: memberNotFound })
 const flightId = new ParseUUIDPipe({
@@ -70,17 +71,20 @@ export class StaffLoyaltyController {
   ) {}
 
   @Get('members')
+  @RequireScreen('f11.member_lookup')
   search(@Query() query: MemberSearchDto): Promise<MemberListItemDto[]> {
     return this.staff.search(query.q)
   }
 
   @Get('members/:id')
+  @RequireScreen('f11.member_lookup')
   member(@Param('id', memberId) id: string): Promise<MemberDetailDto> {
     return this.staff.detail(id)
   }
 
   /** Add (positive) or remove (negative) miles. Logged in the feature 15 audit log; returns the updated member. */
   @Post('members/:id/adjustments')
+  @RequireScreen('f11.member_lookup')
   @HttpCode(201)
   adjust(
     @LoyaltyStaff() who: LoyaltyStaffPrincipal,
@@ -91,21 +95,25 @@ export class StaffLoyaltyController {
   }
 
   @Get('tier-rules')
+  @RequireScreen('f11.loyalty_rules')
   tierRules(): Promise<TierRule[]> {
     return this.rules.tierRules()
   }
 
   @Put('tier-rules/:code')
+  @RequireScreen('f11.loyalty_rules')
   updateTierRule(@LoyaltyStaff() who: LoyaltyStaffPrincipal, @Param('code') code: string, @Body() dto: TierRuleDto): Promise<TierRule> {
     return this.rules.updateTierRule(who, code, dto)
   }
 
   @Get('earn-rules')
+  @RequireScreen('f11.loyalty_rules')
   earnRules(): Promise<EarnRuleRow[]> {
     return this.rules.earnRules()
   }
 
   @Put('earn-rules/:fareClassId')
+  @RequireScreen('f11.loyalty_rules')
   setEarnRule(
     @LoyaltyStaff() who: LoyaltyStaffPrincipal,
     @Param('fareClassId', fareClassId) id: string,
@@ -115,11 +123,13 @@ export class StaffLoyaltyController {
   }
 
   @Get('settings')
+  @RequireScreen('f11.loyalty_rules')
   settings(): Promise<LoyaltySettingsDto> {
     return this.rules.settings()
   }
 
   @Put('settings/:key')
+  @RequireScreen('f11.loyalty_rules')
   updateSetting(
     @LoyaltyStaff() who: LoyaltyStaffPrincipal,
     @Param('key') key: string,
@@ -129,11 +139,13 @@ export class StaffLoyaltyController {
   }
 
   @Get('tier-benefits')
+  @RequireScreen('f11.loyalty_rules')
   tierBenefits(): Promise<TierInfoDto[]> {
     return this.rules.tiers()
   }
 
   @Put('tier-benefits/:code')
+  @RequireScreen('f11.loyalty_rules')
   updateTierBenefits(
     @LoyaltyStaff() who: LoyaltyStaffPrincipal,
     @Param('code') code: string,
@@ -146,12 +158,14 @@ export class StaffLoyaltyController {
 
   /** Award Release: flights in the window with their award seats per cabin. */
   @Get('awards')
+  @RequireScreen('f11.award_release')
   awardFlights(@Query() query: AwardFlightsQueryDto): Promise<AwardFlightPageDto> {
     return this.awards.listFlights(query.from ? new Date(query.from) : undefined, query.to ? new Date(query.to) : undefined, query.page)
   }
 
   /** Release award seats on a flight and cabin: writes the miles price and raises `award_limit` in one transaction. */
   @Post('awards')
+  @RequireScreen('f11.award_release')
   @HttpCode(201)
   releaseAward(@LoyaltyStaff() who: LoyaltyStaffPrincipal, @Body() dto: ReleaseAwardDto): Promise<AwardFlightDto> {
     return this.awards.release(who, dto.flightId, dto.cabin, dto.seats, dto.milesCost)
@@ -159,6 +173,7 @@ export class StaffLoyaltyController {
 
   /** Change the seats set aside (not below the award seats already taken) or the miles price. */
   @Put('awards/:flightId/:cabin')
+  @RequireScreen('f11.award_release')
   updateAward(
     @LoyaltyStaff() who: LoyaltyStaffPrincipal,
     @Param('flightId', flightId) id: string,
@@ -175,6 +190,7 @@ export class StaffLoyaltyController {
    * per flight) answers 200 with the reason, so the desk can show it; 404 only when nothing matches.
    */
   @Post('lounge-visits')
+  @RequireScreen('f11.lounge_desk')
   @HttpCode(200)
   admitToLounge(@LoyaltyStaff() who: LoyaltyStaffPrincipal, @Body() dto: LoungeVisitDto): Promise<LoungeResultDto> {
     return this.lounge.admit(who, dto.query, dto.guests)
@@ -182,6 +198,7 @@ export class StaffLoyaltyController {
 
   /** Lounge visits on the current simulated day, newest first. */
   @Get('lounge-visits')
+  @RequireScreen('f11.lounge_desk')
   loungeVisits(): Promise<LoungeVisitRow[]> {
     return this.lounge.visitsToday()
   }
@@ -191,6 +208,7 @@ export class StaffLoyaltyController {
    * `return-to-cash` or `upgrade`.
    */
   @Post('jobs/:name/run')
+  @RequireScreen('f11.loyalty_rules')
   @HttpCode(200)
   runJob(@Param('name') name: string): Promise<JobRunResultDto> {
     if (!isJobName(name)) throw new LoyaltyError(HttpStatus.NOT_FOUND, 'JOB_NOT_FOUND', `No loyalty job named "${name}".`)

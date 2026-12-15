@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { Alert, AlertDescription } from '@staff-web/components/ui/alert'
 import { Button } from '@staff-web/components/ui/button'
 import { Card } from '@staff-web/components/ui/card'
@@ -11,11 +11,22 @@ import { cn } from '@staff-web/lib/utils'
 import { errorMessage, useComplaintsApi } from './api'
 import { StatusBadge, TypeBadge } from './ComplaintBadges'
 import { PageFrame } from './components/PageFrame'
+import { Pager } from './components/Pager'
 import { StatCard } from './components/StatCard'
 import { formatDateTime } from './format'
-import { STATUS_LABEL, humanize, type CaseStatus, type Complaint, type ComplaintType } from './types'
+import {
+  STATUS_LABEL,
+  humanize,
+  type CaseStatus,
+  type Complaint,
+  type ComplaintPage,
+  type ComplaintType,
+  type StaffComplaintCounts,
+} from './types'
 
 const REFRESH_MS = 10_000
+const DUPLICATE = 'Duplicate case'
+const SEARCH_DEBOUNCE_MS = 300
 
 const TYPE_CHIPS = [
   { key: 'all', label: 'All' },
@@ -39,6 +50,9 @@ const ACTION_ERRORS: Record<string, string> = {
   COMPENSATION_NOT_PENDING: 'This compensation is no longer waiting for payment.',
   PAYMENT_RETRY_FAILED: 'The payments team could not take the compensation yet. Try again later.',
   PAYMENTS_UNAVAILABLE: 'Payments are not available right now. Try again later.',
+  DUPLICATE_TARGET_NOT_FOUND: 'The original case could not be found.',
+  DUPLICATE_OF_DUPLICATE: 'That case is itself a duplicate. Pick the original case.',
+  CASE_HAS_DUPLICATES: 'Other cases are duplicates of this one, so it cannot be marked as a duplicate.',
 }
 
 function actionErrorText(message: string): string {
@@ -121,8 +135,9 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 function ActionRow({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-4">
-      <div className="flex w-32 shrink-0 flex-col gap-0.5 sm:pt-2">
+    // The label sits above its controls until the panel (not the window) is wide enough for both side by side.
+    <div className="flex flex-col gap-2 @lg:flex-row @lg:items-start @lg:gap-4">
+      <div className="flex shrink-0 flex-col gap-0.5 @lg:w-32 @lg:pt-2">
         <span className="text-sm font-semibold text-muted-foreground">{label}</span>
         {hint && <span className="text-[11px] text-muted-foreground">{hint}</span>}
       </div>
@@ -133,17 +148,26 @@ function ActionRow({ label, hint, children }: { label: string; hint?: string; ch
 
 export function ComplaintsDashboard() {
   const api = useComplaintsApi()
-  const [complaints, setComplaints] = useState<Complaint[] | null>(null)
+  // The page of the queue the filters ask for, and the case opened from it (which may since have moved off the page).
+  const [list, setList] = useState<ComplaintPage | null>(null)
+  const [detail, setDetail] = useState<Complaint | null>(null)
+  const [page, setPage] = useState(1)
+  // Counted over every case by the backend, not only the page listed.
+  const [counts, setCounts] = useState<StaffComplaintCounts | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [staffMembers, setStaffMembers] = useState<{ id: string; name: string; roleCode: string }[] | null>(null)
   const [staffError, setStaffError] = useState<string | null>(null)
+  const [linkableStaff, setLinkableStaff] = useState<{ id: string; name: string; roleName: string }[]>([])
   const [currentStaff, setCurrentStaff] = useState<{ id: string; name: string; roleCode: string; isSupervisor: boolean } | null>(null)
   const [meError, setMeError] = useState<string | null>(null)
 
   // Figma Filters: TYPE (All | Employee | Flight | Food), STATUS (Open | Resolved | Closed | All), OWNER
   const [filterType, setFilterType] = useState<ComplaintType | 'all'>('all')
   const [filterStatusChip, setFilterStatusChip] = useState<'open' | 'resolved' | 'closed' | 'all'>('open')
-  const [filterOwner, setFilterOwner] = useState<string>('Anyone')
+  const [filterOwner, setFilterOwner] = useState<string>('') // a staff id, 'unassigned', or '' for anyone
+  // Filtered and searched in the backend, so every case can be found.
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
@@ -151,6 +175,11 @@ export function ComplaintsDashboard() {
   // Detail panel form state
   const [ownerDraft, setOwnerDraft] = useState<string>('')
   const [resolutionDraft, setResolutionDraft] = useState<string>('Not a duplicate')
+  const [originalDraft, setOriginalDraft] = useState<string>('')
+  // Cases offered as the original of a duplicate: the newest matching the search.
+  const [originalSearch, setOriginalSearch] = useState('')
+  const [originals, setOriginals] = useState<Complaint[]>([])
+  const [linkedDraft, setLinkedDraft] = useState<string>('')
   const [noteDraft, setNoteDraft] = useState<string>('')
   const [compTypeDraft, setCompTypeDraft] = useState<'voucher' | 'refund'>('voucher')
   const [compAmountDraft, setCompAmountDraft] = useState<string>('1,000')
@@ -164,12 +193,28 @@ export function ComplaintsDashboard() {
     if (actionError) actionErrorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [actionError])
 
-  const fetchList = useEffectEvent(() => api.list())
+  const fetchList = useEffectEvent(() =>
+    Promise.all([
+      api.list({
+        search: debouncedSearch.trim() || undefined,
+        type: filterType === 'all' ? undefined : filterType,
+        status: filterStatusChip,
+        owner: filterOwner || undefined,
+        page,
+      }),
+      api.getCounts(),
+      selectedId ? api.get(selectedId) : null,
+    ]),
+  )
   const loadStaffContext = useEffectEvent(() => {
     // A failure here is shown, not swallowed: without it the page would quietly treat the user as a non-supervisor.
     void api
       .getStaffMembers()
       .then(setStaffMembers)
+      .catch((e: unknown) => setStaffError(errorMessage(e)))
+    void api
+      .getLinkableStaff()
+      .then(setLinkableStaff)
       .catch((e: unknown) => setStaffError(errorMessage(e)))
     void api
       .getMe()
@@ -185,9 +230,13 @@ export function ComplaintsDashboard() {
     let cancelled = false
     const tick = () =>
       fetchList().then(
-        (rows) => {
+        ([nextList, nextCounts, nextDetail]) => {
           if (cancelled) return
-          setComplaints(rows)
+          setList(nextList)
+          // Follow the backend to the last page when this one has emptied.
+          setPage(nextList.page)
+          setDetail(nextDetail)
+          setCounts(nextCounts)
           setLoadError(null)
         },
         (e: unknown) => {
@@ -200,34 +249,42 @@ export function ComplaintsDashboard() {
       cancelled = true
       clearInterval(interval)
     }
-  }, [reloadToken])
+  }, [reloadToken, debouncedSearch, filterType, filterStatusChip, filterOwner, page, selectedId])
 
-  const all = complaints ?? []
-  const openCasesCount = all.filter((c) => c.status === 'with_supervisor' || c.status === 'assigned').length
-  const waitingOwnerCount = all.filter((c) => c.status === 'with_supervisor').length
-  const resolvedCount = all.filter((c) => c.status === 'resolved').length
-  const closedCount = all.filter((c) => c.status === 'closed').length
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search)
+      setPage(1)
+    }, SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  const rows = list?.rows ?? []
+  const waitingOwnerCount = counts?.withSupervisor ?? 0
+  const openCasesCount = waitingOwnerCount + (counts?.assigned ?? 0)
+  const resolvedCount = counts?.resolved ?? 0
+  const closedCount = counts?.closed ?? 0
   const resolvedOrClosedCount = resolvedCount + closedCount
 
-  const filtered = all.filter((c) => {
-    const matchType = filterType === 'all' || c.type === filterType
-    const matchStatus =
-      filterStatusChip === 'all'
-        ? true
-        : filterStatusChip === 'open'
-          ? c.status === 'with_supervisor' || c.status === 'assigned'
-          : c.status === filterStatusChip
-    const matchOwner = filterOwner === 'Anyone' ? true : filterOwner === 'Unassigned' ? !c.ownerName : c.ownerName === filterOwner
-    return matchType && matchStatus && matchOwner
-  })
+  /** Any filter change goes back to page 1, so the list never opens on an empty page. */
+  function filterBy<T>(set: (value: T) => void) {
+    return (value: T) => {
+      set(value)
+      setPage(1)
+    }
+  }
 
-  const selected = all.find((c) => c.id === selectedId) ?? null
+  // The row stands in until the full case arrives.
+  const selected = (detail?.id === selectedId ? detail : rows.find((c) => c.id === selectedId)) ?? null
 
   // Reset the edit drafts only when another case is selected, not on every poll that refreshes `selected`.
   const resetDrafts = useEffectEvent(() => {
     if (!selected) return
     setOwnerDraft(selected.ownerStaffId ?? '')
     setResolutionDraft('Not a duplicate')
+    setOriginalDraft('')
+    setOriginalSearch('')
+    setLinkedDraft(selected.linkedStaffId ?? '')
     setNoteDraft('')
     // A decided case shows its decision instead of the form, so the form always starts empty.
     setCompTypeDraft('voucher')
@@ -240,6 +297,28 @@ export function ComplaintsDashboard() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the edit drafts when another case is selected
     resetDrafts()
   }, [selected?.id])
+
+  const pickingOriginal = resolutionDraft === DUPLICATE && selected?.status === 'assigned'
+  const fetchOriginals = useEffectEvent(() => api.list({ search: originalSearch.trim() || undefined }))
+
+  useEffect(() => {
+    if (!pickingOriginal) return
+    let cancelled = false
+    const timer = setTimeout(() => {
+      fetchOriginals().then(
+        (found) => {
+          if (!cancelled) setOriginals(found.rows)
+        },
+        (e: unknown) => {
+          if (!cancelled) setActionError(errorMessage(e))
+        },
+      )
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [pickingOriginal, originalSearch])
 
   /** Runs one staff action, then reloads; a refused action shows its error instead of failing silently. */
   async function runAction(work: () => Promise<unknown>) {
@@ -260,9 +339,15 @@ export function ComplaintsDashboard() {
     await runAction(() => api.assignOwner(selected.id, ownerDraft))
   }
 
+  async function handleLinkStaff() {
+    if (!selected) return
+    await runAction(() => api.linkStaff(selected.id, linkedDraft || null))
+  }
+
   async function handleResolve() {
     if (!selected || !selected.ownerName) return
-    await runAction(() => api.setStatus(selected.id, 'resolved', resolutionDraft))
+    const originalId = resolutionDraft === DUPLICATE ? originalDraft : undefined
+    await runAction(() => api.setStatus(selected.id, 'resolved', resolutionDraft, originalId))
   }
 
   async function handleAddNote() {
@@ -302,7 +387,8 @@ export function ComplaintsDashboard() {
   const compBlocked = busy || !compReasonDraft.trim() || !supervisor
   // A resolved or closed case keeps its owner (the backend refuses INVALID_STATUS).
   const canReassign = Boolean(selected && (selected.status === 'with_supervisor' || selected.status === 'assigned'))
-  const loading = complaints === null && !loadError
+  const loading = list === null && !loadError
+  const needsOriginal = resolutionDraft === DUPLICATE && !originalDraft
 
   return (
     <PageFrame
@@ -346,26 +432,41 @@ export function ComplaintsDashboard() {
             </p>
           </div>
 
+          <div className="relative mx-4 mb-3" role="search">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              aria-label="Search cases by name, case number, email, flight, booking or words"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={selected ? 'Search cases…' : 'Search by name, case number, email, flight, booking or words in the complaint'}
+              className="h-10 pl-9"
+            />
+          </div>
+
           <div className={cn('flex flex-wrap gap-x-6 gap-y-2 px-4 pb-3', selected ? 'flex-col' : 'items-center')}>
             <FilterChips
               label="Type"
               chips={TYPE_CHIPS}
               value={filterType}
-              onChange={(next) => setFilterType(next as ComplaintType | 'all')}
+              onChange={(next) => filterBy(setFilterType)(next as ComplaintType | 'all')}
             />
-            <FilterChips label="Status" chips={STATUS_CHIPS} value={filterStatusChip} onChange={setFilterStatusChip} />
+            <FilterChips label="Status" chips={STATUS_CHIPS} value={filterStatusChip} onChange={filterBy(setFilterStatusChip)} />
             <div className={cn('flex items-center gap-2', selected && 'w-full')}>
               <span className="text-[11px] font-semibold text-muted-foreground uppercase">Owner</span>
               <NativeSelect
                 aria-label="Owner"
                 value={filterOwner}
-                onChange={(e) => setFilterOwner(e.target.value)}
+                onChange={(e) => filterBy(setFilterOwner)(e.target.value)}
                 className={selected ? 'flex-1' : 'w-56'}
               >
-                <option value="Anyone">Anyone</option>
-                <option value="Unassigned">Unassigned</option>
+                <option value="">Anyone</option>
+                <option value="unassigned">Unassigned</option>
                 {(staffMembers ?? []).map((s) => (
-                  <option key={s.id} value={s.name}>
+                  <option key={s.id} value={s.id}>
                     {s.name}
                   </option>
                 ))}
@@ -386,14 +487,14 @@ export function ComplaintsDashboard() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filtered.length === 0 ? (
+                {rows.length === 0 ? (
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={selected ? 3 : 6} className="py-8 text-center text-muted-foreground">
-                      {complaints === null && !loadError ? 'Loading complaints…' : 'No complaints match the current filters.'}
+                      {loading ? 'Loading complaints…' : 'No complaints match the current filters.'}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filtered.map((c) => {
+                  rows.map((c) => {
                     const isRecent = c.age?.includes('min')
                     return (
                       <TableRow
@@ -436,9 +537,10 @@ export function ComplaintsDashboard() {
             </Table>
           </div>
 
-          <div className="mt-2 border-t bg-page px-4 py-3 text-xs text-muted-foreground">
+          <div className="mt-2 border-t bg-page px-5 py-2.5 text-xs text-muted-foreground">
             {loading ? 'Loading…' : `${openCasesCount} open · ${resolvedCount} resolved · ${closedCount} closed`}
           </div>
+          {list && <Pager label="Complaint queue pages" page={page} pageSize={list.pageSize} total={list.total} onPage={setPage} />}
         </Card>
 
         {selected && (
@@ -473,13 +575,14 @@ export function ComplaintsDashboard() {
                   <Fact label="Issue">{selected.issue ? humanize(selected.issue) : '—'}</Fact>
                 </>
               )}
+              {selected.duplicateOfCaseNumber && <Fact label="Duplicate of">{selected.duplicateOfCaseNumber}</Fact>}
             </dl>
 
             <blockquote className="m-0 rounded-lg bg-page px-3 py-2.5 text-sm leading-relaxed text-foreground">
               “{selected.description}”
             </blockquote>
 
-            <div className="flex flex-col gap-4 rounded-lg border p-4">
+            <div className="@container flex flex-col gap-4 rounded-lg border p-4">
               {actionError && (
                 <div ref={actionErrorRef}>
                   <Alert variant="destructive">
@@ -495,7 +598,7 @@ export function ComplaintsDashboard() {
                     value={ownerDraft}
                     onChange={(e) => setOwnerDraft(e.target.value)}
                     disabled={!supervisor || !canReassign}
-                    className="h-9 min-w-56 flex-1"
+                    className="h-9 min-w-40 flex-1"
                   >
                     <option value="">Pick who handles this case</option>
                     {(staffMembers ?? []).map((s) => (
@@ -519,6 +622,37 @@ export function ComplaintsDashboard() {
                 {staffMembers?.length === 0 && <span className="text-xs text-muted-foreground">No staff members to assign yet.</span>}
               </ActionRow>
 
+              {selected.type === 'employee' && (
+                <ActionRow label="Staff record" hint="Who it is about">
+                  <div className="flex flex-wrap gap-2">
+                    <NativeSelect
+                      aria-label="Staff record"
+                      value={linkedDraft}
+                      onChange={(e) => setLinkedDraft(e.target.value)}
+                      disabled={!canWorkCase}
+                      className="h-9 min-w-40 flex-1"
+                    >
+                      <option value="">Not linked</option>
+                      {linkableStaff.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.roleName})
+                        </option>
+                      ))}
+                    </NativeSelect>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="shrink-0"
+                      disabled={busy || !canWorkCase || linkedDraft === (selected.linkedStaffId ?? '')}
+                      onClick={() => void handleLinkStaff()}
+                    >
+                      Save link
+                    </Button>
+                  </div>
+                  {selected.linkedStaffName && <span className="text-xs text-muted-foreground">Linked to {selected.linkedStaffName}.</span>}
+                </ActionRow>
+              )}
+
               <ActionRow label="Resolution">
                 <div className="flex flex-wrap gap-2">
                   <NativeSelect
@@ -526,18 +660,48 @@ export function ComplaintsDashboard() {
                     value={resolutionDraft}
                     disabled={!selected.ownerName}
                     onChange={(e) => setResolutionDraft(e.target.value)}
-                    className="h-9 min-w-48 flex-1"
+                    className="h-9 min-w-40 flex-1"
                   >
                     <option value="Not a duplicate">Not a duplicate</option>
-                    <option value="Duplicate case">Duplicate case</option>
+                    <option value={DUPLICATE}>{DUPLICATE}</option>
                     <option value="Customer withdrew">Customer withdrew</option>
                   </NativeSelect>
+                  {pickingOriginal && (
+                    <div className="flex w-full flex-col gap-1.5">
+                      <Input
+                        aria-label="Find the original case by name, number, email, flight or booking"
+                        value={originalSearch}
+                        onChange={(e) => {
+                          setOriginalSearch(e.target.value)
+                          setOriginalDraft('')
+                        }}
+                        placeholder="Name, case, flight, booking…"
+                        className="h-9"
+                      />
+                      <NativeSelect
+                        aria-label="Original case"
+                        value={originalDraft}
+                        onChange={(e) => setOriginalDraft(e.target.value)}
+                        className="h-9 w-full"
+                      >
+                        <option value="">Pick the case this one repeats</option>
+                        {/* A duplicate points at an original, so cases that are duplicates themselves are not offered. */}
+                        {originals
+                          .filter((c) => c.id !== selected.id && !c.duplicateOfCaseNumber)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.caseNumber} · {c.passengerName} · {c.summary ?? c.description}
+                            </option>
+                          ))}
+                      </NativeSelect>
+                    </div>
+                  )}
                   {canWorkCase && (
                     <Button
                       type="button"
                       variant="outline"
                       className="shrink-0"
-                      disabled={busy || selected.status !== 'assigned'}
+                      disabled={busy || selected.status !== 'assigned' || needsOriginal}
                       onClick={() => void handleResolve()}
                     >
                       Resolve
@@ -562,7 +726,7 @@ export function ComplaintsDashboard() {
                     value={noteDraft}
                     onChange={(e) => setNoteDraft(e.target.value)}
                     placeholder="Staff only. Never shown to the customer."
-                    className="h-9 min-w-48 flex-1"
+                    className="h-9 min-w-40 flex-1"
                   />
                   <Button
                     type="button"
@@ -614,10 +778,12 @@ export function ComplaintsDashboard() {
                         value={compTypeDraft}
                         disabled={!supervisor}
                         onChange={(e) => setCompTypeDraft(e.target.value === 'refund' ? 'refund' : 'voucher')}
-                        className="h-9 min-w-48 flex-1"
+                        className="h-9 min-w-40 flex-1"
                       >
                         <option value="voucher">Travel voucher</option>
-                        <option value="refund">Cash refund</option>
+                        <option value="refund" disabled={!selected.bookingRef}>
+                          Cash refund
+                        </option>
                       </NativeSelect>
                       <Input
                         aria-label="Compensation amount in THB"
@@ -635,6 +801,14 @@ export function ComplaintsDashboard() {
                       placeholder="Reason (required, the customer sees it)"
                       className="h-9"
                     />
+                    {supervisor && compTypeDraft === 'refund' && selected.bookedByOther && (
+                      <Alert variant="destructive">
+                        <AlertDescription className="block">
+                          Another account booked this flight. A cash refund goes to whoever paid, not to the complainant. A travel voucher
+                          goes to the complainant.
+                        </AlertDescription>
+                      </Alert>
+                    )}
                     <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
                       <Button
                         type="button"
@@ -646,9 +820,11 @@ export function ComplaintsDashboard() {
                         Send compensation
                       </Button>
                       <span className="text-xs text-muted-foreground">
-                        {supervisor
-                          ? 'Amount in THB. Paid by the payments team once sent.'
-                          : 'Only the supervisor can decide compensation.'}
+                        {!supervisor
+                          ? 'Only the supervisor can decide compensation.'
+                          : selected.bookingRef
+                            ? 'Amount in THB. Paid by the payments team once sent.'
+                            : 'Amount in THB. No booking on this case, so no cash refund.'}
                       </span>
                     </div>
                   </>

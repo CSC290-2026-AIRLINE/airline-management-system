@@ -285,18 +285,20 @@ describe('AdminConsoleService.registerScreenByAdmin (POST /admin/screens)', () =
 })
 
 describe('AdminConsoleService.listScreens', () => {
-  it('groups by feature_no and sorts groups by feature_no then screens by code', async () => {
+  it('groups by feature_no, orders the groups the way a person reads them, and sorts the screens by code', async () => {
     const { db, svc } = makeDb()
     db.screen.findMany.mockResolvedValue([
       { id: 'a', feature_no: '5', code: 'f5.refunds', name: 'Refunds', kind: 'assignable', is_active: true },
       { id: 'b', feature_no: '15', code: 'f15.role_access', name: 'Role access', kind: 'admin', is_active: true },
       { id: 'c', feature_no: '15', code: 'f15.audit_log', name: 'Audit log', kind: 'admin', is_active: true },
       { id: 'd', feature_no: '5', code: 'f5.payments', name: 'Payments', kind: 'assignable', is_active: true },
+      { id: 'e', feature_no: '10', code: 'f10.baggage', name: 'Baggage', kind: 'assignable', is_active: true },
     ])
     const groups = await svc.listScreens()
-    expect(groups.map((g) => g.feature_no)).toEqual(['15', '5'])
-    expect(groups[0].screens.map((s) => s.code)).toEqual(['f15.audit_log', 'f15.role_access'])
-    expect(groups[1].screens.map((s) => s.code)).toEqual(['f5.payments', 'f5.refunds'])
+    // The feature number is text in the database, so the order is worked out here: 5 before 10 before 15.
+    expect(groups.map((g) => g.feature_no)).toEqual(['5', '10', '15'])
+    expect(groups[0].screens.map((s) => s.code)).toEqual(['f5.payments', 'f5.refunds'])
+    expect(groups[2].screens.map((s) => s.code)).toEqual(['f15.audit_log', 'f15.role_access'])
   })
 
   it('returns an empty array when no screens match', async () => {

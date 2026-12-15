@@ -366,6 +366,37 @@ export class LoyaltyAwardService {
   // --- Feature 3b: redeem and reverse ------------------------------------------------------------------------
 
   /**
+   * The miles a miles booking will cost at today's `miles_cost`, without spending anything: one cabin price per seated
+   * passenger on each live award coupon. Null when a cabin has no release, so `redeem` gives its own refusal.
+   */
+  async milesCost(tx: Tx, bookingId: string): Promise<number | null> {
+    const coupons = await tx.booking_coupon.findMany({
+      where: { booking_id: bookingId, status: { in: ['held', 'confirmed'] }, booking_segment: { fare_class_id: null } },
+      select: { flight_id: true, booking_segment: { select: { cabin: true } }, booking_passenger: { select: { lap_of_id: true } } },
+    })
+    const seated = new Map<string, number>()
+    for (const c of coupons) {
+      if (c.booking_passenger.lap_of_id !== null) continue
+      const key = `${c.flight_id}|${c.booking_segment.cabin}`
+      seated.set(key, (seated.get(key) ?? 0) + 1)
+    }
+    if (seated.size === 0) return 0
+    const keys = [...seated.keys()].map((key) => key.split('|'))
+    const releases = await tx.loyalty_award_release.findMany({
+      where: { OR: keys.map(([flightId, cabin]) => ({ flight_id: flightId, cabin })) },
+      select: { flight_id: true, cabin: true, miles_cost: true },
+    })
+    const costByKey = new Map(releases.map((r) => [`${r.flight_id}|${r.cabin}`, r.miles_cost]))
+    let total = 0
+    for (const [key, count] of seated) {
+      const cost = costByKey.get(key)
+      if (cost === undefined) return null
+      total += count * cost
+    }
+    return total
+  }
+
+  /**
    * Writes one `redeem` row per award coupon of a miles booking, inside feature 3b's hold transaction `tx`, for that
    * cabin's `miles_cost`. A lap infant takes no seat and has no row. Refuses with 409 (and writes nothing) when a
    * flight is past the cutoff or not for sale, a cabin has no release or too few award seats,
@@ -478,6 +509,20 @@ export class LoyaltyAwardService {
       redeemed: rows,
       alreadyRedeemed: redeemed.size,
     }
+  }
+
+  /** The miles spent on these coupons and not yet given back (feature 3b's cancellation preview). Read-only. */
+  async spentMiles(couponIds: readonly string[]): Promise<number> {
+    const redeems = await this.db.loyalty_transaction.findMany({
+      where: { type: 'redeem', booking_coupon_id: { in: [...couponIds] } },
+      select: { id: true, miles: true },
+    })
+    const reversals = await this.db.loyalty_transaction.findMany({
+      where: { type: 'redeem_reversal', reversed_transaction_id: { in: redeems.map((r) => r.id) } },
+      select: { reversed_transaction_id: true },
+    })
+    const reversed = new Set(reversals.map((r) => r.reversed_transaction_id))
+    return redeems.filter((r) => !reversed.has(r.id)).reduce((sum, r) => sum - r.miles, 0)
   }
 
   /**

@@ -5,7 +5,13 @@ import { canUseSecurityScreens } from '@backend/modules/screening/security-role'
 import { F7ExceptionFilter } from './f7-exception.filter'
 import { StaffProfilesGuard } from './staff-profiles.guard'
 
-/** F7 navigation capabilities; authentication remains the global JWT guard's responsibility. */
+/**
+ * F7 navigation capabilities; authentication remains the global JWT guard's responsibility.
+ *
+ * The route carries no screen: it is a capability check, not a page — several staff pages ask it on every load, so
+ * naming a screen here would refuse staff who are simply not doing screening work (and would write an `access_denied`
+ * audit row for a page they were never trying to open). `StaffProfilesGuard.requireStaff` still rejects customers.
+ */
 @UseFilters(F7ExceptionFilter)
 @Controller('staff/access')
 export class StaffAccessController {

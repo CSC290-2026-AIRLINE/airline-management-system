@@ -1,5 +1,5 @@
 import type { Certification, CertificationErrors, CertificationInput, CrewFormErrors, CrewMember, CrewProfileInput } from './types'
-import { SIMULATION_TODAY } from './format'
+import { SIMULATION_TODAY } from './format.ts'
 
 /** Seed values for the create modal. `role` and `base` have to be real options. */
 export const EMPTY_CREW_FORM: CrewProfileInput = {
@@ -25,7 +25,7 @@ export const EMPTY_CERTIFICATION_FORM: CertificationInput = {
   expiresOn: '',
 }
 
-/** Seeds the edit modal from a stored profile, including the optional fields. */
+/** Seeds the edit modal from a stored profile. An older profile may have no email or phone yet; the form then asks for them. */
 export function toCrewForm(crew: CrewMember): CrewProfileInput {
   return {
     firstName: crew.firstName,
@@ -44,6 +44,8 @@ export function toCrewForm(crew: CrewMember): CrewProfileInput {
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+/** The same rule the backend applies: 6 to 20 characters with at least 6 digits; digits with an optional leading +, spaces, dashes or brackets. */
+const PHONE_PATTERN = /^(?=(?:\D*\d){6})\+?[0-9(][0-9 ()-]{5,19}$/
 
 /**
  * Client-side checks for the crew form.
@@ -72,7 +74,14 @@ export function validateCrewForm(
   else if (form.licenceExpiresOn < SIMULATION_TODAY) errors.licenceExpiresOn = 'Already expired.'
 
   if (form.dateOfBirth && form.dateOfBirth >= SIMULATION_TODAY) errors.dateOfBirth = 'Must be in the past.'
-  if (form.email && !EMAIL_PATTERN.test(form.email)) errors.email = 'Enter a valid email address.'
+  // Required: roster emails (Feature 13) are sent here. An older profile without one has to get one on its next edit.
+  const email = form.email?.trim() ?? ''
+  if (!email) errors.email = 'Required.'
+  else if (!EMAIL_PATTERN.test(email)) errors.email = 'Enter a valid email address.'
+  // Required too, so Ops can call the crew member directly.
+  const phone = form.phone?.trim() ?? ''
+  if (!phone) errors.phone = 'Required.'
+  else if (!PHONE_PATTERN.test(phone)) errors.phone = 'Enter a phone number.'
 
   // A new pilot without a type rating could not be rostered, so creating one asks for it.
   if (options.requireTypeRating && isPilotRole(form.role)) {

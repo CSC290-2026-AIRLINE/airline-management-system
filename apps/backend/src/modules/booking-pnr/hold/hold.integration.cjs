@@ -125,7 +125,7 @@ async function main() {
       ],
     }),
   }
-  const holds = new HoldService(db, inventory, pricing, seats, { createForHold: async () => {} }, clock, layouts)
+  const holds = new HoldService(db, inventory, pricing, seats, { createForHold: async () => {} }, clock, layouts, {})
   // Confirm and release run for real against PostgreSQL; only the ports outside this database are doubles.
   const refunds = []
   const confirms = new ConfirmService(

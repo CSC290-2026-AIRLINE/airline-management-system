@@ -5,8 +5,10 @@ import { SummaryQueryDto } from './dto/summary-query.dto'
 import { FinanceSummaryService } from './finance-summary.service'
 import { ParseMonthPipe } from './month.pipe'
 import { pricingValidationPipe } from '../../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/finance')
+@RequireScreen('f04.monthly_report')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class FinanceSummaryController {

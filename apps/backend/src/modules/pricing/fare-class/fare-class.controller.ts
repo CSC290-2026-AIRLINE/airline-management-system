@@ -7,14 +7,17 @@ import { UpdateFareClassDto } from './dto/update-fare-class.dto'
 import { UpdateFareRuleDto } from './dto/update-fare-rule.dto'
 import { FareClassService } from './fare-class.service'
 import { pricingValidationPipe } from '../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/fare-classes')
+@RequireScreen('f04.fare_setup')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class FareClassController {
   constructor(private readonly fareClassService: FareClassService) {}
 
   @Get()
+  @RequireScreen('f04.fare_setup', 'f04.taxes_promos')
   findAll(@Query('include_inactive') includeInactive?: string) {
     return this.fareClassService.findAll(includeInactive === 'true')
   }

@@ -10,6 +10,10 @@ export const AIRPORTS: Airport[] = [
   { code: 'BKK', city: 'Bangkok', name: 'Suvarnabhumi' },
   { code: 'CNX', city: 'Chiang Mai', name: 'Chiang Mai' },
   { code: 'HKT', city: 'Phuket', name: 'Phuket' },
+  { code: 'HKG', city: 'Hong Kong', name: 'Hong Kong Intl' },
+  { code: 'ICN', city: 'Seoul', name: 'Incheon' },
+  { code: 'NRT', city: 'Tokyo', name: 'Narita' },
+  { code: 'SIN', city: 'Singapore', name: 'Changi' },
 ]
 
 export function airportLabel(code: string): string {

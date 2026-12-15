@@ -22,7 +22,11 @@ describe('Combined F7 module route registration', () => {
   beforeAll(async () => {
     const module = await Test.createTestingModule({ imports: [PassengerProfilesModule] })
       .overrideProvider(DbService)
-      .useValue({ staff: { findFirst: jest.fn().mockResolvedValue({ id: actor.id }) } })
+      .useValue({
+        staff: { findFirst: jest.fn().mockResolvedValue({ id: actor.id, role_id: 'role-1', role: { code: 'cs-agent', is_admin: false } }) },
+        screen: { findUnique: jest.fn().mockResolvedValue({ id: 'screen-1', kind: 'assignable', is_active: true }) },
+        role_screen: { findUnique: jest.fn().mockResolvedValue({ screen_id: 'screen-1' }) },
+      })
       .overrideProvider(ProfileIdentityService)
       .useValue(identity)
       .compile()

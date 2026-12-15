@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 import { AdminConsoleModule } from '@backend/modules/admin-console/admin-console.module'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { BookingPnrModule } from '@backend/modules/booking-pnr/booking-pnr.module'
 import { CargoModule } from '@backend/modules/cargo/cargo.module'
 import { CheckinBoardingModule } from '@backend/modules/checkin-boarding/checkin-boarding.module'
@@ -11,7 +12,6 @@ import { CheckinSellerService } from './checkin-seller.service'
 import { OnboardSellerService } from './onboard-seller.service'
 import { PaymentEventsModule } from '@backend/modules/onboard-products/payment-events/payment-events.module'
 import { CheckoutController, StaffCheckoutController } from './checkout.controller'
-import { ScreenAccessGuard } from '@backend/modules/payments-checkout/guards/screen-access.guard'
 
 /**
  * Feature 5a's side of a flight booking's checkout. It is its own module so the dependency runs one way: it imports
@@ -23,6 +23,7 @@ import { ScreenAccessGuard } from '@backend/modules/payments-checkout/guards/scr
 @Module({
   imports: [
     AdminConsoleModule,
+    AuditModule,
     BookingPnrModule,
     CargoModule,
     CheckinBoardingModule.register('db'),
@@ -32,6 +33,6 @@ import { ScreenAccessGuard } from '@backend/modules/payments-checkout/guards/scr
     PaymentEventsModule,
   ],
   controllers: [CheckoutController, StaffCheckoutController],
-  providers: [BookingCheckoutService, CargoSellerService, CheckinSellerService, OnboardSellerService, ScreenAccessGuard],
+  providers: [BookingCheckoutService, CargoSellerService, CheckinSellerService, OnboardSellerService],
 })
 export class PaymentsBookingModule {}

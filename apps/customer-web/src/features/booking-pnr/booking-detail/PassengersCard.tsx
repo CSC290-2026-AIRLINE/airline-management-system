@@ -2,8 +2,7 @@ import type { BookingDetail, BookingServiceRequest } from '../api/types'
 import { StatusChip } from '../components/StatusChip'
 import { Avatar, AvatarFallback } from '@customer-web/components/ui/avatar'
 import { Card, CardContent, CardHeader, CardTitle } from '@customer-web/components/ui/card'
-import { FeatureAction } from './FeatureAction'
-import { ASSISTANCE_DISABLED, initialOf, passengerRole, serviceRequestChip } from './booking-detail-model'
+import { initialOf, passengerRole, serviceRequestChip } from './booking-detail-model'
 
 /**
  * The passengers of a booking with their roles, and the assistance requests they made (D8).
@@ -57,11 +56,6 @@ export function PassengersCard({ booking }: { booking: BookingDetail }) {
             )
           })}
         </ul>
-
-        {/* Assistance can only be asked for while the booking is held or confirmed. */}
-        {(booking.status === 'held' || booking.status === 'confirmed') && (
-          <FeatureAction label="Request assistance" reason={ASSISTANCE_DISABLED} variant="link" />
-        )}
       </CardContent>
     </Card>
   )

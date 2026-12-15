@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common'
 import type { DbService } from '@backend/db/db.service'
 import { BuildPairingService } from './build-pairing.service'
 import type { AuditService } from '@backend/modules/admin-console/audit/audit.service'
+import type { CrewNotifier } from '@backend/modules/crew-rostering/crew-notify/crew-notifier'
 
 // The service only needs these two for types and the unique-violation check; the real modules are ESM.
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -392,7 +393,10 @@ describe('BuildPairingService.flightImpact', () => {
 
 describe('BuildPairingService.releaseCancelledFlights', () => {
   /** A pairing in a published run, with the flights it holds; the ones with `status: 'cancelled'` came off in Feature 2. */
-  function setupCancel(flights: ReturnType<typeof flight>[]) {
+  function setupCancel(
+    flights: ReturnType<typeof flight>[],
+    options: { runStatus?: string; notifier?: ReturnType<typeof fakeNotifier> } = {},
+  ) {
     const row = {
       id: 'pairing-1',
       code: 'P-1',
@@ -401,7 +405,7 @@ describe('BuildPairingService.releaseCancelledFlights', () => {
       roster_run_pairing: { roster_run: { id: 'run-1', status: 'published' } },
     }
     const tx = {
-      $queryRaw: jest.fn().mockResolvedValue([{ id: 'run-1' }]),
+      $queryRaw: jest.fn().mockResolvedValue([{ status: options.runStatus ?? 'published' }]),
       roster_run_pairing: { findUnique: jest.fn().mockResolvedValue({ roster_run_id: 'run-1' }), deleteMany: jest.fn() },
       rule_break: { deleteMany: jest.fn() },
       pairing_leg_assignment: { deleteMany: jest.fn() },
@@ -425,8 +429,77 @@ describe('BuildPairingService.releaseCancelledFlights', () => {
       $transaction: jest.fn((run: (client: typeof tx) => Promise<unknown>) => run(tx)),
     }
     const audit = fakeAudit()
-    return { audit, tx, db, service: new BuildPairingService(db as unknown as DbService, audit as unknown as AuditService) }
+    const service = new BuildPairingService(
+      db as unknown as DbService,
+      audit as unknown as AuditService,
+      options.notifier as unknown as CrewNotifier,
+    )
+    return { audit, tx, db, service }
   }
+
+  /** Stands in for the crew emails: `collect` answers one notice named after its type, and `send` is only recorded. */
+  function fakeNotifier() {
+    return {
+      collect: jest.fn((_client: unknown, type: string) => Promise.resolve([{ type, sourceEventId: `${type}:row` }])),
+      send: jest.fn(),
+    }
+  }
+
+  it('emails the crew of a published roster that the pairing is cancelled, reading their rows before they are deleted', async () => {
+    const notifier = fakeNotifier()
+    const { service, tx } = setupCancel([flight('1', 'BKK', 'CNX', 1, 2), flight('2', 'CNX', 'BKK', 4, 5, { status: 'cancelled' })], {
+      notifier,
+    })
+
+    await service.releaseCancelledFlights({ flightId: '2' })
+
+    expect(notifier.collect).toHaveBeenCalledWith(tx, 'crew_pairing_cancelled', { pairing_id: 'pairing-1' })
+    expect(notifier.collect.mock.invocationCallOrder[0]).toBeLessThan(tx.pairing_leg_assignment.deleteMany.mock.invocationCallOrder[0])
+    expect(notifier.send).toHaveBeenCalledWith([{ type: 'crew_pairing_cancelled', sourceEventId: 'crew_pairing_cancelled:row' }])
+  })
+
+  it('emails only the crew of the cancelled legs when the pairing keeps the rest', async () => {
+    const notifier = fakeNotifier()
+    const { service, tx } = setupCancel(
+      [
+        flight('1', 'BKK', 'NRT', 1, 6),
+        flight('2', 'NRT', 'BKK', 7, 12),
+        flight('3', 'BKK', 'CNX', 30, 31, { status: 'cancelled' }),
+        flight('4', 'CNX', 'BKK', 33, 34, { status: 'cancelled' }),
+      ],
+      { notifier },
+    )
+
+    await service.releaseCancelledFlights({ rosterRunId: 'run-1' })
+
+    expect(notifier.collect).toHaveBeenCalledWith(tx, 'crew_duty_removed', { pairing_leg_id: { in: ['leg-3', 'leg-4'] } })
+    expect(notifier.collect.mock.invocationCallOrder[0]).toBeLessThan(tx.pairing_leg_assignment.deleteMany.mock.invocationCallOrder[0])
+  })
+
+  it('emails nobody when the roster is still a draft', async () => {
+    const notifier = fakeNotifier()
+    const { service, tx } = setupCancel([flight('1', 'BKK', 'CNX', 1, 2), flight('2', 'CNX', 'BKK', 4, 5, { status: 'cancelled' })], {
+      runStatus: 'draft',
+      notifier,
+    })
+
+    await service.releaseCancelledFlights({ flightId: '2' })
+
+    expect(tx.pairing.delete).toHaveBeenCalled()
+    expect(notifier.collect).not.toHaveBeenCalled()
+    expect(notifier.send).toHaveBeenCalledWith([])
+  })
+
+  it('emails nobody when the change rolls back', async () => {
+    const notifier = fakeNotifier()
+    const { service, tx } = setupCancel([flight('1', 'BKK', 'CNX', 1, 2), flight('2', 'CNX', 'BKK', 4, 5, { status: 'cancelled' })], {
+      notifier,
+    })
+    tx.pairing.delete.mockRejectedValue(new Error('lost the connection'))
+
+    await expect(service.releaseCancelledFlights({ flightId: '2' })).rejects.toThrow('lost the connection')
+    expect(notifier.send).not.toHaveBeenCalled()
+  })
 
   it('takes the pairing out of its run when the way home is cancelled, so its other flight goes back to Build pairings', async () => {
     const { service, tx, audit } = setupCancel([flight('1', 'BKK', 'CNX', 1, 2), flight('2', 'CNX', 'BKK', 4, 5, { status: 'cancelled' })])

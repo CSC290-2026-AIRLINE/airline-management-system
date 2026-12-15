@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { Prisma } from '@backend/db/generated/prisma/client'
 import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
@@ -17,6 +17,7 @@ import {
   type SeatRole,
 } from '@backend/modules/crew-rostering/assign-crew/assign-crew.service'
 import { abroadLanguages, isRestBetween, isoDate, shortName } from '@backend/modules/crew-rostering/crew-format'
+import { CrewNotifier, type CrewNotice } from '@backend/modules/crew-rostering/crew-notify/crew-notifier'
 import { RosteringErrorCode, rosteringError } from '@backend/modules/crew-rostering/rostering-error'
 import { lockDraftRun } from '@backend/modules/crew-rostering/run-lock'
 
@@ -396,6 +397,8 @@ export class FixPublishService {
     private readonly clock: SimulationClock,
     /** Feature 15's audit reader, for the cancellations Build pairings logged against this run. */
     private readonly adminConsole: AdminConsoleService,
+    /** Emails crew about a published roster and its later changes (Feature 13); absent in unit tests. */
+    @Optional() private readonly crewNotifier?: CrewNotifier,
   ) {}
 
   /** One Feature 8 audit row, written with the caller's transaction client so it commits or rolls back with the change. */
@@ -516,10 +519,13 @@ export class FixPublishService {
       names: outgoing,
       role,
       actedOn,
+      notices,
     } = await this.db
       .$transaction(async (tx) => {
         // Run first, then crew: publish takes the run lock alone, so the two can never wait on each other in a circle.
-        await tx.$queryRaw`SELECT id FROM roster_run WHERE id = ${brk.roster_run_id}::uuid FOR UPDATE`
+        const [run] = await tx.$queryRaw<
+          { status: string }[]
+        >`SELECT status FROM roster_run WHERE id = ${brk.roster_run_id}::uuid FOR UPDATE`
         await tx.$queryRaw`SELECT id FROM crew WHERE id = ${replacementId}::uuid FOR UPDATE`
 
         // Everything read before the lock may be stale: another operator can have fixed this break, or filled the seat,
@@ -541,6 +547,12 @@ export class FixPublishService {
 
         const scopeIds = freshPlan.scope.map((item) => item.id)
         const leaving = this.leavingRows(freshPlan, fresh)
+        // Crew of a published roster were told their duties, so they hear about the change; a draft's crew hear at publish.
+        const notifier = run?.status === 'published' ? this.crewNotifier : undefined
+        const notices: CrewNotice[] =
+          notifier && leaving.length > 0
+            ? await notifier.collect(tx, 'crew_duty_removed', { id: { in: leaving.map((row) => row.id) } })
+            : []
         if (leaving.length > 0) {
           await tx.pairing_leg_assignment.updateMany({
             where: { id: { in: leaving.map((row) => row.id) } },
@@ -557,6 +569,8 @@ export class FixPublishService {
             assigned_at: this.clock.now(),
           })),
         })
+        if (notifier)
+          notices.push(...(await notifier.collect(tx, 'crew_duty_added', { crew_id: chosen.id, pairing_leg_id: { in: scopeIds } })))
 
         const left = [...new Set(leaving.map((row) => fresh.crewById.get(row.crewId)).filter((member): member is CrewDbRow => !!member))]
         const names = left.map((member) => shortName(member))
@@ -569,7 +583,7 @@ export class FixPublishService {
           before: { rule: current.rule, detail: current.detail, crew: left.map((member) => member.id) },
           after: { resolution: 'swap', short: CLOSED_VERB[role], crew: chosen.id, role, legs: scopeIds },
         })
-        return { names, role, actedOn: current }
+        return { names, role, actedOn: current, notices }
       })
       .catch((error: unknown) => {
         // A seat with a unique index (one captain, one first officer) filled by a write this lock did not cover.
@@ -577,6 +591,7 @@ export class FixPublishService {
         throw error
       })
 
+    this.crewNotifier?.send(notices)
     const state = await this.check(brk.roster_run_id)
     // A grouped empty seat is closed only once every leg of it is: until then the item stays open for the next pick.
     const closed = (await this.openBreakFor(this.db, actedOn)) === null
@@ -709,8 +724,11 @@ export class FixPublishService {
     if (row.pairing_leg.flight.dep_at.getTime() <= this.clock.now().getTime())
       throw new ConflictException(`${flightNumber} has already departed, so a sick call can no longer be raised on it`)
     const actor = await this.audit.resolveActor(actorUserId)
-    await this.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM roster_run WHERE id = ${rosterRunId}::uuid FOR UPDATE`
+    const notices = await this.db.$transaction(async (tx) => {
+      const [run] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM roster_run WHERE id = ${rosterRunId}::uuid FOR UPDATE`
+      // Read before the row is taken off, while it is still live. Only a published roster's crew were told about the leg.
+      const notices =
+        run?.status === 'published' && this.crewNotifier ? await this.crewNotifier.collect(tx, 'crew_duty_removed', { id: row.id }) : []
       await tx.pairing_leg_assignment.update({ where: { id: row.id }, data: { unassigned_at: this.clock.now(), reason: input.reason } })
       await this.writeAudit(tx, actor, {
         action: 'update',
@@ -721,7 +739,9 @@ export class FixPublishService {
         before: { crew_id: input.memberId, role: row.role },
         after: { unassigned: true },
       })
+      return notices
     })
+    this.crewNotifier?.send(notices)
 
     const state = await this.check(rosterRunId)
     return {
@@ -744,7 +764,7 @@ export class FixPublishService {
     if (run.status === 'published') throw new ConflictException('This roster is already published')
 
     const actor = await this.audit.resolveActor(actorUserId)
-    await this.db.$transaction(
+    const notices = await this.db.$transaction(
       async (tx) => {
         // The run row is locked before anything is read, so a swap or sick call cannot slip in between the check and
         // the flip, and a second publish waits here and then finds the run already published.
@@ -802,9 +822,14 @@ export class FixPublishService {
           before: { status: 'draft' },
           after: { status: 'published', published_at: now.toISOString(), ...(left.length > 0 ? { movedToNextRun: left.length } : {}) },
         })
+        // Everyone on the batch, read after the pairings nobody crewed moved out: what was published is what they are told.
+        return this.crewNotifier
+          ? this.crewNotifier.collect(tx, 'roster_published', { roster_run_pairing: { roster_run_id: rosterRunId } })
+          : []
       },
       { timeout: 30_000 },
     )
+    this.crewNotifier?.send(notices)
 
     return this.buildState(rosterRunId)
   }

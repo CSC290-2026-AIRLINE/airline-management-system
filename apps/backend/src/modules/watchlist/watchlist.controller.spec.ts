@@ -7,6 +7,8 @@ import request from 'supertest'
 import { DbModule } from '@backend/db/db.module'
 import { DbService } from '@backend/db/db.service'
 import { JwtAuthGuard } from '@backend/auth/guards/jwt-auth.guard'
+import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
+import { screenAccessAudit } from '@backend/modules/admin-console/testing/screen-access-providers'
 import { WatchlistModule } from './watchlist.module'
 import { WatchlistClock } from './watchlist.clock'
 import type { Prisma, watchlist_entry } from '@backend/db/generated/prisma/client'
@@ -44,8 +46,16 @@ describe('Watchlist HTTP contract', () => {
   const tx = {
     watchlist_entry: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
     audit_log: { create: jest.fn() },
+    // Feature 3's upcoming coupons for re-screening: none booked in these tests.
+    $queryRaw: jest.fn(),
   }
-  const db = { staff: { findFirst: jest.fn() }, $transaction: jest.fn() }
+  const db = {
+    staff: { findFirst: jest.fn() },
+    // Feature 15's screen guard reads the screen and the role's grant for it.
+    screen: { findUnique: jest.fn().mockResolvedValue({ id: 'screen-1', kind: 'assignable', is_active: true }) },
+    role_screen: { findUnique: jest.fn().mockResolvedValue({ screen_id: 'screen-1' }) },
+    $transaction: jest.fn(),
+  }
   const payload = {
     firstName: '  Somsak  ',
     lastName: 'Jaidee',
@@ -67,6 +77,8 @@ describe('Watchlist HTTP contract', () => {
     const module = await Test.createTestingModule({ imports: [DbModule, WatchlistModule] })
       .overrideProvider(DbService)
       .useValue(db)
+      .overrideProvider(AuditService)
+      .useValue(screenAccessAudit('security'))
       .overrideProvider(WatchlistClock)
       .useValue({ now: () => now })
       .compile()
@@ -91,6 +103,7 @@ describe('Watchlist HTTP contract', () => {
     tx.watchlist_entry.create.mockImplementation(({ data }: { data: Partial<watchlist_entry> }) => Promise.resolve({ ...row, ...data }))
     tx.watchlist_entry.update.mockImplementation(({ data }: { data: Partial<watchlist_entry> }) => Promise.resolve({ ...row, ...data }))
     tx.audit_log.create.mockResolvedValue({ id: 'audit' })
+    tx.$queryRaw.mockResolvedValue([])
   })
   afterAll(async () => {
     await app?.close()
@@ -159,7 +172,7 @@ describe('Watchlist HTTP contract', () => {
       lastName: 'JAIDEE',
       nationality: 'th',
       passportNumber: 'AB1239037',
-      screeningStatus: 'not_connected',
+      screeningStatus: 'completed',
     })
     expect(tx.watchlist_entry.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ created_by_staff_id: staffId, listed_at: now }),

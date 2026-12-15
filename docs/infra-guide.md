@@ -457,17 +457,23 @@ group feature branch
         v
       dev branch
         |
- release PR (dev -> main)
+ GitHub Actions runs CI again, then builds + pushes images to ghcr.io
         |
-   Infra Leads merge
-        |
-        v
- build + push images to Docker Hub (manual, Infra Leads)
-        |
- pull images + deploy Compose stack on the VM
+ VM pulls, migrates and restarts (cron, every 5 minutes)
 ```
 
-CI (`.github/workflows/ci.yml`) runs on every pull request targeting `dev` or `main`. Its jobs:
+Publishing is `.github/workflows/deploy.yml`. The VM has a private address, so it pulls with `scripts/deploy.sh`; nothing connects in to it.
+
+One-time setup:
+
+- GitHub repository variables: `VITE_API_URL`, `VITE_CLERK_PUBLISHABLE_KEY_CUSTOMER`, `VITE_CLERK_PUBLISHABLE_KEY_STAFF`. The workflow signs in to ghcr.io with its own `GITHUB_TOKEN`.
+- After the first publish, set the three `airline-*` packages to public in the organization's Packages tab, so the VM can pull them without signing in.
+- On the VM: copy `scripts/deploy.sh` to the home directory, then add to `crontab -e`:
+  `*/5 * * * * flock -n /tmp/deploy.lock $HOME/deploy.sh >> $HOME/deploy.log 2>&1`
+
+The script replaces the VM's `docker-compose.yml` with `docker-compose.prod.yml` from `dev`, so do not edit that file on the VM; change settings in the VM's `.env`. To roll back, set `IMAGE_TAG` in `.env` to an earlier commit SHA. This does not undo database migrations.
+
+CI (`.github/workflows/ci.yml`) runs on every pull request targeting `dev` or `main`, and again after each merge into `dev`, before anything is published. Its jobs:
 
 | Job | What it checks |
 | --- | --- |
@@ -486,16 +492,11 @@ Dependabot alerts are enabled in the repository settings; Dependabot does not op
 
 ### Important current deployment gaps
 
-These are **not yet fully automated** in the repository:
+These are **not automated**:
 
-1. Production images are not built or pushed by CI. CI only checks that each Dockerfile builds; an Infra Lead builds the three images and pushes them to the Docker Hub namespace in `DOCKERHUB_USER`, tagged with `IMAGE_TAG` (default `latest`).
-2. The frontend production images need their `VITE_*` values at build time (`--build-arg VITE_CLERK_PUBLISHABLE_KEY=... --build-arg VITE_API_URL=...`), so each environment needs its own frontend images.
-3. Database migrations are not automatically executed by the backend container startup command. Run `prisma migrate deploy` against the production database before starting a backend version that needs new migrations.
-4. The backend reads the allowed frontend origins from `CUSTOMER_WEB_ORIGIN` and `STAFF_WEB_ORIGIN` (for CORS, cookie names, and choosing the Clerk app). The VM's `.env` must set both to the deployed frontend URLs. If either is missing, the backend still starts, but every sign-in and refresh from that app is rejected.
-5. SeaweedFS is provisioned but the backend has no S3 client/integration code yet. In production the buckets are not created automatically; create them once by running `s3.bucket.create -name airline-public` and `s3.bucket.create -name airline-private` inside `weed shell` in the `seaweedfs` container. The VM's `.env` must set `S3_ACCESS_KEY` and `S3_SECRET_KEY`; `docker compose -f docker-compose.prod.yml` refuses to start without them.
-6. The production Compose file binds PostgreSQL and SeaweedFS to the VM's loopback address only. Docker-published ports bypass `ufw`, so do not publish them on all interfaces unless that exposure is intentional.
-
-Do not tell feature groups that deployment is fully automated until these pieces are resolved.
+1. The backend reads the allowed frontend origins from `CUSTOMER_WEB_ORIGIN` and `STAFF_WEB_ORIGIN` (for CORS, cookie names, and choosing the Clerk app). The VM's `.env` must set both to the deployed frontend URLs. If either is missing, the backend still starts, but every sign-in and refresh from that app is rejected.
+2. SeaweedFS is provisioned but the backend has no S3 client/integration code yet. In production the buckets are not created automatically; create them once by running `s3.bucket.create -name airline-public` and `s3.bucket.create -name airline-private` inside `weed shell` in the `seaweedfs` container. The VM's `.env` must set `S3_ACCESS_KEY` and `S3_SECRET_KEY`; `docker compose -f docker-compose.prod.yml` refuses to start without them.
+3. The production Compose file binds PostgreSQL and SeaweedFS to the VM's loopback address only. Docker-published ports bypass `ufw`, so do not publish them on all interfaces unless that exposure is intentional.
 
 ---
 

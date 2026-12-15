@@ -170,10 +170,12 @@ export const BAGGAGE_DESK_SCREEN = 'f10.baggage'
 
 /** The Feature 10 (lost and found baggage) staff pages. */
 export const BAGGAGE_ITEMS = [
-  { to: '/baggage/lost-bag-cases', code: BAGGAGE_DESK_SCREEN, label: 'Lost bag cases', icon: Luggage },
-  { to: '/baggage/found-bags', code: BAGGAGE_DESK_SCREEN, label: 'Found bags', icon: PackageSearch },
-  { to: '/baggage/match-review', code: BAGGAGE_DESK_SCREEN, label: 'Match review', icon: GitCompareArrows },
-  { to: '/baggage/deliveries', code: BAGGAGE_DESK_SCREEN, label: 'Deliveries', icon: Truck },
+  // The page opens with the baggage desk screen. The settings card inside it checks the settings screen itself, so a
+  // role that only holds the settings screen does not get a page whose desk calls would all be refused.
+  { to: '/baggage/lost-bag-cases', screens: [BAGGAGE_DESK_SCREEN], label: 'Lost bag cases', icon: Luggage },
+  { to: '/baggage/found-bags', screens: [BAGGAGE_DESK_SCREEN], label: 'Found bags', icon: PackageSearch },
+  { to: '/baggage/match-review', screens: [BAGGAGE_DESK_SCREEN], label: 'Match review', icon: GitCompareArrows },
+  { to: '/baggage/deliveries', screens: [BAGGAGE_DESK_SCREEN], label: 'Deliveries', icon: Truck },
 ] as const
 
 /** The Feature 11 (loyalty programme) staff pages. */

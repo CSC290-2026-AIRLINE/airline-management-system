@@ -14,6 +14,7 @@ import type { Prisma } from '@backend/db/generated/prisma/client'
 import { SimulationClock } from '../admin-console/simulation-clock'
 import { FlightEventBus, type FlightStatusEvent } from '../flight-scheduling/operations/flight-event-bus'
 import { BOOKING_EVENT_BUS, type BookingEvent, type BookingEventBus } from '../booking-pnr/contracts'
+import { departureTime } from './display-time'
 import {
   SECURITY_AUTHORITY_EMAIL,
   type EventRecipient,
@@ -27,20 +28,6 @@ export function renderTemplate(template: string | null, data: Record<string, any
     const val = data[key]
     return val !== undefined && val !== null ? String(val) : ''
   })
-}
-
-/** Formats ISO string into HH:mm or return as is. */
-function formatTime(isoStr: string | null | undefined): string {
-  if (!isoStr) return ''
-  try {
-    const d = new Date(isoStr)
-    if (isNaN(d.getTime())) return isoStr
-    const hh = String(d.getUTCHours()).padStart(2, '0')
-    const mm = String(d.getUTCMinutes()).padStart(2, '0')
-    return `${hh}:${mm}`
-  } catch {
-    return isoStr
-  }
 }
 
 /** Feature 3's booking events and the notification type each one sends. */
@@ -201,6 +188,17 @@ export class NotificationService implements OnModuleInit, OnApplicationBootstrap
     return recipients
   }
 
+  /** The new departure in the time of the airport the flight leaves from, which is what its passengers go by. */
+  private async newDepartureText(flightId: string, iso: string): Promise<string> {
+    const d = new Date(iso)
+    if (isNaN(d.getTime())) return iso
+    const flight = await this.db.flight.findUnique({
+      where: { id: flightId },
+      select: { route: { select: { airport_route_originToairport: { select: { timezone: true } } } } },
+    })
+    return departureTime(d, flight?.route.airport_route_originToairport.timezone)
+  }
+
   private async handleFlightStatusEvent(event: FlightStatusEvent) {
     const typeMapping: Record<string, string> = {
       'flight.delayed': 'flight_delayed',
@@ -218,7 +216,11 @@ export class NotificationService implements OnModuleInit, OnApplicationBootstrap
     const payload: Record<string, any> = {
       flight_number: event.flight_number,
       service_date: event.service_date,
-      new_departure: event.new_dep_at ? formatTime(event.new_dep_at) : event.delay_minutes ? `+${event.delay_minutes} min` : '',
+      new_departure: event.new_dep_at
+        ? await this.newDepartureText(event.flight_id, event.new_dep_at)
+        : event.delay_minutes
+          ? `+${event.delay_minutes} min`
+          : '',
       diverted_to: event.new_destination ?? '',
       flight_id: event.flight_id,
     }

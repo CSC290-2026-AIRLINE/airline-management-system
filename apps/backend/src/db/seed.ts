@@ -4,6 +4,7 @@ import { faker } from '@faker-js/faker'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { SELF_REGISTER_SCREENS } from '@backend/modules/admin-console/self-register'
 import { F10_SCREENS } from '@backend/modules/baggage/baggage.screens'
+import { F14_SCREENS } from '@backend/modules/bi-dashboards/bi-staff.guard'
 import { F06_SCREENS } from '@backend/modules/checkin-boarding/checkin-boarding.screens'
 import { F08_SCREENS } from '@backend/modules/crew-rostering/crew-rostering.screens'
 import { seedCrewRosteringDemo } from '@backend/modules/crew-rostering/seed/crew-rostering-demo.seed'
@@ -698,6 +699,7 @@ async function seedAdminConsole(
     ...F10_SCREENS,
     ...F11_SCREENS,
     ...F13_SCREENS,
+    ...F14_SCREENS,
   ]
   const screenByCode = new Map<string, { id: string; kind: string }>()
   for (const s of allScreens) {
@@ -744,6 +746,7 @@ async function seedAdminConsole(
         'f12.catering_orders',
         'f12.stock',
         'f12.flight_report',
+        'f14.operations',
       ],
     },
     { role: 'baggage', screens: ['f10.baggage'] },
@@ -762,6 +765,7 @@ async function seedAdminConsole(
         'f5.compensation_vouchers',
         'f5.pay_runs',
         'f5.my_pay',
+        'f14.finance',
       ],
     },
   ]
@@ -777,6 +781,23 @@ async function seedAdminConsole(
         create: { role_id: roleId, screen_id: screen.id, screen_kind: 'assignable' },
       })
     }
+  }
+
+  /**
+   * The seed is the truth for the roles it manages: a grant the list no longer names is removed, so re-seeding takes the
+   * database back to the state above. Without this a screen that was dropped from a role's list stayed granted forever —
+   * the `upsert` above only ever adds — and the database drifted away from the seed.
+   */
+  for (const g of grants) {
+    const roleId = roleByCode.get(g.role)
+    if (!roleId) continue
+    const wanted = g.screens
+      .map((code) => screenByCode.get(code))
+      .filter((screen): screen is { id: string; kind: string } => !!screen && screen.kind === 'assignable')
+      .map((screen) => screen.id)
+    await prisma.role_screen.deleteMany({
+      where: wanted.length > 0 ? { role_id: roleId, screen_id: { notIn: wanted } } : { role_id: roleId },
+    })
   }
 
   const admin = staffByRole.get('admin')!
@@ -2087,6 +2108,111 @@ async function seedOperationalFlights(
 }
 
 // ── F4: Pricing Catalog, Base Fares, Pricing Rules, Quotes & Finance ─────────────────────────────────────────
+
+// F2: aircraft requests, one or more per status, so the staff "Aircraft requests" screen has something to answer. Reruns put the
+// rows back to these states with dates counted from today.
+async function seedAircraftRequests(
+  routeMap: Map<string, { id: string; distance_km: number; block_time_min: number }>,
+  aircraftByTail: Map<string, string>,
+  opsStaffId: string,
+) {
+  // HS-XT2 (ATR) has few flights and BKK-CNX is in its range, so an offer of it can be accepted.
+  const newFlight = (flightNumber: string, dayOffset: number, routeKey = 'BKK-CNX') => {
+    const route = routeMap.get(routeKey)!
+    const depAt = utcDateTime(dayOffset, 7)
+    return {
+      purpose: 'new_flight',
+      flight_id: null,
+      flight_aircraft_id: null,
+      route_id: route.id,
+      flight_number: flightNumber,
+      service_date: utcDate(dayOffset),
+      dep_at: depAt,
+      arr_at: addMinutes(depAt, route.block_time_min),
+    }
+  }
+  const savedFlight = async (flightNumber: string, dayOffset: number) => {
+    const flight = await prisma.flight.findFirstOrThrow({
+      where: { flight_number: flightNumber, status: 'scheduled', service_date: { gte: utcDate(dayOffset) } },
+      orderBy: { service_date: 'asc' },
+    })
+    const { id, route_id, flight_number, service_date, dep_at, arr_at, aircraft_id } = flight
+    return { id, aircraft_id, fields: { route_id, flight_number, service_date, dep_at, arr_at } }
+  }
+  const replacement = async (flightNumber: string, dayOffset: number) => {
+    const flight = await savedFlight(flightNumber, dayOffset)
+    return { purpose: 'replacement', flight_id: flight.id, flight_aircraft_id: flight.aircraft_id, ...flight.fields }
+  }
+
+  const answered = { responded_by: opsStaffId, responded_at: utcDateTime(-1, 4) }
+  const closed = { closed_by: opsStaffId, closed_at: utcDateTime(-1, 5) }
+  const consumed = await savedFlight('XX401', 12)
+  const requests = [
+    { ...newFlight('XX901', 6), status: 'pending', reason: ['No aircraft of this type is free at BKK'], note: 'Extra holiday service' },
+    { ...newFlight('XX902', 8), status: 'pending', reason: ['Turnaround at BKK is 25 min, short by 25 min (needs 50)'] },
+    { ...(await replacement('XX103', 7)), status: 'pending', reason: ['Cabin fault reported on the assigned aircraft'] },
+    {
+      ...newFlight('XX903', 3),
+      status: 'offered',
+      reason: ['Previous flight ends at CNX, not BKK'],
+      offered_aircraft_id: aircraftByTail.get('HS-XT2'),
+      response_note: 'ATR is parked and free that day',
+      ...answered,
+    },
+    {
+      ...(await replacement('XX101', 9)),
+      status: 'offered',
+      reason: ['Assigned aircraft is due for an inspection'],
+      offered_aircraft_id: aircraftByTail.get('HS-XT2'),
+      ...answered,
+    },
+    {
+      ...newFlight('XX904', 10),
+      status: 'accepted',
+      reason: ['No aircraft of this type is free at BKK'],
+      offered_aircraft_id: aircraftByTail.get('HS-XT2'),
+      ...answered,
+    },
+    {
+      ...newFlight('XX905', 14, 'BKK-HKT'),
+      status: 'rejected',
+      reason: ['No aircraft of this type is free at BKK'],
+      response_note: 'The fleet is fully booked that afternoon',
+      ...answered,
+      ...closed,
+    },
+    { ...newFlight('XX906', 16, 'BKK-SIN'), status: 'cancelled', reason: ['Demand forecast was revised down'], ...closed },
+    { ...newFlight('XX907', -3), status: 'expired', reason: ['No aircraft of this type is free at BKK'] },
+    {
+      purpose: 'new_flight',
+      flight_id: null,
+      flight_aircraft_id: null,
+      ...consumed.fields,
+      status: 'consumed',
+      reason: ['No aircraft of this type is free at BKK'],
+      offered_aircraft_id: consumed.aircraft_id,
+      resulting_flight_id: consumed.id,
+      ...answered,
+      ...closed,
+    },
+  ]
+
+  const empty = {
+    note: null,
+    offered_aircraft_id: null,
+    response_note: null,
+    responded_by: null,
+    responded_at: null,
+    resulting_flight_id: null,
+    closed_by: null,
+    closed_at: null,
+  }
+  for (const [i, request] of requests.entries()) {
+    const id = sid('f02-aircraft-request', i + 1)
+    const data = { ...empty, ...request, requested_by: opsStaffId, requested_at: utcDateTime(-2, i) }
+    await prisma.aircraft_request.upsert({ where: { id }, update: data, create: { id, ...data } })
+  }
+}
 
 async function seedPricingSettings() {
   for (const setting of PRICING_SETTINGS) {
@@ -9202,9 +9328,10 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
     },
   })
   for (const tl of [
-    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P002, batch_id: IDS.batch.B002, qty: 20 },
-    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P011, batch_id: IDS.batch.B008, qty: 60 },
-    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P001, batch_id: IDS.batch.B001, qty: 40 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P002, batch_id: IDS.batch.B002, qty: 20, retained: 0 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P011, batch_id: IDS.batch.B008, qty: 60, retained: 55 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P001, batch_id: IDS.batch.B001, qty: 40, retained: 0 },
+    { stock_transfer_id: IDS.stockTransfer.ST401, product_id: IDS.product.P012, batch_id: IDS.batch.B005, qty: 2, retained: 0 },
   ]) {
     const existingLine = await prisma.stock_transfer_line.findFirst({
       where: { stock_transfer_id: tl.stock_transfer_id, product_id: tl.product_id, stock_batch_id: tl.batch_id },
@@ -9224,8 +9351,8 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
     }
     await prisma.aircraft_stock.upsert({
       where: { aircraft_id_stock_batch_id: { aircraft_id: IDS.aircraft.FYB, stock_batch_id: tl.batch_id } },
-      update: { quantity: tl.qty },
-      create: { aircraft_id: IDS.aircraft.FYB, product_id: tl.product_id, stock_batch_id: tl.batch_id, quantity: tl.qty },
+      update: { quantity: tl.retained },
+      create: { aircraft_id: IDS.aircraft.FYB, product_id: tl.product_id, stock_batch_id: tl.batch_id, quantity: tl.retained },
     })
   }
 
@@ -9306,8 +9433,13 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
     }
     await prisma.aircraft_stock.upsert({
       where: { aircraft_id_stock_batch_id: { aircraft_id: IDS.aircraft.FYB, stock_batch_id: tl.batch_id } },
-      update: { quantity: tl.qty },
-      create: { aircraft_id: IDS.aircraft.FYB, product_id: tl.product_id, stock_batch_id: tl.batch_id, quantity: tl.qty },
+      update: { quantity: tl.qty + (tl.product_id === IDS.product.P011 ? 55 : 0) },
+      create: {
+        aircraft_id: IDS.aircraft.FYB,
+        product_id: tl.product_id,
+        stock_batch_id: tl.batch_id,
+        quantity: tl.qty + (tl.product_id === IDS.product.P011 ? 55 : 0),
+      },
     })
   }
 
@@ -9326,7 +9458,8 @@ async function seedF12(prisma: PrismaClient): Promise<void> {
   for (const rl of [
     { product_id: IDS.product.P001, initial: 40, served: 35, sold: 0, wasted: 2, damaged: 0 },
     { product_id: IDS.product.P002, initial: 20, served: 16, sold: 0, wasted: 1, damaged: 0 },
-    { product_id: IDS.product.P011, initial: 60, served: 0, sold: 0, wasted: 0, damaged: 0 },
+    { product_id: IDS.product.P011, initial: 60, served: 0, sold: 5, wasted: 0, damaged: 0 },
+    { product_id: IDS.product.P012, initial: 2, served: 0, sold: 2, wasted: 0, damaged: 0 },
   ]) {
     const remaining = rl.initial - rl.served - rl.sold - rl.wasted - rl.damaged
     const existingLine = await prisma.flight_report_line.findFirst({
@@ -9433,6 +9566,7 @@ async function main() {
   const flights = await seedOperationalFlights(routeMap, aircraftByTail, patternByNumber, opsStaffId)
   const generatedFlights = await seedGeneratedFlights(routeMap, aircraftByTail, patternByNumber)
   console.log(`Generated ${generatedFlights} upcoming pattern flights`)
+  await seedAircraftRequests(routeMap, aircraftByTail, opsStaffId)
 
   // F4: Pricing Settings, Catalog, Currency Rates, Base Fares, Pricing Rules, Quotes & Finance
   await seedPricingSettings()

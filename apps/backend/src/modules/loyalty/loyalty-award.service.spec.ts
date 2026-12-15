@@ -257,6 +257,21 @@ describe('LoyaltyAwardService', () => {
     })
   })
 
+  describe('milesCost', () => {
+    it('prices each seated passenger at the cabin miles cost without writing anything; the lap infant is free', async () => {
+      const { svc, db, tx } = makeSvc()
+      db.loyalty_award_release.findMany.mockResolvedValueOnce([{ flight_id: FLIGHT_ID, cabin: 'economy', miles_cost: 8000 }])
+      await expect(svc.milesCost(tx, 'booking-1')).resolves.toBe(16000)
+      expect(db.loyalty_award_release.findMany).toHaveBeenCalledTimes(1)
+      expect(db.loyalty_transaction.createMany).not.toHaveBeenCalled()
+    })
+
+    it('answers null when a cabin has no award release, so redeem gives the refusal', async () => {
+      const { svc, tx } = makeSvc()
+      await expect(svc.milesCost(tx, 'booking-1')).resolves.toBeNull()
+    })
+  })
+
   describe('redeem', () => {
     it('writes one redeem row per seated award coupon; the lap infant costs nothing', async () => {
       const { svc, db, tx } = makeSvc()

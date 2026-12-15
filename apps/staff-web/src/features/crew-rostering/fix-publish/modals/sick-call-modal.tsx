@@ -3,7 +3,7 @@
  *
  * The first of two steps, and it only asks a question: which of the people on this leg
  * is the one who cannot make it. Confirming the removal is a separate modal on purpose
- * — taking somebody off a published roster notifies every other crew member on the leg,
+ * — taking somebody off a published roster emails them (Feature 13) and leaves the seat open,
  * and that should not be one tap away from reading the list.
  */
 import { BaseModalOverlay, Button } from '../../shared/ui'

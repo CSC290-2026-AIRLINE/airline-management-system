@@ -7,8 +7,10 @@ import { ListExpensesDto } from './dto/list-expenses.dto'
 import { UpdateExpenseDto } from './dto/update-expense.dto'
 import { ExpenseService } from './expense.service'
 import { pricingValidationPipe } from '../../pricing.pipes'
+import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
 
 @Controller('staff/expenses')
+@RequireScreen('f04.expenses_payments')
 @UseGuards(PricingStaffGuard)
 @UsePipes(pricingValidationPipe)
 export class ExpenseController {

@@ -5,13 +5,14 @@
 // loaded; once loaded the catering order can only be closed.
 
 import { Module } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { CateringOrdersController } from './catering-orders.controller'
 import { CateringOrdersService } from './catering-orders.service'
 import { StockTransfersModule } from '../stock-transfers/stock-transfers.module'
 import { CabinSettingsModule } from '../cabin-settings/cabin-settings.module'
 
 @Module({
-  imports: [StockTransfersModule, CabinSettingsModule],
+  imports: [AuditModule, StockTransfersModule, CabinSettingsModule],
   controllers: [CateringOrdersController],
   providers: [CateringOrdersService],
   exports: [CateringOrdersService],

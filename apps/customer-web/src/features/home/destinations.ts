@@ -3,20 +3,18 @@ import hanoi from './assets/hanoi.jpg'
 import phuket from './assets/phuket.jpg'
 import tokyo from './assets/tokyo.jpg'
 
-export interface Destination {
-  /** IATA code of the arrival airport. A card is only shown when the search API has a fare to it. */
-  code: string
-  city: string
-  country: string
-  image: string
+/** Card photos by IATA code. A destination without its own photo gets drawn artwork (`DestinationArt`). */
+const IMAGES: Record<string, string> = { CNX: chiangMai, HAN: hanoi, HKT: phuket, NRT: tokyo }
+
+export function destinationImage(code: string): string | undefined {
+  return IMAGES[code]
 }
 
-export const DESTINATIONS: Destination[] = [
-  { code: 'CNX', city: 'Chiang Mai', country: 'Thailand', image: chiangMai },
-  { code: 'HKT', city: 'Phuket', country: 'Thailand', image: phuket },
-  { code: 'HAN', city: 'Hanoi', country: 'Vietnam', image: hanoi },
-  { code: 'NRT', city: 'Tokyo', country: 'Japan', image: tokyo },
-]
+const regionNames = new Intl.DisplayNames(['en'], { type: 'region' })
+
+export function countryName(code: string): string {
+  return regionNames.of(code.toUpperCase()) ?? code
+}
 
 export function formatMoney(value: number, currency: string): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'code', maximumFractionDigits: 0 }).format(value)

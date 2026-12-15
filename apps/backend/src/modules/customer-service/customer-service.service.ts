@@ -10,14 +10,28 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
+import type { Prisma } from '@backend/db/generated/prisma/client'
 import { SimulationClock } from '../admin-console/simulation-clock'
 import { AuditService } from '../admin-console/audit/audit.service'
 import { FLIGHT_ISSUES, FOOD_ISSUES, type CaseStatus } from './customer-service.constants'
-import { CASE_DETAIL_INCLUDE, CASE_INCLUDE, toComplaintDetail, toComplaintView, type ComplaintView } from './complaint.view'
+import {
+  CASE_BOOKING_SELECT,
+  CASE_DETAIL_INCLUDE,
+  CASE_INCLUDE,
+  caseBookingReference,
+  toComplaintDetail,
+  toComplaintView,
+  type ComplaintView,
+} from './complaint.view'
 import type { CompensationOutcome, CompensationPayer, CompensationPayout } from './compensation-payer'
 import type { CreateComplaintDto } from './dto/create-complaint.dto'
-import type { DecideCompensationDto, UpdateNotificationTemplateDto } from './dto/staff-actions.dto'
-import { clockTime, dayMonth } from './display-time'
+import type {
+  DecideCompensationDto,
+  DeliveryLogQueryDto,
+  StaffComplaintListQueryDto,
+  UpdateNotificationTemplateDto,
+} from './dto/staff-actions.dto'
+import { clockTime, dayMonth, displayYear } from './display-time'
 import { placeholdersFor, unknownPlaceholders } from './notification-placeholders'
 import type { InboundEventInput } from './notification-events'
 import { NotificationService } from './notification.service'
@@ -34,8 +48,19 @@ const TRANSITIONS: Record<CaseStatus, CaseStatus[]> = {
   closed: [],
 }
 
-const STAFF_LIST_LIMIT = 500
-const DELIVERY_LOG_LIMIT = 200
+/** A search is split into words; more than this adds nothing but query work. */
+const SEARCH_WORD_LIMIT = 6
+const BOOKING_REFERENCE_LENGTH = 6
+const QUEUE_PAGE_SIZE = 20
+const DELIVERY_LOG_PAGE_SIZE = 25
+
+/** The statuses each status filter covers, in the order the queue lists them. */
+const QUEUE_GROUPS: Record<'open' | 'resolved' | 'closed' | 'all', CaseStatus[][]> = {
+  open: [['with_supervisor'], ['assigned']],
+  resolved: [['resolved']],
+  closed: [['closed']],
+  all: [['with_supervisor'], ['assigned'], ['resolved', 'closed']],
+}
 const WEEKS_IN_CHART = 8
 const DAY_MS = 24 * 60 * 60 * 1000
 const WEEK_MS = 7 * DAY_MS
@@ -97,18 +122,62 @@ function templateText(
   return { subject, body }
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The delivery log's filters as a query, so older messages can be found past the row cap. */
+function deliveryLogWhere(filters: DeliveryLogQueryDto): Prisma.notificationWhereInput {
+  const where: Prisma.notificationWhereInput = {}
+  if (filters.status) where.status = filters.status
+  if (filters.channel) where.channel = filters.channel
+  if (filters.type) where.type_code = filters.type
+  const q = filters.search?.trim()
+  if (q) {
+    const contains = { contains: q, mode: 'insensitive' as const }
+    where.OR = [
+      { recipient: contains },
+      { subject: contains },
+      { body: contains },
+      { type_code: contains },
+      { notification_type: { name: contains } },
+      { complaint_case: { is: { case_number: contains } } },
+      ...(UUID_PATTERN.test(q) ? [{ inbound_event_id: q }] : []),
+    ]
+  }
+  return where
+}
+
 /** "12 Oct", in UTC. */
 function dayMonthLabel(d: Date): string {
   return `${d.getUTCDate()} ${MONTHS_SHORT[d.getUTCMonth()]}`
 }
 
-/** Midnight UTC on the Monday of d's week. */
-function startOfUtcWeek(d: Date): Date {
-  const daysSinceMonday = (d.getUTCDay() + 6) % 7
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - daysSinceMonday * DAY_MS)
+/** Bangkok is UTC+7 all year (no daylight saving). */
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000
+
+/** `2026-11`: d's month in Bangkok. */
+function bangkokMonth(d: Date): string {
+  return new Date(d.getTime() + BANGKOK_OFFSET_MS).toISOString().slice(0, 7)
+}
+
+/** The last instant of a `2026-11` month in Bangkok. */
+function endOfBangkokMonth(month: string): Date {
+  const [year, monthNumber] = month.split('-').map(Number)
+  return new Date(Date.UTC(year, monthNumber, 1) - BANGKOK_OFFSET_MS - 1) // monthNumber is 1-based, so this is the next month
+}
+
+/** 00:00 Bangkok time on the Monday of d's week in Bangkok, like every other F13 label. */
+function startOfBangkokWeek(d: Date): Date {
+  const local = new Date(d.getTime() + BANGKOK_OFFSET_MS) // its UTC fields read as Bangkok wall-clock time
+  const daysSinceMonday = (local.getUTCDay() + 6) % 7
+  const localMidnight = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate())
+  return new Date(localMidnight - daysSinceMonday * DAY_MS - BANGKOK_OFFSET_MS)
 }
 
 export interface StaffChartsResponse {
+  /** The month the numbers cover (`2026-11`), or null for all time. */
+  month: string | null
+  /** The months with complaints, newest first, for the month picker. */
+  months: string[]
   totalComplaints: number
   openNow: number
   withSupervisorCount: number
@@ -138,6 +207,21 @@ export interface StaffChartsResponse {
   }[]
 }
 
+export interface StaffComplaintPage {
+  rows: ComplaintView[]
+  /** Cases matching the filters, over every page. */
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface StaffComplaintCounts {
+  withSupervisor: number
+  assigned: number
+  resolved: number
+  closed: number
+}
+
 export interface DeliveryLogRowView {
   id: string
   eventId: string
@@ -149,7 +233,7 @@ export interface DeliveryLogRowView {
   feature: string
   recipient: string
   channel: 'Email' | 'SMS' | 'Push'
-  status: 'Sent' | 'Sent on retry' | 'Failed · retrying' | 'Queued'
+  status: 'Sent' | 'Sent on retry' | 'Failed' | 'Queued'
   linkedTo: string
   linkedIsCase: boolean
   tries: number
@@ -164,6 +248,12 @@ export interface StaffDeliveryLogResponse {
     messagesSent: number
     failedRetrying: number
   }
+  /** Every notification type, for the event filter. */
+  eventTypes: { code: string; name: string }[]
+  /** Messages matching the filters, over every page. */
+  total: number
+  page: number
+  pageSize: number
   rows: DeliveryLogRowView[]
 }
 
@@ -184,8 +274,40 @@ export interface StaffTemplateItemView {
   pushBody?: string
 }
 
-/** Notification types the customer cannot see or switch off: they go to the security authority, not the customer. */
-const HIDDEN_PREFERENCE_TYPES = ['security_alert', 'security_alert_withdrawn'] as const
+/**
+ * Notification types the customer cannot see or switch off: they go to the security authority (Feature 7) or to crew
+ * (Feature 8), not the customer.
+ */
+const HIDDEN_PREFERENCE_TYPES = [
+  'security_alert',
+  'security_alert_withdrawn',
+  'roster_published',
+  'crew_duty_added',
+  'crew_duty_removed',
+  'crew_pairing_cancelled',
+] as const
+
+/**
+ * A new or reopened case waits for the supervisor, and the history says so. One millisecond after the step that caused it,
+ * because the history is ordered by time.
+ */
+async function routeToSupervisor(tx: Prisma.TransactionClient, caseId: string, now: Date): Promise<void> {
+  await tx.case_event.create({
+    data: {
+      case_id: caseId,
+      event_type: 'routed_to_supervisor',
+      actor_type: 'system',
+      to_value: 'with_supervisor',
+      occurred_at: new Date(now.getTime() + 1),
+    },
+  })
+}
+
+/** A food complaint's product, by the composite key Feature 12's `product` is referenced with. */
+interface MealOnFlight {
+  product_id: string
+  product_category: string
+}
 
 /** The status as the customer reads it in an update message, for example `with_supervisor` -> `With supervisor`. */
 function statusLabel(status: string): string {
@@ -233,14 +355,15 @@ export class CustomerServiceService {
     const customer = await this.customerFor(userId)
 
     let flightId: string | null = null
+    let meal: MealOnFlight | null = null
     if (dto.type !== 'employee') {
       const issues: readonly string[] = dto.type === 'flight' ? FLIGHT_ISSUES : FOOD_ISSUES
       if (!dto.issue || !issues.includes(dto.issue)) {
         throw new BadRequestException(`issue must be one of: ${issues.join(', ')}`)
       }
 
-      const [flight] = await this.db.$queryRaw<{ id: string; dep_at: Date }[]>`
-        SELECT id, dep_at FROM flight
+      const [flight] = await this.db.$queryRaw<{ id: string; dep_at: Date; route_id: string }[]>`
+        SELECT id, dep_at, route_id FROM flight
         WHERE replace(upper(flight_number), ' ', '') = ${dto.flight_number} AND service_date = ${dto.service_date}::date
         LIMIT 1`
       if (!flight) throw new NotFoundException(`No flight ${dto.flight_number} on ${dto.service_date}`)
@@ -260,9 +383,10 @@ export class CustomerServiceService {
             OR: [{ customer_id: customer.id }, { booking_passenger: { some: { passenger_id: customer.passenger_id } } }],
           },
         },
-        select: { id: true },
+        select: { id: true, cabin: true },
       })
       if (!seg) throw new BadRequestException('FLIGHT_NOT_ON_BOOKING')
+      if (dto.type === 'food') meal = await this.mealFor(customer.passenger_id, flight, seg.cabin)
     }
 
     const now = this.clock.now()
@@ -270,7 +394,7 @@ export class CustomerServiceService {
     const contactPhone = customer.phone?.trim() || null
     const { caseNumber, caseId, eventId, passengerName, contactEmail } = await this.db.$transaction(async (tx) => {
       const [{ n }] = await tx.$queryRaw<{ n: bigint }[]>`SELECT nextval('complaint_case_seq') AS n`
-      const case_number = `CS-${now.getUTCFullYear()}-${String(n).padStart(6, '0')}`
+      const case_number = `CS-${displayYear(now)}-${String(n).padStart(6, '0')}`
       const p = await tx.passenger.findUnique({
         where: { id: customer.passenger_id },
         select: { first_name: true, last_name: true },
@@ -296,11 +420,14 @@ export class CustomerServiceService {
       } else if (dto.type === 'flight') {
         await tx.flight_complaint.create({ data: { case_id: row.id, flight_id: flightId!, issue: dto.issue!, details: dto.description } })
       } else {
-        await tx.food_complaint.create({ data: { case_id: row.id, flight_id: flightId!, issue: dto.issue!, details: dto.description } })
+        await tx.food_complaint.create({
+          data: { case_id: row.id, flight_id: flightId!, issue: dto.issue!, details: dto.description, ...meal },
+        })
       }
       const event = await tx.case_event.create({
         data: { case_id: row.id, event_type: 'created', actor_type: 'complainant', occurred_at: now },
       })
+      await routeToSupervisor(tx, row.id, now)
       return { caseNumber: case_number, caseId: row.id, eventId: event?.id, passengerName: passenger_name, contactEmail: email }
     })
 
@@ -373,7 +500,7 @@ export class CustomerServiceService {
     try {
       saved = await this.db.$transaction(async (tx) => {
         const [{ n }] = await tx.$queryRaw<{ n: bigint }[]>`SELECT nextval('complaint_case_seq') AS n`
-        const case_number = `CS-${now.getUTCFullYear()}-${String(n).padStart(6, '0')}`
+        const case_number = `CS-${displayYear(now)}-${String(n).padStart(6, '0')}`
         const row = await tx.complaint_case.create({
           data: {
             case_number,
@@ -401,6 +528,7 @@ export class CustomerServiceService {
           data: { case_id: row.id, event_type: 'created', actor_type: 'system', occurred_at: now },
           select: { id: true },
         })
+        await routeToSupervisor(tx, row.id, now)
         return { caseId: row.id, caseNumber: case_number, eventId: event.id }
       })
     } catch (e: any) {
@@ -486,6 +614,8 @@ export class CustomerServiceService {
           owner_staff_id: null,
           resolved_at: null,
           closed_at: null,
+          // A duplicate is part of the resolution, which a reopen clears.
+          duplicate_of_case_id: null,
           updated_at: new Date(),
         },
       })
@@ -501,6 +631,7 @@ export class CustomerServiceService {
         },
       })
       reopenEventId = event?.id
+      await routeToSupervisor(tx, row.id, now)
     })
 
     if (this.notificationService && reopenEventId) {
@@ -531,28 +662,106 @@ export class CustomerServiceService {
 
   // ── Staff ────────────────────────────────────────────────────────────────
 
-  async listForStaff(userId: string): Promise<ComplaintView[]> {
+  /**
+   * One page of the queue: open cases first, unassigned ahead of assigned, newest first within each group. Filtered and
+   * paged in the database, so every case can be reached. A page past the end answers the last page.
+   */
+  async listForStaff(userId: string, query: StaffComplaintListQueryDto = {}): Promise<StaffComplaintPage> {
     await this.staffIdFor(userId)
-    // Queued separately so old open cases are never pushed out of the limit by newer finished ones.
-    const [open, finished] = await Promise.all([
-      this.db.complaint_case.findMany({
-        where: { status: { in: ['with_supervisor', 'assigned'] } },
-        include: CASE_INCLUDE,
-        orderBy: { opened_at: 'desc' },
-        take: STAFF_LIST_LIMIT,
-      }),
-      this.db.complaint_case.findMany({
-        where: { status: { in: ['resolved', 'closed'] } },
-        include: CASE_INCLUDE,
-        orderBy: { opened_at: 'desc' },
-        take: STAFF_LIST_LIMIT,
-      }),
-    ])
-    // Open cases first, unassigned (with_supervisor) ahead of assigned; newest first within each group.
-    const unassigned = open.filter((c) => c.status === 'with_supervisor')
-    const assigned = open.filter((c) => c.status !== 'with_supervisor')
+    const match: Prisma.complaint_caseWhereInput = {
+      ...(query.type ? { type: query.type } : {}),
+      ...(query.owner ? { owner_staff_id: query.owner === 'unassigned' ? null : query.owner } : {}),
+      ...(await this.queueSearch(query.search)),
+    }
+    const groups = QUEUE_GROUPS[query.status ?? 'all']
+    const sizes = await Promise.all(groups.map((status) => this.db.complaint_case.count({ where: { status: { in: status }, ...match } })))
+    const total = sizes.reduce((sum, n) => sum + n, 0)
+    const pageSize = query.pageSize ?? QUEUE_PAGE_SIZE
+    const page = Math.min(query.page ?? 1, Math.max(1, Math.ceil(total / pageSize)))
+
+    // The page may start in one group and end in the next.
+    const rows: Prisma.complaint_caseGetPayload<{ include: typeof CASE_INCLUDE }>[] = []
+    let skip = (page - 1) * pageSize
+    for (const [i, status] of groups.entries()) {
+      if (rows.length < pageSize && skip < sizes[i]) {
+        rows.push(
+          ...(await this.db.complaint_case.findMany({
+            where: { status: { in: status }, ...match },
+            include: CASE_INCLUDE,
+            orderBy: [{ opened_at: 'desc' }, { id: 'desc' }],
+            skip,
+            take: pageSize - rows.length,
+          })),
+        )
+      }
+      skip = Math.max(0, skip - sizes[i])
+    }
     const now = this.clock.now()
-    return [...unassigned, ...assigned, ...finished].map((row) => toComplaintView(row, now))
+    return { rows: rows.map((row) => toComplaintView(row, now)), total, page, pageSize }
+  }
+
+  /**
+   * Every word of the search must match the case somewhere: its number, contact email, passenger name, the complaint's
+   * text, its flight number or its booking reference. So "Tanaka vegetarian" narrows to that person's meal complaints.
+   */
+  private async queueSearch(search?: string): Promise<Prisma.complaint_caseWhereInput> {
+    const words = search?.split(/\s+/).filter(Boolean).slice(0, SEARCH_WORD_LIMIT) ?? []
+    if (words.length === 0) return {}
+    return { AND: await Promise.all(words.map(async (word) => ({ OR: await this.queueSearchWord(word) }))) }
+  }
+
+  private async queueSearchWord(word: string): Promise<Prisma.complaint_caseWhereInput[]> {
+    const contains = { contains: word, mode: 'insensitive' as const }
+    const details = { OR: [{ details: contains }, { flight: { flight_number: contains } }] }
+    const fields: Prisma.complaint_caseWhereInput[] = [
+      { case_number: contains },
+      { contact_email: contains },
+      {
+        passenger: {
+          OR: [{ first_name: contains }, { last_name: contains }, { local_first_name: contains }, { local_last_name: contains }],
+        },
+      },
+      { flight_complaint: { is: details } },
+      { food_complaint: { is: details } },
+      { employee_complaint: { is: { description: contains } } },
+    ]
+    if (word.length !== BOOKING_REFERENCE_LENGTH) return fields
+
+    // Most cases do not save their booking: match it the way `caseBookingReference` finds it, by who is on it and its flights.
+    const booking = await this.db.booking.findFirst({
+      where: { booking_reference: { equals: word, mode: 'insensitive' } },
+      select: {
+        customer_id: true,
+        booking_passenger: { select: { id: true, passenger_id: true } },
+        booking_segment: { select: { flight_id: true } },
+      },
+    })
+    if (!booking) return fields
+    const onFlight = { flight_id: { in: booking.booking_segment.map((s) => s.flight_id) } }
+    return [
+      ...fields,
+      { booking_passenger_id: { in: booking.booking_passenger.map((bp) => bp.id) } },
+      {
+        booking_passenger_id: null,
+        AND: [
+          { OR: [{ customer_id: booking.customer_id }, { passenger_id: { in: booking.booking_passenger.map((bp) => bp.passenger_id) } }] },
+          { OR: [{ flight_complaint: { is: onFlight } }, { food_complaint: { is: onFlight } }] },
+        ],
+      },
+    ]
+  }
+
+  /** Cases per status over every case: the inbox list is capped, so its counters cannot come from it. */
+  async countsForStaff(userId: string): Promise<StaffComplaintCounts> {
+    await this.staffIdFor(userId)
+    const groups = await this.db.complaint_case.groupBy({ by: ['status'], _count: { _all: true } })
+    const count = (status: CaseStatus) => groups.find((g) => g.status === status)?._count._all ?? 0
+    return {
+      withSupervisor: count('with_supervisor'),
+      assigned: count('assigned'),
+      resolved: count('resolved'),
+      closed: count('closed'),
+    }
   }
 
   async getForStaff(userId: string, id: string): Promise<ComplaintView> {
@@ -597,6 +806,74 @@ export class CustomerServiceService {
       roleCode: s.role.code,
       roleName: s.role.name,
     }))
+  }
+
+  async getLinkableStaff() {
+    const staff = await this.db.staff.findMany({
+      where: { deleted_at: null },
+      select: { id: true, first_name: true, last_name: true, role: { select: { name: true } } },
+      orderBy: [{ first_name: 'asc' }, { last_name: 'asc' }],
+    })
+    return staff.map((s) => ({ id: s.id, name: `${s.first_name} ${s.last_name}`, roleName: s.role.name }))
+  }
+
+  /** Links an employee complaint to the staff record of the person it is about, or removes the link. */
+  async linkStaff(userId: string, id: string, linkedStaffId: string | null): Promise<ComplaintView> {
+    const staff = await this.staffFor(userId)
+    const current = await this.db.complaint_case.findUnique({
+      where: { id },
+      select: { type: true, case_number: true, owner_staff_id: true },
+    })
+    if (!current) throw new NotFoundException(`Case ${id} not found`)
+    if (!staff.isSupervisor && current.owner_staff_id !== staff.id) throw new ForbiddenException('NOT_CASE_OWNER')
+    if (current.type !== 'employee') throw new BadRequestException('NOT_AN_EMPLOYEE_COMPLAINT')
+
+    let note = 'Removed the linked staff member'
+    if (linkedStaffId) {
+      const linked = await this.db.staff.findFirst({
+        where: { id: linkedStaffId, deleted_at: null },
+        select: { first_name: true, last_name: true },
+      })
+      if (!linked) throw new NotFoundException(`Staff ${linkedStaffId} not found`)
+      note = `Linked staff member: ${linked.first_name} ${linked.last_name}`
+    }
+
+    const now = this.clock.now()
+    await this.db.$transaction(async (tx) => {
+      await tx.employee_complaint.update({
+        where: { case_id_case_type: { case_id: id, case_type: 'employee' } },
+        data: { linked_staff_id: linkedStaffId },
+      })
+      await tx.case_event.create({
+        data: {
+          case_id: id,
+          event_type: 'note_added',
+          actor_type: 'staff',
+          actor_staff_id: staff.id,
+          note,
+          is_internal: true,
+          occurred_at: now,
+        },
+      })
+      await tx.complaint_case.update({ where: { id }, data: { updated_at: new Date() } })
+
+      if (this.audit) {
+        const actor = await this.audit.resolveActor(userId)
+        await this.audit.write(
+          {
+            actor,
+            sourceFeature: '13',
+            action: 'update',
+            entityType: 'complaint_case',
+            entityId: id,
+            summary: `${note} on case ${current.case_number}`,
+          },
+          tx,
+        )
+      }
+    })
+
+    return this.staffDetail(id)
   }
 
   async assignOwner(userId: string, id: string, targetStaffId: string): Promise<ComplaintView> {
@@ -695,7 +972,13 @@ export class CustomerServiceService {
     return this.staffDetail(id)
   }
 
-  async setStatus(userId: string, id: string, status: CaseStatus, resolutionNote?: string): Promise<ComplaintView> {
+  async setStatus(
+    userId: string,
+    id: string,
+    status: CaseStatus,
+    resolutionNote?: string,
+    duplicateOfCaseId?: string,
+  ): Promise<ComplaintView> {
     const staff = await this.staffFor(userId)
     const staffId = staff.id
     const current = await this.db.complaint_case.findUnique({
@@ -719,9 +1002,14 @@ export class CustomerServiceService {
     if (!TRANSITIONS[from]?.includes(status) || (status !== 'resolved' && status !== 'closed')) {
       throw new ConflictException(`A ${from} case cannot be moved to ${status}`)
     }
+    if (duplicateOfCaseId && status !== 'resolved') throw new BadRequestException('DUPLICATE_ONLY_ON_RESOLVE')
+    const originalNumber = duplicateOfCaseId ? await this.originalCaseNumber(id, duplicateOfCaseId) : null
 
     const now = this.clock.now()
-    const changes = status === 'resolved' ? { resolved_at: now } : { closed_at: now }
+    const changes =
+      status === 'resolved'
+        ? { resolved_at: now, ...(duplicateOfCaseId ? { duplicate_of_case_id: duplicateOfCaseId } : {}) }
+        : { closed_at: now }
     const eventType = status === 'resolved' ? 'status_changed' : 'closed'
 
     let statusEventId: string | undefined
@@ -747,6 +1035,22 @@ export class CustomerServiceService {
       })
       statusEventId = event?.id
 
+      if (originalNumber) {
+        await tx.case_event.create({
+          data: {
+            case_id: id,
+            event_type: 'marked_duplicate',
+            actor_type: 'staff',
+            actor_staff_id: staffId,
+            to_value: originalNumber,
+            note: `Duplicate of ${originalNumber}`,
+            // The other case can be another customer's, so its number is for staff only.
+            is_internal: true,
+            occurred_at: now,
+          },
+        })
+      }
+
       if (this.audit) {
         const actor = await this.audit.resolveActor(userId)
         await this.audit.write(
@@ -756,7 +1060,9 @@ export class CustomerServiceService {
             action: 'update',
             entityType: 'complaint_case',
             entityId: id,
-            summary: `Updated case ${current.case_number} status from ${from} to ${status}`,
+            summary:
+              `Updated case ${current.case_number} status from ${from} to ${status}` +
+              (originalNumber ? ` as a duplicate of ${originalNumber}` : ''),
           },
           tx,
         )
@@ -849,7 +1155,7 @@ export class CustomerServiceService {
         id: true,
         case_number: true,
         customer_id: true,
-        booking_passenger: { select: { booking: { select: { booking_reference: true } } } },
+        ...CASE_BOOKING_SELECT,
       },
     })
     if (!current) throw new NotFoundException(`Case ${id} not found`)
@@ -918,7 +1224,7 @@ export class CustomerServiceService {
           amount: dto.amount,
           reason: dto.reason,
           customerId: current.customer_id,
-          bookingReference: current.booking_passenger?.booking.booking_reference ?? null,
+          bookingReference: caseBookingReference(current),
           decidedByUserId: userId,
         })
       } catch (error) {
@@ -943,7 +1249,7 @@ export class CustomerServiceService {
         id: true,
         case_number: true,
         customer_id: true,
-        booking_passenger: { select: { booking: { select: { booking_reference: true } } } },
+        ...CASE_BOOKING_SELECT,
         case_compensation: { orderBy: { decided_at: 'desc' }, take: 1 },
       },
     })
@@ -972,7 +1278,7 @@ export class CustomerServiceService {
         amount: Number(decision.amount),
         reason: decision.reason,
         customerId: current.customer_id,
-        bookingReference: current.booking_passenger?.booking.booking_reference ?? null,
+        bookingReference: caseBookingReference(current),
         decidedByUserId: userId,
       })
     } catch (error) {
@@ -1028,10 +1334,10 @@ export class CustomerServiceService {
 
   // ── Analytics, Delivery Log, Templates ─────────────────────────────────────
 
-  async getChartsForStaff(userId: string): Promise<StaffChartsResponse> {
+  async getChartsForStaff(userId: string, month?: string): Promise<StaffChartsResponse> {
     await this.staffIdFor(userId)
     // A case resolved as a duplicate of another is not counted again.
-    const cases = await this.db.complaint_case.findMany({
+    const everyCase = await this.db.complaint_case.findMany({
       where: { duplicate_of_case_id: null },
       include: {
         case_compensation: true,
@@ -1040,6 +1346,10 @@ export class CustomerServiceService {
         employee_complaint: true,
       },
     })
+
+    // With a month chosen, every number is about the complaints opened in it; the weekly bars end with that month.
+    const cases = month ? everyCase.filter((c) => bangkokMonth(c.opened_at) === month) : everyCase
+    const months = [...new Set(everyCase.map((c) => bangkokMonth(c.opened_at)))].sort().reverse()
 
     const withSupervisorCount = cases.filter((c) => c.status === 'with_supervisor').length
     const assignedCount = cases.filter((c) => c.status === 'assigned').length
@@ -1110,16 +1420,21 @@ export class CustomerServiceService {
       .sort((a, b) => b.cases - a.cases)
       .slice(0, 5)
 
-    // The last WEEKS_IN_CHART weeks (Monday to Sunday, UTC) up to the current one, counted by opened_at.
-    const thisWeekStart = startOfUtcWeek(this.clock.now())
+    // WEEKS_IN_CHART weeks (Monday to Sunday, Bangkok time) up to the current one, or to the chosen month's last, by opened_at.
+    const now = this.clock.now()
+    const lastDay = month ? new Date(Math.min(now.getTime(), endOfBangkokMonth(month).getTime())) : now
+    const thisWeekStart = startOfBangkokWeek(lastDay)
     const weeklyData = Array.from({ length: WEEKS_IN_CHART }, (_, i) => {
       const start = new Date(thisWeekStart.getTime() - (WEEKS_IN_CHART - 1 - i) * WEEK_MS)
       const end = start.getTime() + WEEK_MS
-      const count = cases.filter((c) => c.opened_at.getTime() >= start.getTime() && c.opened_at.getTime() < end).length
-      return { week: dayMonthLabel(start), count, latest: i === WEEKS_IN_CHART - 1 }
+      // From every case: the first weeks can fall before the chosen month.
+      const count = everyCase.filter((c) => c.opened_at.getTime() >= start.getTime() && c.opened_at.getTime() < end).length
+      return { week: dayMonth(start), count, latest: i === WEEKS_IN_CHART - 1 }
     })
 
     return {
+      month: month ?? null,
+      months,
       totalComplaints,
       openNow,
       withSupervisorCount,
@@ -1136,16 +1451,29 @@ export class CustomerServiceService {
     }
   }
 
-  async getDeliveryLogForStaff(userId: string): Promise<StaffDeliveryLogResponse> {
+  async getDeliveryLogForStaff(userId: string, filters: DeliveryLogQueryDto = {}): Promise<StaffDeliveryLogResponse> {
     await this.staffIdFor(userId)
-    const notifs = await this.db.notification.findMany({
-      include: {
-        notification_type: true,
-        complaint_case: { select: { case_number: true } },
-      },
-      orderBy: { created_at: 'desc' },
-      take: DELIVERY_LOG_LIMIT,
-    })
+    const where = deliveryLogWhere(filters)
+    const total = await this.db.notification.count({ where })
+    const pageSize = filters.pageSize ?? DELIVERY_LOG_PAGE_SIZE
+    const page = Math.min(filters.page ?? 1, Math.max(1, Math.ceil(total / pageSize)))
+    const [notifs, eventsReceived, messagesSent, failedRetrying, types] = await Promise.all([
+      this.db.notification.findMany({
+        where,
+        include: {
+          notification_type: true,
+          complaint_case: { select: { case_number: true } },
+        },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      // The KPIs count every message, not only the rows returned.
+      this.db.inbound_event.count({ where: { notification: { some: {} } } }),
+      this.db.notification.count({ where: { status: 'sent' } }),
+      this.db.notification.count({ where: { status: 'failed' } }),
+      this.db.notification_type.findMany({ select: { code: true, name: true }, orderBy: { name: 'asc' } }),
+    ])
 
     const rows: DeliveryLogRowView[] = notifs.map((n) => {
       // Both are simulation-clock times (created_at is real time, so it would not line up with the rest of the log).
@@ -1158,9 +1486,9 @@ export class CustomerServiceService {
       if (n.channel === 'sms') channel = 'SMS'
       if (n.channel === 'push') channel = 'Push'
 
-      let status: 'Sent' | 'Sent on retry' | 'Failed · retrying' | 'Queued' = 'Sent'
+      let status: 'Sent' | 'Sent on retry' | 'Failed' | 'Queued' = 'Sent'
       if (n.status === 'sent' && (n.attempts ?? 1) > 1) status = 'Sent on retry'
-      else if (n.status === 'failed') status = 'Failed · retrying'
+      else if (n.status === 'failed') status = 'Failed'
       else if (n.status === 'queued') status = 'Queued'
 
       return {
@@ -1185,12 +1513,11 @@ export class CustomerServiceService {
     })
 
     return {
-      kpis: {
-        // Counted over the rows shown (latest DELIVERY_LOG_LIMIT messages).
-        eventsReceived: new Set(notifs.map((n) => n.inbound_event_id)).size,
-        messagesSent: notifs.filter((n) => n.status === 'sent').length,
-        failedRetrying: notifs.filter((n) => n.status === 'failed').length,
-      },
+      kpis: { eventsReceived, messagesSent, failedRetrying },
+      eventTypes: types,
+      total,
+      page,
+      pageSize,
       rows,
     }
   }
@@ -1394,6 +1721,53 @@ export class CustomerServiceService {
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────
+
+  /**
+   * The case number of the case `id` repeats. A duplicate must point at an original: not at itself, not at another
+   * duplicate, and a case that others already repeat cannot become one, so there are never chains or loops.
+   */
+  private async originalCaseNumber(id: string, originalId: string): Promise<string> {
+    if (originalId === id) throw new BadRequestException('DUPLICATE_OF_ITSELF')
+    const original = await this.db.complaint_case.findUnique({
+      where: { id: originalId },
+      select: { case_number: true, duplicate_of_case_id: true },
+    })
+    if (!original) throw new NotFoundException('DUPLICATE_TARGET_NOT_FOUND')
+    if (original.duplicate_of_case_id) throw new ConflictException('DUPLICATE_OF_DUPLICATE')
+    const repeats = await this.db.complaint_case.count({ where: { duplicate_of_case_id: id } })
+    if (repeats > 0) throw new ConflictException('CASE_HAS_DUPLICATES')
+    return original.case_number
+  }
+
+  /**
+   * The meal a food complaint is most likely about (Feature 12's data): the one ordered for this passenger on the flight,
+   * or else the default meal of their cabin. As in Feature 12's menu, the most specific level with any offering wins.
+   */
+  private async mealFor(passengerId: string, flight: { id: string; route_id: string }, cabin: string): Promise<MealOnFlight | null> {
+    const ordered = await this.db.product_order_line.findFirst({
+      where: {
+        flight_id: flight.id,
+        category: 'meal',
+        deleted_at: null,
+        product_order: { status: 'confirmed' },
+        booking_coupon: { booking_passenger: { passenger_id: passengerId } },
+      },
+      select: { product_id: true, category: true },
+    })
+    if (ordered) return { product_id: ordered.product_id, product_category: ordered.category }
+
+    const offerings = await this.db.product_offering.findMany({
+      where: {
+        cabin,
+        deleted_at: null,
+        OR: [{ scope: 'flight', flight_id: flight.id }, { scope: 'route', route_id: flight.route_id }, { scope: 'network' }],
+      },
+      select: { scope: true, is_default: true, is_active: true, product: { select: { id: true, category: true } } },
+    })
+    const level = ['flight', 'route', 'network'].find((scope) => offerings.some((o) => o.scope === scope))
+    const fallback = offerings.find((o) => o.scope === level && o.is_default && o.is_active && o.product.category === 'meal')
+    return fallback ? { product_id: fallback.product.id, product_category: fallback.product.category } : null
+  }
 
   private async staffDetail(id: string): Promise<ComplaintView> {
     const row = await this.db.complaint_case.findUnique({ where: { id }, include: CASE_DETAIL_INCLUDE })

@@ -3,7 +3,9 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { Callout } from '../components/Callout'
 import { Card } from '../components/Card'
+import { Reschedule, type Slot } from '../components/Reschedule'
 import { CONNECTED } from '../connected'
+import { flightActions } from '../flight-actions'
 import { usePartners } from '../hooks/usePartners'
 import { FormField } from '../components/FormField'
 import { ListState } from '../components/ListState'
@@ -20,7 +22,7 @@ import { emitChange } from '../hooks/fsChange'
 import { useNotice } from '../hooks/useNotice'
 import { BASE, errorMessage } from '../hooks/usePagedList'
 import { useResource } from '../hooks/useResource'
-import type { ConflictOptions, ConflictRow, FlightImpact, Resolution } from '../types'
+import type { ConflictOptions, ConflictRow, FlightDetail, FlightImpact, Resolution } from '../types'
 import '../flight-scheduling.css'
 import { Button } from '@staff-web/components/ui/button'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@staff-web/components/ui/table'
@@ -68,6 +70,9 @@ export function ConflictsPage() {
   const option = options.data?.options.find((o) => o.resolution === RESOLUTION[mode])
   const available = option?.available === true
   const impact = useResource<FlightImpact>(CONNECTED.impact && active ? `/flights/${active.flight_id}/impact` : null, fetchWithAuth)
+  const flight = useResource<FlightDetail>(active && mode === 'Reschedule' ? `/flights/${active.flight_id}` : null, fetchWithAuth)
+  // The same gate as the flight page: a departed or cancelled flight cannot be moved.
+  const can = flight.data ? flightActions(flight.data.status, flight.data.dep_at, flight.data.arr_at, new Date().getTime()) : null
   const partners = active ? partnersFor(active.flight.route.origin, active.flight.route.destination) : []
   const ready = available && mode !== 'Reschedule' && reason !== '' && (mode === 'Cancel and refund' || pick !== '')
 
@@ -110,6 +115,16 @@ export function ConflictsPage() {
     say(`${c.flight.flight_number}: ${mode.toLowerCase()} applied. Conflict resolved.`)
     setActiveId(null)
     conflicts.reload()
+  }
+
+  // Resolving with the approved request moves the flight and closes the conflict in one step.
+  async function reschedule(c: ConflictRow, approvalId: string, slot: Slot) {
+    if (!(await post(`/conflicts/${c.id}/resolve`, { resolution: 'reschedule', approval_id: approvalId, ...slot }))) return false
+    emitChange('conflicts')
+    say(`${c.flight.flight_number} rescheduled. Conflict resolved.`)
+    setActiveId(null)
+    conflicts.reload()
+    return true
   }
 
   async function dismiss(c: ConflictRow) {
@@ -197,6 +212,7 @@ export function ConflictsPage() {
               onChange={(m) => {
                 setMode(m)
                 setPick('')
+                setError(null)
               }}
             />
 
@@ -232,7 +248,7 @@ export function ConflictsPage() {
               </RadioGroup>
             )}
 
-            {available && mode === 'Reschedule' && (
+            {available && mode === 'Reschedule' && !CONNECTED.availability && (
               <Callout
                 tone="info"
                 action={
@@ -241,9 +257,32 @@ export function ConflictsPage() {
                   </Link>
                 }
               >
-                <b>Reschedule on the flight page.</b> Check a new departure time there, request approval and move the flight once it is
-                approved. The conflict is checked again after the move and closes by itself if the new time clears it.
+                <b>Reschedule on the flight page.</b>
               </Callout>
+            )}
+
+            {available && mode === 'Reschedule' && CONNECTED.availability && (
+              <>
+                {flight.error && <p role="alert">Could not load the flight: {flight.error}</p>}
+                {flight.loading && <p>Loading flight…</p>}
+                {flight.data?.id === active.flight_id && can && !can.change && (
+                  <Callout tone="info">
+                    <b>This flight {can.reason}.</b> It can no longer be rescheduled.
+                  </Callout>
+                )}
+                {flight.data?.id === active.flight_id && (
+                  <Reschedule
+                    key={active.id}
+                    flight={flight.data}
+                    canChange={can?.change === true}
+                    busy={busy}
+                    onBusy={setBusy}
+                    onNotice={say}
+                    onError={setError}
+                    onReschedule={(approvalId, slot) => reschedule(active, approvalId, slot)}
+                  />
+                )}
+              </>
             )}
 
             {available && mode === 'Rebook with partner' && (
@@ -261,9 +300,11 @@ export function ConflictsPage() {
 
             <div className="fs-form-actions fs-between">
               <span className="fs-form-actions">
-                <Button type="button" disabled={!ready || busy} onClick={() => void apply(active)}>
-                  {busy ? 'Applying…' : 'Apply resolution'}
-                </Button>
+                {mode !== 'Reschedule' && (
+                  <Button type="button" disabled={!ready || busy} onClick={() => void apply(active)}>
+                    {busy ? 'Applying…' : 'Apply resolution'}
+                  </Button>
+                )}
                 <Button variant="ghost" type="button" onClick={() => setActiveId(null)}>
                   Close
                 </Button>

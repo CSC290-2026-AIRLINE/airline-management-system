@@ -5,10 +5,12 @@
 // only the resulting image_key is persisted on the row.
 
 import { Module } from '@nestjs/common'
+import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
 import { ProductsController } from './products.controller'
 import { ProductsService } from './products.service'
 
 @Module({
+  imports: [AuditModule],
   controllers: [ProductsController],
   providers: [ProductsService],
   exports: [ProductsService],

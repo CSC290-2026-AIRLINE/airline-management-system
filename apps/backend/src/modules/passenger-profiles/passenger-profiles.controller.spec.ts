@@ -9,6 +9,8 @@ import request from 'supertest'
 import { JwtAuthGuard } from '@backend/auth/guards/jwt-auth.guard'
 import { APP_ORIGINS, getRefreshCookieName } from '@backend/auth/auth.constants'
 import { DbService } from '@backend/db/db.service'
+import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
+import { screenAccessAudit } from '@backend/modules/admin-console/testing/screen-access-providers'
 import { CustomerProfilesController } from './customer-profiles.controller'
 import { PassengerProfilesController } from './passenger-profiles.controller'
 import { PassengerProfilesService } from './passenger-profiles.service'
@@ -159,13 +161,16 @@ interface FakeDb {
   passenger: { findMany: jest.Mock; count: jest.Mock; findFirst: jest.Mock; update: jest.Mock; create: jest.Mock }
   user: { findUnique: jest.Mock }
   audit_log: { create: jest.Mock }
+  // Feature 15's screen guard reads the screen and the role's grant for it.
+  screen: { findUnique: jest.Mock }
+  role_screen: { findUnique: jest.Mock }
   $transaction: jest.Mock
   $queryRawUnsafe: jest.Mock
 }
 
 function makeDb(): FakeDb {
   return {
-    staff: { findFirst: jest.fn().mockResolvedValue({ id: ACTOR.sub }) },
+    staff: { findFirst: jest.fn().mockResolvedValue({ id: ACTOR.sub, role_id: 'role-1', role: { code: 'cs-agent', is_admin: false } }) },
     passenger: {
       findMany: jest.fn().mockResolvedValue([travellerRow(), holderRow()]),
       count: jest.fn().mockResolvedValue(2),
@@ -180,6 +185,8 @@ function makeDb(): FakeDb {
     },
     user: { findUnique: jest.fn().mockResolvedValue({ type: 'staff' }) },
     audit_log: { create: jest.fn().mockResolvedValue({ seq: 1n }) },
+    screen: { findUnique: jest.fn().mockResolvedValue({ id: 'screen-1', kind: 'assignable', is_active: true }) },
+    role_screen: { findUnique: jest.fn().mockResolvedValue({ screen_id: 'screen-1' }) },
     $transaction: jest.fn(async (operations: unknown[] | ((tx: unknown) => unknown)) =>
       typeof operations === 'function' ? await operations(db) : await Promise.all(operations),
     ),
@@ -203,6 +210,7 @@ beforeAll(async () => {
       PassengerProfilesService,
       StaffProfilesGuard,
       { provide: DbService, useValue: db },
+      { provide: AuditService, useValue: screenAccessAudit('cs-agent') },
       JwtService,
       { provide: APP_GUARD, useClass: JwtAuthGuard },
     ],
@@ -935,10 +943,13 @@ describe('Staff authorization on all F7 staff endpoints', () => {
       .set('Authorization', 'Bearer ' + customerToken)
       .expect(403)
     expect(response.body.error.code).toBe('FORBIDDEN')
-    expect(db.staff.findFirst).toHaveBeenCalledWith({
-      where: { user_id: customerId, deleted_at: null, user: { type: 'staff', disabled_at: null, deleted_at: null } },
-      select: { id: true, role: { select: { code: true, is_admin: true } } },
-    })
+    // The staff lookup is scoped to this customer. Which guard makes it differs per route: the feature's own staff guard
+    // runs first on the profile routes, Feature 15's screen guard on the capability probe, and both refuse here.
+    expect(db.staff.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { user_id: customerId, deleted_at: null, user: { type: 'staff', disabled_at: null, deleted_at: null } },
+      }),
+    )
     expect(db.passenger.findMany).not.toHaveBeenCalled()
     expect(db.passenger.findFirst).not.toHaveBeenCalled()
     expect(db.passenger.create).not.toHaveBeenCalled()

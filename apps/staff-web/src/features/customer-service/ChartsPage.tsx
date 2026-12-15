@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useState } from 'react'
 import { Button } from '@staff-web/components/ui/button'
 import { Card } from '@staff-web/components/ui/card'
+import { NativeSelect } from '@staff-web/components/ui/native-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@staff-web/components/ui/table'
 import { useComplaintsApi } from './api'
 import { BarChart } from './components/BarChart'
@@ -8,22 +9,28 @@ import { PageFrame } from './components/PageFrame'
 import { StatCard } from './components/StatCard'
 import type { StaffChartsResponse } from './types'
 
-/* 08 / Staff / Complaint charts (Figma 4032:16149). The endpoint counts every case (it takes no date range); a failed load shows PageError. */
+/* 08 / Staff / Complaint charts (Figma 4032:16149). All time, or the complaints opened in one month; a failed load shows PageError. */
 const TOP_FLIGHTS = 5
 const TITLE = 'Complaint charts'
-const DESCRIPTION = 'All complaints so far, by type, top flights and per week.'
+const DESCRIPTION = 'Complaints by type, top flights and per week.'
+
+/** `2026-11` -> `November 2026`. */
+function monthLabel(month: string): string {
+  return new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
 
 export function ChartsPage() {
   const api = useComplaintsApi()
   const [charts, setCharts] = useState<StaffChartsResponse | null>(null)
+  const [month, setMonth] = useState('')
   const [showAllFlights, setShowAllFlights] = useState(false)
   const [loadError, setLoadError] = useState<unknown>(null)
 
-  const fetchCharts = useEffectEvent(() => api.getCharts())
+  const fetchCharts = useEffectEvent((chosen: string) => api.getCharts(chosen || undefined))
 
   useEffect(() => {
     let active = true
-    fetchCharts()
+    fetchCharts(month)
       .then((data) => {
         if (active) setCharts(data)
       })
@@ -33,7 +40,7 @@ export function ChartsPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [month])
 
   // Rethrown during render so the route's PageError shows it; "Try again" remounts and refetches.
   if (loadError) throw loadError
@@ -57,12 +64,35 @@ export function ChartsPage() {
   const weekYMax = Math.max(20, Math.ceil(maxWeekCount / 4) * 4)
   const weeklyAvg = weeklyCounts.length > 0 ? Number((weeklyCounts.reduce((acc, n) => acc + n, 0) / weeklyCounts.length).toFixed(1)) : 0
 
+  // The numbers on screen are those of the last load, which may still be the previous choice.
+  const period = charts.month ? monthLabel(charts.month) : 'All time'
+  const loadingPeriod = (charts.month ?? '') !== month
   const displayedFlights = showAllFlights ? charts.topFlights : charts.topFlights.slice(0, TOP_FLIGHTS)
 
   return (
-    <PageFrame title={TITLE} description={DESCRIPTION}>
+    <PageFrame
+      title={TITLE}
+      description={DESCRIPTION}
+      actions={
+        <div className="flex items-center gap-2">
+          {loadingPeriod && (
+            <span role="status" className="text-xs text-muted-foreground">
+              Loading…
+            </span>
+          )}
+          <NativeSelect aria-label="Month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-56">
+            <option value="">All time</option>
+            {charts.months.map((m) => (
+              <option key={m} value={m}>
+                {monthLabel(m)}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+      }
+    >
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Total complaints" value={charts.totalComplaints} hint="All time" />
+        <StatCard label="Total complaints" value={charts.totalComplaints} hint={period} />
         <StatCard
           label="Open now"
           value={charts.openNow}
@@ -99,7 +129,9 @@ export function ChartsPage() {
         <Card className="gap-0 overflow-hidden py-0 shadow-none">
           <div className="flex flex-col gap-0.5 px-5 pt-4 pb-2.5">
             <h2 className="text-base font-bold text-foreground">Top flights by complaints</h2>
-            <p className="text-xs text-muted-foreground">Up to {TOP_FLIGHTS} flights with the most complaints, all time</p>
+            <p className="text-xs text-muted-foreground">
+              Up to {TOP_FLIGHTS} flights with the most complaints · {period}
+            </p>
           </div>
           <Table>
             <TableHeader>
@@ -148,7 +180,10 @@ export function ChartsPage() {
       <Card className="gap-3 px-5 py-4 shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-foreground">Complaints per week</h2>
-          <span className="text-xs text-muted-foreground">Last {charts.weeklyData.length} weeks · weeks start on Monday</span>
+          <span className="text-xs text-muted-foreground">
+            {charts.month ? `${charts.weeklyData.length} weeks to the end of ${period}` : `Last ${charts.weeklyData.length} weeks`} · weeks
+            start on Monday
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">

@@ -119,6 +119,18 @@ export class FareQuoteService {
     return presentQuote(quote, await this.displayTotal(quote, dto.display_currency))
   }
 
+  // The cash still due on one seat paid with miles: the active taxes and fees on a fare of zero, so a percentage tax
+  // comes to nothing and a flat one is charged in full. Nothing is saved; an award coupon has no fare quote.
+  async awardTaxes(): Promise<{ currency: string; amount: number }> {
+    const [taxes, currency] = await Promise.all([this.taxFees.findAll(), this.settings.getBaseCurrency()])
+    const { totalCents } = buildQuoteLines({
+      baseCents: 0,
+      rules: [],
+      taxes: taxes.map((tax) => ({ id: tax.id, name: tax.name, kind: tax.kind, calc_type: tax.calc_type, value: Number(tax.value) })),
+    })
+    return { currency, amount: totalCents / 100 }
+  }
+
   // Every check that can refuse a sale runs before the reuse lookup, even though the guide lists some of them under the
   // calculation: a saved quote must not keep selling a flight just cancelled or a promo just switched off.
   private async work(dto: CreateFareQuoteDto, now: Date) {

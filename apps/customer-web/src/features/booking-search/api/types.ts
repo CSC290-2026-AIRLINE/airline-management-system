@@ -65,3 +65,21 @@ export interface ApiErrorBody {
     details?: unknown
   }
 }
+
+/** The cheapest economy fare found for a destination, and the day it is on. */
+export interface DestinationFare {
+  code: string
+  city: string
+  /** ISO 3166-1 alpha-2, lower case. */
+  country: string
+  /** `YYYY-MM-DD`, in the departure airport's calendar. */
+  date: string
+  price: number
+  currency: string
+}
+
+export interface DestinationFaresResponse {
+  /** Airports that have at least one route out. */
+  origins: { code: string; city: string }[]
+  destinations: DestinationFare[]
+}

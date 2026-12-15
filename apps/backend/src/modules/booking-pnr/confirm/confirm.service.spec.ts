@@ -179,6 +179,14 @@ describe('ConfirmService.confirmBooking', () => {
     expect(result).toMatchObject({ status: 'confirmed', confirmedAt })
   })
 
+  it('refunds a late payment for an expired miles booking, whose miles are already back', async () => {
+    const h = makeHarness()
+    h.booking.status = 'expired'
+    h.booking.payment_type = 'miles'
+
+    await expect(h.service.confirmBooking('ABC123')).rejects.toMatchObject({ code: 'HOLD_EXPIRED_REFUNDED' })
+  })
+
   it('refuses a cancelled booking', async () => {
     const h = makeHarness()
     h.booking.status = 'cancelled'

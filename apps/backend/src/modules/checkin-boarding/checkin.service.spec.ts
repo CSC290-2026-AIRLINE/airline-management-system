@@ -136,6 +136,22 @@ describe('CheckInService.start', () => {
     expect((await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })).id).toBe(first.id)
   })
 
+  it('a finished check-in is reopened for its pass, and its steps say it is already complete', async () => {
+    const { svc } = build()
+    const c = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
+    await svc.submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
+    await svc.complete(cust, c.id)
+    const again = await svc.start(cust, { pnr: 'ER224F', lastName: 'Eriksson' })
+    expect(again).toMatchObject({ id: c.id, status: 'checked_in' })
+    await expect(svc.boardingPass(cust, c.id)).resolves.toBeTruthy()
+    const error = await svc
+      .submitDocument(cust, c.id, { mrzLine1: SPECIMEN_LINE1, mrzLine2: buildSpecimenLine2() })
+      .catch((e: unknown) => e)
+    expect((error as CheckInError).getResponse()).toMatchObject({
+      error: { code: 'INVALID_STATE', message: 'This check-in is already complete' },
+    })
+  })
+
   it('a family on one PNR is told apart by the first name', async () => {
     const { svc } = build()
     const anna = BOOKINGS.find((b) => b.pnr === 'ER224F')!
