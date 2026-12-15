@@ -206,6 +206,46 @@ describe('SearchFlightsDto', () => {
   })
 })
 
+describe('SearchService airports', () => {
+  const end = (iata_code: string, city: string, name: string) => ({ iata_code, city, name })
+  const route = (from: ReturnType<typeof end>, to: ReturnType<typeof end>) => ({
+    airport_route_originToairport: from,
+    airport_route_destinationToairport: to,
+  })
+  const bkk = end('BKK', 'Bangkok', 'Suvarnabhumi')
+  const hkt = end('HKT', 'Phuket', 'Phuket')
+  const xyz = end('XYZ', 'Aachen', 'New Airport')
+
+  it('lists every airport on a route once, whichever end it is, in city order', async () => {
+    const { service, db } = fixture()
+    const findRoutes = jest.fn(() => Promise.resolve([route(bkk, hkt), route(hkt, bkk), route(xyz, bkk)]))
+    Object.assign(db, { route: { findMany: findRoutes } })
+    expect(await service.airports()).toEqual({
+      airports: [
+        { code: 'XYZ', city: 'Aachen', name: 'New Airport' },
+        { code: 'BKK', city: 'Bangkok', name: 'Suvarnabhumi' },
+        { code: 'HKT', city: 'Phuket', name: 'Phuket' },
+      ],
+    })
+  })
+
+  it('only looks at active routes between active airports', async () => {
+    const { service, db } = fixture()
+    const findRoutes = jest.fn(() => Promise.resolve([]))
+    Object.assign(db, { route: { findMany: findRoutes } })
+    expect(await service.airports()).toEqual({ airports: [] })
+    expect(findRoutes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          is_active: true,
+          airport_route_originToairport: { is_active: true },
+          airport_route_destinationToairport: { is_active: true },
+        },
+      }),
+    )
+  })
+})
+
 describe('SearchService destinations', () => {
   const route = (destination: string, city: string, origin = 'BKK') => ({
     origin,

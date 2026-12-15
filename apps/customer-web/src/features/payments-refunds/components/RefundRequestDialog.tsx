@@ -194,11 +194,26 @@ export function RefundRequestDialog({ bookingReference, onClose, onViewRefunds, 
               />
             </div>
 
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-muted-foreground">Estimated return</span>
-              <span className="font-semibold tabular-nums">
-                {formatAmount(line.remaining)} {payment.currency}
-              </span>
+            <div className="flex flex-col gap-1 text-sm">
+              {line.fee > 0 && (
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Cancellation fee</span>
+                  <span className="tabular-nums">
+                    −{formatAmount(line.fee)} {payment.currency}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Estimated return</span>
+                <span className="font-semibold tabular-nums">
+                  {line.fare_rule === 'outside' ? 'Staff decide' : `${formatAmount(line.estimated_return)} ${payment.currency}`}
+                </span>
+              </div>
+              {line.fare_rule === 'outside' && (
+                <p className="text-muted-foreground">
+                  This fare is not refundable under its fare rules. You can still ask, and our staff will decide.
+                </p>
+              )}
             </div>
 
             {error && (

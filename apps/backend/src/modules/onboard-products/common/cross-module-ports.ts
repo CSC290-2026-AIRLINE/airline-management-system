@@ -70,6 +70,8 @@ export interface PaymentRequest {
 export interface PaymentStartResult {
   paymentId: string
   status: PaymentStatus
+  // Why a payment failed at once, when F5 gave a reason F12 can explain to the customer.
+  reason?: 'hold_too_short'
 }
 
 export interface PaymentsPort {

@@ -21,6 +21,8 @@ import { isUniqueViolation, PaymentErrorCode, paymentFailure } from '@backend/mo
 import type { RefundReason } from './refund-status'
 import { CARD_REFUND_PORT } from './card-refund.port'
 import type { CardRefundPort } from './card-refund.port'
+import { FARE_RULE_PORT } from './fare-rule.port'
+import type { FareRulePort } from './fare-rule.port'
 import type {
   CompensationEntryDto,
   CompensationListDto,
@@ -55,7 +57,10 @@ import {
   staffRefundLabel,
   voucherLabel,
 } from './refund-status'
-import type { BookingInfo, FlightCancellation, RefundRecord, VoucherRecord } from './refund.types'
+import type { BookingInfo, FlightCancellation, RefundableLine, RefundContext, RefundRecord, VoucherRecord } from './refund.types'
+
+/** Feature 3's cancellation of a booking whose fare (`couponId`) staff approved a refund for. */
+export type BookingCanceller = (input: { reference: string; couponId: string; actorId: string; reason: string }) => Promise<unknown>
 
 const DAY = 24 * 60 * 60 * 1000
 const CURRENCY = 'THB'
@@ -111,12 +116,15 @@ export class PaymentsRefundsService {
   private readonly logger = new Logger(PaymentsRefundsService.name)
   /** Feature 13, told how a compensation decision's card refund ended once the provider answers (registered by the module). */
   private compensationSettled: ((caseCompensationId: string, outcome: CompensationOutcome) => Promise<unknown>) | null = null
+  /** Feature 3, which cancels the booking when a refund of one of its fares is approved (registered by Feature 3's module). */
+  private bookingCanceller: BookingCanceller | null = null
 
   constructor(
     @Inject(REFUND_REPOSITORY) private readonly repo: RefundRepository,
     private readonly clock: SimulationClock,
     private readonly audit: AuditService,
     @Optional() @Inject(CARD_REFUND_PORT) private readonly cardRefunds?: CardRefundPort,
+    @Optional() @Inject(FARE_RULE_PORT) private readonly fareRules?: FareRulePort,
   ) {}
 
   /* ---- Staff: the refund queue --------------------------------------------------------------------------- */
@@ -184,6 +192,17 @@ export class PaymentsRefundsService {
       )
     }
     let voucher: VoucherRecord | undefined
+
+    /*
+     * Money back on a fare gives the ticket up, so Feature 3 cancels the booking first (refunding its other fares less the
+     * fee). If it cannot (a passenger has checked in), the approval fails and nothing is paid.
+     */
+    if (dto.decision !== 'reject' && refund.reason === 'customer_request' && this.bookingCanceller) {
+      const couponId = await this.repo.findTicketCoupon(refund.id)
+      if (couponId) {
+        await this.bookingCanceller({ reference: refund.context.booking_reference, couponId, actorId, reason: dto.reason })
+      }
+    }
 
     if (dto.decision === 'reject') {
       refund.status = 'rejected'
@@ -452,6 +471,19 @@ export class PaymentsRefundsService {
       )
     }
 
+    /* A refundable fare keeps the cancellation fee its rules set; the customer gets the rest. */
+    const { fee, ...fareRule } = await this.checkFareRule(line)
+    const feeWithheld = Math.min(fee, dto.amount)
+    const amount = Math.round((dto.amount - feeWithheld) * 100) / 100
+    if (amount <= 0) {
+      throw new UnprocessableEntityException(
+        paymentFailure(
+          PaymentErrorCode.REFUND_EXCEEDS_PAID,
+          `The cancellation fee of ${fee.toFixed(2)} ${booking.currency} leaves nothing to refund on ${dto.item}`,
+          { refundable: 0 },
+        ),
+      )
+    }
     const now = this.clock.now()
     const id = crypto.randomUUID()
     const refund: RefundRecord = {
@@ -463,9 +495,9 @@ export class PaymentsRefundsService {
       reason: 'customer_request',
       method: 'original',
       status: 'requested',
-      amount: dto.amount,
+      amount,
       voucher_amount: 0,
-      fee_withheld: 0,
+      fee_withheld: feeWithheld,
       provider_refund_id: null,
       requested_by_user_id: userId,
       case_compensation_id: null,
@@ -481,9 +513,7 @@ export class PaymentsRefundsService {
         booking_reference: booking.reference,
         item: dto.item,
         customer_reason: dto.reason,
-        fare_rule: 'inside',
-        fare_rule_label: 'Inside rules',
-        fare_rule_note: 'This request is inside the fare rules.',
+        ...fareRule,
         paid_by: this.paidBy(booking, payment.total),
         card_brand: booking.card_brand,
         card_last4: booking.card_last4,
@@ -497,16 +527,64 @@ export class PaymentsRefundsService {
     }
     const saved = await this.repo.insertRefund(refund)
 
-    /* The refund table has no column for the line or the customer's own words, so they go in the audit trail with the request. */
+    /* The refund table has no column for the line, the customer's own words or the fare rule check, so they go in the audit trail with the request. */
     await this.writeAudit(userId, {
       action: 'create',
       entityType: 'refund',
       entityId: saved.id,
-      summary: `${referenceOf(saved)} requested: ${dto.amount.toFixed(2)} ${booking.currency} for ${dto.item} on ${booking.reference}`,
+      summary: `${referenceOf(saved)} requested: ${amount.toFixed(2)} ${booking.currency} for ${dto.item} on ${booking.reference}`,
       reason: dto.reason,
-      after: { status: 'requested', item: dto.item, amount: dto.amount, customer_reason: dto.reason, booking_reference: booking.reference },
+      after: {
+        status: 'requested',
+        item: dto.item,
+        amount,
+        fee_withheld: feeWithheld,
+        customer_reason: dto.reason,
+        booking_reference: booking.reference,
+        ...fareRule,
+      },
     })
     return this.toMyRefund(saved)
+  }
+
+  /**
+   * What Feature 4's fare rules say about a request, from the rules frozen on the coupon's quote. Only a fare line has a
+   * quote; any other line, or a quote Feature 4 cannot read, reads as inside the rules and staff decide. A fare the rules
+   * do not refund is outside them, so approving it is an override. `fee` is the cancellation fee to keep, 0 when none.
+   */
+  private async checkFareRule(
+    line: RefundableLine,
+  ): Promise<Pick<RefundContext, 'fare_rule' | 'fare_rule_label' | 'fare_rule_note'> & { fee: number }> {
+    const inside = {
+      fare_rule: 'inside' as const,
+      fare_rule_label: 'Inside rules',
+      fare_rule_note: 'This request is inside the fare rules.',
+      fee: 0,
+    }
+    if (!line.fare_quote_id || !this.fareRules) return inside
+    try {
+      const rule = await this.fareRules.fee(line.fare_quote_id, 'cancel')
+      if (!rule.allowed) {
+        return {
+          fare_rule: 'outside',
+          fare_rule_label: 'Outside rules (non-refundable fare)',
+          fare_rule_note: 'The fare rules on this booking do not allow a refund, so approving it is an override.',
+          fee: 0,
+        }
+      }
+      const fee = rule.fee ?? 0
+      return {
+        ...inside,
+        fare_rule_note:
+          fee > 0
+            ? `The fare is refundable. Its fare rules keep a cancellation fee of ${fee.toFixed(2)} ${rule.currency}, taken off this refund.`
+            : 'The fare is refundable with no cancellation fee.',
+        fee,
+      }
+    } catch (error) {
+      this.logger.warn(`Fare rule check for quote ${line.fare_quote_id} failed: ${String(error)}`)
+      return { ...inside, fare_rule_note: 'The fare rules could not be read for this fare, so staff decide.' }
+    }
   }
 
   /**
@@ -879,16 +957,33 @@ export class PaymentsRefundsService {
   async listMyRefundable(userId: string): Promise<RefundableListDto> {
     const customerId = await this.repo.resolveCustomerId(userId)
     const payments = customerId ? await this.repo.listRefundable(customerId) : []
-    const items = payments
-      .map((payment) => ({
-        booking_reference: payment.booking.reference,
-        currency: payment.booking.currency,
-        total: payment.total,
-        lines: payment.lines
-          .filter((line) => line.remaining > 0)
-          .map((line) => ({ description: line.description, amount: line.amount, remaining: line.remaining })),
-      }))
-      .filter((payment) => payment.lines.length > 0)
+    const items = (
+      await Promise.all(
+        payments.map(async (payment) => ({
+          booking_reference: payment.booking.reference,
+          currency: payment.booking.currency,
+          total: payment.total,
+          lines: await Promise.all(
+            payment.lines
+              .filter((line) => line.remaining > 0)
+              .map(async (line) => {
+                /* The same check the request runs, so the estimate matches what the request will be for. */
+                const { fee, fare_rule, fare_rule_note } = await this.checkFareRule(line)
+                const kept = Math.min(fee, line.remaining)
+                return {
+                  description: line.description,
+                  amount: line.amount,
+                  remaining: line.remaining,
+                  fare_rule,
+                  fare_rule_note,
+                  fee: kept,
+                  estimated_return: fare_rule === 'outside' ? 0 : Math.round((line.remaining - kept) * 100) / 100,
+                }
+              }),
+          ),
+        })),
+      )
+    ).filter((payment) => payment.lines.length > 0)
     return { items, total: items.length }
   }
 
@@ -1083,6 +1178,11 @@ export class PaymentsRefundsService {
   /* ---- Feature 13: paying a compensation decision ---------------------------------------------------------- */
 
   /** Feature 13 hears here how a decision's card refund ended when the provider answers after `payCaseCompensation` returned. */
+  /** Feature 3 registers how a booking is cancelled once a refund of one of its fares is approved. */
+  registerBookingCanceller(canceller: BookingCanceller): void {
+    this.bookingCanceller = canceller
+  }
+
   onCaseCompensationSettled(listener: (caseCompensationId: string, outcome: CompensationOutcome) => Promise<unknown>): void {
     this.compensationSettled = listener
   }

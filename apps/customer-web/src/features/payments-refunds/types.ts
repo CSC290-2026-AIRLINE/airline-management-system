@@ -80,6 +80,14 @@ export interface RefundableLine {
   amount: number
   /** What is left to ask for: the cost less the refunds that are not rejected or failed. */
   remaining: number
+  /** `outside` when the fare rules do not refund it: staff decide, and may override. */
+  fare_rule: 'inside' | 'outside'
+  /** What the fare rules say, in a sentence. */
+  fare_rule_note: string
+  /** The cancellation fee the fare rules keep, 0 when none. */
+  fee: number
+  /** What would come back: what is left less the fee, or 0 when outside the rules. */
+  estimated_return: number
 }
 
 /** A captured payment of the customer's, with the lines that still have something to refund. */

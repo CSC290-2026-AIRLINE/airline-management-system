@@ -4,6 +4,7 @@ import { capturedPostings, writePostings } from './finance-journal'
 import { DbService } from '@backend/db/db.service'
 import type { Prisma } from '@backend/db/generated/prisma/client'
 import type { CheckoutLine } from './payment.gateway'
+import type { PromoUse } from './promo-release.port'
 import { LIVE_STATUSES, type PaymentRepository } from './payment.repository'
 import type {
   PaymentAttemptRecord,
@@ -64,6 +65,16 @@ export class PrismaPaymentRepository implements PaymentRepository {
   private readonly exceptions = new Map<string, PaymentExceptionRecord>()
 
   constructor(private readonly db: DbService) {}
+
+  async findPromoUses(bookingId: string): Promise<PromoUse[]> {
+    const [booking, coupons] = await Promise.all([
+      this.db.booking.findUnique({ where: { id: bookingId }, select: { booking_reference: true } }),
+      this.db.booking_coupon.findMany({ where: { booking_id: bookingId }, select: { fare_quote: { select: { promo_code_id: true } } } }),
+    ])
+    if (!booking) return []
+    const ids = new Set(coupons.map((coupon) => coupon.fare_quote?.promo_code_id).filter((id): id is string => !!id))
+    return [...ids].map((promo_code_id) => ({ promo_code_id, booking_ref: booking.booking_reference }))
+  }
 
   async findOnboardCheckoutLines(paymentId: string): Promise<CheckoutLine[]> {
     const lines = await this.db.product_order_line.findMany({

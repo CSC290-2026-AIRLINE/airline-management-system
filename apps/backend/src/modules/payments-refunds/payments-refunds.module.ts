@@ -6,6 +6,8 @@ import { CustomerServiceModule } from '@backend/modules/customer-service/custome
 import { CustomerServiceService } from '@backend/modules/customer-service/customer-service.service'
 import { PaymentsCheckoutModule } from '@backend/modules/payments-checkout/payments-checkout.module'
 import { PaymentsCheckoutService } from '@backend/modules/payments-checkout/payments-checkout.service'
+import { PricingModule } from '@backend/modules/pricing/pricing.module'
+import { FareQuoteService } from '@backend/modules/pricing/fare-quote/fare-quote.service'
 import { PaymentsRefundsService } from './payments-refunds.service'
 import { CustomerRefundsController, RefundRequestsController, RefundsController, VouchersController } from './refunds.controller'
 import { StaffRefundsController } from './staff-refunds.controller'
@@ -16,6 +18,7 @@ import { CargoRefundAdapter } from './cargo-refund.adapter'
 import { OnboardPaymentsAdapter } from './onboard-payments.adapter'
 import { REFUND_REPOSITORY } from './refund-repository.interface'
 import { CARD_REFUND_PORT } from './card-refund.port'
+import { FARE_RULE_PORT } from './fare-rule.port'
 
 /**
  * Feature 5b's module: refunds, vouchers and compensation, and the REST surface the frontends read.
@@ -35,12 +38,15 @@ import { CARD_REFUND_PORT } from './card-refund.port'
  * `CustomerServiceModule` (Feature 13) is imported so 5b pays its compensation decisions: Feature 13 hands each decision to
  * `payCaseCompensation` and 5b reports a card refund that ends later back to `recordCompensationResult`. Feature 13 never
  * imports this module, so the dependency runs one way.
+ *
+ * `PricingModule` (Feature 4) is imported for `FARE_RULE_PORT`: a customer's refund request on a fare is checked against
+ * the fare rules frozen on the coupon's quote. Feature 4 never imports this module.
  */
 /** How often 5b looks for cancelled flights it has not refunded. A real-clock timer: the work is idempotent. */
 const FLIGHT_CANCEL_POLL_MS = 30_000
 
 @Module({
-  imports: [AdminConsoleModule, AuditModule, CustomerServiceModule, PaymentsCheckoutModule],
+  imports: [AdminConsoleModule, AuditModule, CustomerServiceModule, PaymentsCheckoutModule, PricingModule],
   controllers: [RefundsController, VouchersController, RefundRequestsController, CustomerRefundsController, StaffRefundsController],
   providers: [
     PaymentsRefundsService,
@@ -49,6 +55,8 @@ const FLIGHT_CANCEL_POLL_MS = 30_000
     { provide: REFUND_REPOSITORY, useExisting: PrismaRefundRepository },
     // Money back to the card goes through 5a's provider.
     { provide: CARD_REFUND_PORT, useExisting: PaymentsCheckoutService },
+    // The fare rule check on a refund request is Feature 4's `quote-fee`.
+    { provide: FARE_RULE_PORT, useExisting: FareQuoteService },
     // Feature 3's refund port: a cancelled booking comes here.
     BookingRefundAdapter,
     // Feature 17's refund method: a cancelled or rejected cargo booking comes here.

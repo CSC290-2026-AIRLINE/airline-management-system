@@ -198,6 +198,9 @@ interface CatalogWire {
   catalogTime?: string
   cutoffAt: string
   orderWindowOpen: boolean
+  // Older servers do not send these two.
+  lastPaidOrderAt?: string
+  minPaymentMinutes?: number
   currency?: string
   settings: {
     mealService: CabinSetting['mealService']
@@ -264,6 +267,9 @@ export interface ShopData {
   setting: CabinSetting
   cutoffAt: string
   orderWindowOpen: boolean
+  // The last moment an order that needs a card can start, and the minutes a card payment needs.
+  lastPaidOrderAt?: string
+  minPaymentMinutes?: number
   clockOffsetMs?: number
   // The currency the backend uses for the catalog and new customer orders.
   currency: string
@@ -331,6 +337,8 @@ export async function fetchShop(booking: Booking, flightId: string, cabin: Cabin
     cutoffAt: wire.cutoffAt,
     clockOffsetMs: wire.catalogTime ? Date.parse(wire.catalogTime) - Date.now() : 0,
     orderWindowOpen: wire.orderWindowOpen,
+    lastPaidOrderAt: wire.lastPaidOrderAt,
+    minPaymentMinutes: wire.minPaymentMinutes,
     currency: wire.currency ?? 'THB',
   }
 }

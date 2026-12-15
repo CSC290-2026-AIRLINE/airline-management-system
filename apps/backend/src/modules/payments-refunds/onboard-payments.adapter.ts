@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { ConflictException, Injectable, Logger } from '@nestjs/common'
 import { DbService } from '@backend/db/db.service'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import type { PaymentRequest, PaymentsPort, PaymentStartResult } from '@backend/modules/onboard-products/common/cross-module-ports'
 import { messageAmount, queueCustomerMessage, receiptNumberOf } from '@backend/modules/payments-checkout/customer-messages'
 import { capturedPostings, writePostings } from '@backend/modules/payments-checkout/finance-journal'
+import { PaymentErrorCode } from '@backend/modules/payments-crew-pay/payments.errors'
 import { PaymentsCheckoutService } from '@backend/modules/payments-checkout/payments-checkout.service'
 import { PaymentsRefundsService } from './payments-refunds.service'
 
@@ -69,7 +70,11 @@ export class OnboardPaymentsAdapter implements PaymentsPort {
       return { paymentId: payment.id, status: 'pending' }
     } catch (error) {
       this.logger.warn(`Order ${request.reference} could not start a payment: ${String(error)}`)
-      return { paymentId: '', status: 'failed' }
+      // F5 needs a few minutes of hold to take a card; F12 tells the customer that, not just "not accepted".
+      const tooShort =
+        error instanceof ConflictException &&
+        (error.getResponse() as { error?: { code?: string } }).error?.code === PaymentErrorCode.HOLD_TOO_SHORT
+      return { paymentId: '', status: 'failed', ...(tooShort ? { reason: 'hold_too_short' as const } : {}) }
     }
   }
 
