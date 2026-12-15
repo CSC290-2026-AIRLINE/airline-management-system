@@ -17,6 +17,7 @@ import { ApiError, useBookingPnrApi } from '../api/client'
 import type { BookForCustomerRequest, HoldBookingResponse } from '../api/types'
 import { lookupMoney as money, ticketLabel } from '../booking-lookup/lookup-utils'
 import { isUnchangedSavedTraveller } from './staff-travellers'
+import { paymentAttemptIsDead, paymentResultMessage } from './payment-result'
 import { useCustomerSearch, useStaffCustomer, useStaffTravellerSaver, type StaffBookingCustomer } from './useStaffCustomers'
 import { clearBookingDraft, readBookingDraft, saveBookingDraft, type StaffBookingStep, type StaffPaymentAttempt } from './booking-draft'
 import { STAFF_BOOKING_STAGES } from './booking-stages'
@@ -377,7 +378,12 @@ function StaffBookingContent() {
         await refreshBookingStatus()
         return
       }
-      setPaymentError('The payment could not be completed, and the customer was not charged.')
+      if (paymentAttemptIsDead(result.status)) {
+        /* This key belongs to an ended payment; a retry must start a new payment with a fresh key. */
+        setPaymentAttempt(null)
+        setPaymentPage(null)
+      }
+      setPaymentError(paymentResultMessage(result.status))
       await refreshBookingStatus()
     } catch (cause) {
       setPaymentError(paymentErrorMessage(cause))
