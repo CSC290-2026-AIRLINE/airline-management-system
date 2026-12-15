@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config'
 import type { EnvConfig } from '@backend/config/env.validation'
 import { AdminConsoleModule } from '@backend/modules/admin-console/admin-console.module'
 import { AuditModule } from '@backend/modules/admin-console/audit/audit.module'
+import { PricingModule } from '@backend/modules/pricing/pricing.module'
+import { PromoCodeService } from '@backend/modules/pricing/promo-code/promo-code.service'
 import { AdminConsoleService } from '@backend/modules/admin-console/admin-console.service'
 import { BookingChargeAdapter } from './booking-charge.adapter'
 import { PaymentsCheckoutService } from './payments-checkout.service'
@@ -12,6 +14,7 @@ import { PaymentWebhookController } from './stripe-webhook.controller'
 import { StaffPaymentsController } from './staff-payments.controller'
 import { F5_SCREENS } from './guards/f5-screens'
 import { PAYMENT_REPOSITORY } from './payment.repository'
+import { PROMO_RELEASE_PORT } from './promo-release.port'
 import { PrismaPaymentRepository } from './prisma-payment.repository'
 import { FakePaymentGateway, PAYMENT_GATEWAY, type PaymentGateway } from './payment.gateway'
 import { StripePaymentGateway } from './stripe.gateway'
@@ -36,7 +39,7 @@ import { StripePaymentGateway } from './stripe.gateway'
 const MAINTENANCE_INTERVAL_MS = 30_000
 
 @Module({
-  imports: [AdminConsoleModule, AuditModule],
+  imports: [AdminConsoleModule, AuditModule, PricingModule],
   controllers: [ReceiptsController, PaymentsController, CustomerPaymentsController, StaffPaymentsController, PaymentWebhookController],
   providers: [
     PaymentsCheckoutService,
@@ -55,6 +58,8 @@ const MAINTENANCE_INTERVAL_MS = 30_000
     },
     // The real tables. `InMemoryPaymentRepository` is the drop-in the unit tests use.
     { provide: PAYMENT_REPOSITORY, useClass: PrismaPaymentRepository },
+    // Feature 4's promo codes: a booking fully refunded or voided gives its promo code uses back.
+    { provide: PROMO_RELEASE_PORT, useExisting: PromoCodeService },
   ],
   exports: [PaymentsCheckoutService, FakePaymentGateway, BookingChargeAdapter],
 })

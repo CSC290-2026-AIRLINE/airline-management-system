@@ -29,6 +29,8 @@ export const PAYMENT_REPOSITORY = 'PAYMENT_REPOSITORY'
  */
 export interface PaymentRepository {
   findOnboardCheckoutLines?(paymentId: string): Promise<import('./payment.gateway').CheckoutLine[]>
+  /** The promo codes a booking's coupons were priced with (Feature 4's quotes), for releasing their uses. */
+  findPromoUses?(bookingId: string): Promise<import('./promo-release.port').PromoUse[]>
   insert(payment: PaymentRecord): Promise<PaymentRecord>
   update(payment: PaymentRecord): Promise<PaymentRecord>
   findById(id: string): Promise<PaymentRecord | undefined>

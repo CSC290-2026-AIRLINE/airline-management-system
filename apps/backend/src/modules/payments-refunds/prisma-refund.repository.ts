@@ -17,6 +17,7 @@ import type {
   PaidOnFlight,
   PaidPayment,
   RefundablePayment,
+  RefundContext,
   RefundRecord,
   VoucherRecord,
 } from './refund.types'
@@ -106,14 +107,27 @@ function flag(json: Prisma.JsonValue | null | undefined, key: string): boolean {
   return json[key] === true
 }
 
+/** The fare rule check recorded with a request, or "inside, staff decide" when none was recorded. */
+function fareRuleOf(after: Prisma.JsonValue | null | undefined): Pick<RefundContext, 'fare_rule' | 'fare_rule_label' | 'fare_rule_note'> {
+  const rule = text(after, 'fare_rule')
+  if (rule === 'inside' || rule === 'outside') {
+    return { fare_rule: rule, fare_rule_label: text(after, 'fare_rule_label') ?? '', fare_rule_note: text(after, 'fare_rule_note') ?? '' }
+  }
+  return {
+    fare_rule: 'inside',
+    fare_rule_label: 'Inside rules',
+    fare_rule_note: 'No fare rule check is recorded for this refund, so staff decide.',
+  }
+}
+
 /**
  * Feature 5b's repository over the real tables: `refund`, `refund_line`, `compensation_voucher`, and the `payment` rows
  * they hang off.
  *
  * What the screens show but the tables do not hold is read from where it lives: the line from `refund_line` (or, for a
  * request, the audit trail), the customer's own words and the staff override from `audit_log`, the card from the
- * payment's attempt. The fare rule check is Feature 4's `quote-fee`, which is not connected, so every refund reads as
- * inside the rules and staff decide.
+ * payment's attempt. The fare rule check is Feature 4's `quote-fee`, run when the customer asks and recorded with the
+ * request; a refund with no check recorded reads as inside the rules and staff decide.
  */
 @Injectable()
 export class PrismaRefundRepository implements RefundRepository {
@@ -591,7 +605,14 @@ export class PrismaRefundRepository implements RefundRepository {
         },
         payment_line_payment_line_payment_idTopayment: {
           orderBy: { created_at: 'asc' },
-          select: { id: true, description: true, amount: true, refunded_amount: true },
+          select: {
+            id: true,
+            description: true,
+            amount: true,
+            refunded_amount: true,
+            line_type: true,
+            booking_coupon: { select: { fare_quote_id: true } },
+          },
         },
         /* A voucher given as goodwill (a staff adjustment as a voucher) is not money taken back out of the payment. */
         refund: {
@@ -612,6 +633,7 @@ export class PrismaRefundRepository implements RefundRepository {
               description: line.description,
               amount: num(line.amount),
               remaining: Math.max(0, num(line.amount) - num(line.refunded_amount)),
+              fare_quote_id: line.line_type === 'fare' ? (line.booking_coupon?.fare_quote_id ?? null) : null,
             }))
           : [
               {
@@ -696,9 +718,7 @@ export class PrismaRefundRepository implements RefundRepository {
         booking_reference: refOf(row.payment),
         item,
         customer_reason: text(created?.after, 'customer_reason'),
-        fare_rule: 'inside',
-        fare_rule_label: 'Inside rules',
-        fare_rule_note: "The fare rule check comes from Feature 4's quote and is not connected yet, so staff decide.",
+        ...fareRuleOf(created?.after),
         paid_by: attempt?.card_last4
           ? `Card ${attempt.card_last4} (${num(row.payment.amount_total).toFixed(2)}) · no voucher`
           : `Card (${num(row.payment.amount_total).toFixed(2)}) · no voucher`,
