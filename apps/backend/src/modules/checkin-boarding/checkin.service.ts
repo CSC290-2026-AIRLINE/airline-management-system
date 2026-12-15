@@ -500,6 +500,7 @@ export class CheckInService {
     if (record.status === 'on_hold' || record.status === 'denied') {
       throw new CheckInError(409, 'ON_HOLD', 'Security is holding this check-in')
     }
+    if (record.status === 'checked_in') throw invalidState('This check-in is already complete')
     if (record.status !== 'started') throw invalidState(message)
   }
 
