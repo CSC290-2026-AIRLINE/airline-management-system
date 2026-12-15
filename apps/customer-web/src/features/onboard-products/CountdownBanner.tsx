@@ -9,6 +9,10 @@ import { formatCountdown, formatDateTime } from './format'
 interface Props {
   cutoffAt: string | null
   isOpen: boolean
+  // True in the last minutes before the cutoff, when ordering is still open on the server but a card payment cannot finish.
+  closingSoon?: boolean
+  // The least time a card payment needs, in minutes.
+  minPaymentMinutes?: number
   clockOffsetMs?: number
   preorderEnabled?: boolean
   // The cabin's order window in hours, from its resolved cabin setting.
@@ -17,7 +21,16 @@ interface Props {
   timeZone?: string | null
 }
 
-export function CountdownBanner({ cutoffAt, isOpen, windowHours, timeZone, clockOffsetMs = 0, preorderEnabled }: Props) {
+export function CountdownBanner({
+  cutoffAt,
+  isOpen,
+  closingSoon,
+  minPaymentMinutes,
+  windowHours,
+  timeZone,
+  clockOffsetMs = 0,
+  preorderEnabled,
+}: Props) {
   // Captured once on mount; refreshed by the interval below. Capturing
   // via useState initializer avoids the "synchronous setState in effect"
   // rule — the value is stable for the first render, then the interval
@@ -35,9 +48,11 @@ export function CountdownBanner({ cutoffAt, isOpen, windowHours, timeZone, clock
         <AlertDescription className="col-start-2 text-muted-foreground">
           {preorderEnabled === false
             ? 'Preordering is unavailable in this cabin.'
-            : cutoffAt
-              ? `Preordering closed at ${formatDateTime(cutoffAt, timeZone)}.`
-              : 'Preordering is closed for this flight.'}
+            : closingSoon && cutoffAt
+              ? `Preordering is closed: orders need at least ${minPaymentMinutes ?? 3} minutes to pay before the ${formatDateTime(cutoffAt, timeZone)} cutoff.`
+              : cutoffAt
+                ? `Preordering closed at ${formatDateTime(cutoffAt, timeZone)}.`
+                : 'Preordering is closed for this flight.'}
         </AlertDescription>
       </Alert>
     )

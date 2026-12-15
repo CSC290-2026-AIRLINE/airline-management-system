@@ -62,6 +62,9 @@ type CatalogState =
       products: Product[]
       setting: CabinSetting
       cutoffAt: string
+      // The last moment an order that needs a card can start (the cutoff less the minutes a payment needs).
+      lastPaidOrderAt?: string
+      minPaymentMinutes?: number
       clockOffsetMs?: number
       orderWindowOpen: boolean
       currency: string
@@ -231,9 +234,20 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
     const refreshCatalog = () => {
       const currentRequest = ++request
       fetchShop(readyBooking, flight.id, flight.cabinClass, fetchWithAuth)
-        .then(({ products, setting, cutoffAt, orderWindowOpen, currency, clockOffsetMs }) => {
+        .then(({ products, setting, cutoffAt, lastPaidOrderAt, minPaymentMinutes, orderWindowOpen, currency, clockOffsetMs }) => {
           if (request !== currentRequest) return
-          setCatalogState({ kind: 'ready', flightId: flight.id, products, setting, cutoffAt, orderWindowOpen, currency, clockOffsetMs })
+          setCatalogState({
+            kind: 'ready',
+            flightId: flight.id,
+            products,
+            setting,
+            cutoffAt,
+            lastPaidOrderAt,
+            minPaymentMinutes,
+            orderWindowOpen,
+            currency,
+            clockOffsetMs,
+          })
         })
         .catch((error: unknown) => {
           if (request !== currentRequest) return
@@ -306,7 +320,11 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
     return () => window.clearInterval(timer)
   }, [])
   const pastCutoff = Boolean(shop?.cutoffAt) && nowMs + (shop?.clockOffsetMs ?? 0) >= new Date(shop?.cutoffAt ?? 0).getTime()
-  const isOpen = Boolean(shop?.setting.preorderEnabled && shop.orderWindowOpen && !pastCutoff)
+  // Ordering can stay open on the server for the last few minutes, but a card payment would be refused: say it is closed.
+  const pastLastPaidOrder =
+    Boolean(shop?.lastPaidOrderAt) && nowMs + (shop?.clockOffsetMs ?? 0) >= new Date(shop?.lastPaidOrderAt ?? 0).getTime()
+  const closingSoon = pastLastPaidOrder && !pastCutoff
+  const isOpen = Boolean(shop?.setting.preorderEnabled && shop.orderWindowOpen && !pastCutoff && !pastLastPaidOrder)
 
   const catalog: { kind: 'loading' | 'error' | 'ready'; products: Product[]; setting: CabinSetting | null; error: string | null } =
     catalogState.kind === 'ready' && catalogState.flightId === selectedFlightId
@@ -609,6 +627,8 @@ export function AddExtraServicesPage({ reference, cart: cartPreset, f5: f5Preset
       <CountdownBanner
         cutoffAt={cutoffAt}
         isOpen={isOpen}
+        closingSoon={closingSoon}
+        minPaymentMinutes={shop?.minPaymentMinutes}
         clockOffsetMs={shop?.clockOffsetMs}
         preorderEnabled={shop?.setting.preorderEnabled}
         windowHours={shop?.setting.orderWindowHours ?? null}

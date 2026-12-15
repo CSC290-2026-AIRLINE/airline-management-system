@@ -8,6 +8,7 @@
 import {
   cutoffAt,
   isOrderWindowOpen,
+  lastPaidOrderAt,
   orderExpiresAt,
   priceBasisFor,
   priceLine,
@@ -163,5 +164,24 @@ describe('isOrderWindowOpen', () => {
     const cutoff = new Date('2026-11-02T00:00:00.000Z')
     expect(isOrderWindowOpen(cutoff, cutoff)).toBe(false)
     expect(isOrderWindowOpen(new Date('2026-11-03T00:00:00.000Z'), cutoff)).toBe(false)
+  })
+})
+
+describe('lastPaidOrderAt', () => {
+  const cutoff = new Date('2026-12-15T10:55:00Z')
+
+  it('is the cutoff less the minutes a card payment needs', () => {
+    expect(lastPaidOrderAt(cutoff, 3)).toEqual(new Date('2026-12-15T10:52:00Z'))
+  })
+
+  it('leaves the cutoff alone when no time is needed', () => {
+    expect(lastPaidOrderAt(cutoff, 0)).toEqual(cutoff)
+  })
+
+  it('closes ordering that needs a card from the last minutes, not from the cutoff', () => {
+    const last = lastPaidOrderAt(cutoff, 3)
+    expect(isOrderWindowOpen(new Date('2026-12-15T10:51:59Z'), last)).toBe(true)
+    expect(isOrderWindowOpen(new Date('2026-12-15T10:52:00Z'), last)).toBe(false)
+    expect(isOrderWindowOpen(new Date('2026-12-15T10:52:00Z'), cutoff)).toBe(true)
   })
 })

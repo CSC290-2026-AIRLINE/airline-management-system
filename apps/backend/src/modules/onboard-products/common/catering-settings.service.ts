@@ -22,6 +22,13 @@ export class CateringSettingsService {
     return Number.isFinite(minutes) && minutes > 0 ? minutes : 30
   }
 
+  /** `payment_setting.min_hold_minutes` (F5's): the least time a card payment can start with. Default 3. */
+  async minPaymentMinutes(): Promise<number> {
+    const row = await this.db.payment_setting.findUnique({ where: { key: 'min_hold_minutes' } })
+    const minutes = row ? Number(row.value) : Number.NaN
+    return Number.isFinite(minutes) && minutes >= 0 ? minutes : 3
+  }
+
   async baseCurrency(): Promise<string> {
     const row = await this.db.pricing_setting.findUnique({ where: { key: 'base_currency' } })
     const value = row?.value?.trim()
