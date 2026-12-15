@@ -171,7 +171,8 @@ export function readBookingDraft(): StaffBookingDraft | null {
     const stored = sessionStorage.getItem(STORAGE_KEY)
     if (!stored) return null
     const value: unknown = JSON.parse(stored)
-    if (!isRecord(value) || value.version !== VERSION) return null
+    // Version 2 had the same shape without `checkout`; keep in-progress drafts and upgrade them on the next save.
+    if (!isRecord(value) || (value.version !== 2 && value.version !== VERSION)) return null
     const accountId = isText(value.accountId) ? value.accountId : ''
     const itinerary = isItinerary(value.itinerary) ? value.itinerary : null
     const held = isHeld(value.held) ? value.held : null
