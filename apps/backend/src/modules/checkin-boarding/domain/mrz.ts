@@ -70,6 +70,11 @@ export function validateMrz(line1: string, line2: string, opts?: { todayYear?: n
   if (checkDigit(number) !== Number(l2[9])) {
     return fail('number', 'Passport number check digit does not match')
   }
+  // Only trailing filler is allowed, and travel_document keeps the last 4 characters, so shorter numbers are refused here.
+  const cleanNumber = number.replace(/<+$/, '')
+  if (!/^[A-Z0-9]{4,9}$/.test(cleanNumber)) {
+    return fail('number', 'Passport number must be 4 to 9 letters or digits')
+  }
   const dob = l2.slice(13, 19)
   if (checkDigit(dob) !== Number(l2[19])) {
     return fail('date_of_birth', 'Date of birth check digit does not match')
@@ -98,8 +103,6 @@ export function validateMrz(line1: string, line2: string, opts?: { todayYear?: n
 
   const sexChar = l2[20]
   const sex: 'M' | 'F' | 'X' = sexChar === 'M' || sexChar === 'F' ? sexChar : 'X'
-
-  const cleanNumber = number.replace(/<+$/, '')
 
   return {
     ok: true,
