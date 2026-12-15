@@ -22,6 +22,7 @@ import { useSimulationDefaults } from '../hooks/useSimulationDefaults'
 import { useAppliedFilters } from '../hooks/useAppliedFilters'
 import { dataAsOf, formatCompact, formatCount, formatDateRange, formatPercent, formatThb, periodLabel } from '../lib-format'
 import { maintenanceReason } from '../lib-maintenance'
+import { inServiceAircraft } from '../lib-aircraft'
 import { CHART_GRID, KPI_GRID, TABLE_GRID } from '../lib-styles'
 
 /**
@@ -402,14 +403,16 @@ export function AircraftUseView() {
   const setFilters = (next: FilterState) => setShared({ ...next, routeId: shared.routeId })
   const data = useBiLoad(`aircraft-use|${JSON.stringify(filters)}`, () => api.getAircraftUse(filters))
   const body = data.data ?? data.previousData
-  const aircraft = body?.aircraft ?? []
+  const allAircraft = body?.aircraft ?? []
+  // The fleet count and the ranking leave out aircraft that were not in service on any day of the range.
+  const aircraft = inServiceAircraft(allAircraft)
   const hours = aircraft.reduce((t, a) => t + a.hours_flown, 0)
   const availableDays = aircraft.reduce((t, a) => t + a.available_days, 0)
   const outDays = aircraft.reduce((t, a) => t + a.out_of_service_days, 0)
   const ranked = [...aircraft].sort((a, b) => (a.hours_per_day ?? 0) - (b.hours_per_day ?? 0))
   const lowUse = aircraft.filter((a) => a.hours_per_day !== null && a.hours_per_day < IDLE_HOURS_PER_DAY)
   const weeks = body?.weeks ?? []
-  const tailOf = (id: string) => aircraft.find((a) => a.aircraft_id === id)
+  const tailOf = (id: string) => allAircraft.find((a) => a.aircraft_id === id)
   const downtime = body?.downtime ?? []
   const downtimePager = usePager(downtime, DOWNTIME_PAGE_SIZE)
   const range = formatDateRange(filters.from, filters.to)
@@ -422,7 +425,7 @@ export function AircraftUseView() {
       onFiltersChange={setFilters}
       onReload={data.retry}
       csv="aircraft-use"
-      hasData={aircraft.length > 0}
+      hasData={allAircraft.length > 0}
       fleetWide
     >
       <BiSectionState
@@ -431,7 +434,7 @@ export function AircraftUseView() {
         error={data.error}
         onRetry={data.retry}
         empty={!data.loading && !data.error && aircraft.length === 0}
-        emptyTitle="No aircraft in the copy yet."
+        emptyTitle={allAircraft.length === 0 ? 'No aircraft in the copy yet.' : 'No aircraft in service in these dates.'}
       />
       {body && aircraft.length > 0 && (
         <>
@@ -467,7 +470,7 @@ export function AircraftUseView() {
               }
             />
           </section>
-          <MarkForMaintenance aircraft={aircraft} />
+          <MarkForMaintenance aircraft={allAircraft} />
           <div id={RANKED_ID} className="scroll-mt-4">
             <RankBars
               itemName="aircraft"
