@@ -37,6 +37,18 @@ function statusOf(error: unknown): number | null {
 }
 
 /**
+ * Where a hosted checkout page comes back to: the customer app's payment result screen, or, when a staff member takes
+ * the payment for a held booking, the staff booking lookup opened on that reference.
+ */
+export function checkoutResultUrl(paymentId: string, staffReference?: string): string {
+  const userType = staffReference ? 'staff' : 'customer'
+  const origin = Object.entries(APP_ORIGINS).find(([, config]) => config.userType === userType)?.[0] ?? ''
+  return staffReference
+    ? `${origin}/booking-lookup?reference=${encodeURIComponent(staffReference)}`
+    : `${origin}/payments/result?payment=${encodeURIComponent(paymentId)}`
+}
+
+/**
  * The checkout of a flight booking (source feature 3), between Feature 3 and Feature 5a.
  *
  * It reads the held booking (status, payment type, hold end, and the coupons with their `price_total`), writes the
@@ -89,7 +101,7 @@ export class BookingCheckoutService {
       select: { customer_id: true, customer: { select: { user_id: true } } },
     })
     if (!booking) throw new NotFoundException(paymentFailure(PaymentErrorCode.BOOKING_NOT_FOUND, `Booking ${reference} not found`))
-    return this.checkoutFor(booking.customer_id, booking.customer.user_id, idempotencyKey, dto)
+    return this.checkoutFor(booking.customer_id, booking.customer.user_id, idempotencyKey, dto, reference.toUpperCase())
   }
 
   private async checkoutFor(
@@ -97,6 +109,7 @@ export class BookingCheckoutService {
     userId: string,
     idempotencyKey: string | undefined,
     dto: CheckoutDto,
+    staffReference?: string,
   ): Promise<CheckoutResultDto> {
     if (!idempotencyKey?.trim()) {
       throw new UnprocessableEntityException(
@@ -108,7 +121,7 @@ export class BookingCheckoutService {
 
     // The same key from the same customer is the same checkout, whatever happened to the booking since.
     const replay = await this.payments.findPaymentByKey(customer.id, key)
-    if (replay) return this.proceed(userId, replay)
+    if (replay) return this.proceed(userId, replay, staffReference)
 
     if (dto.cargo_booking_id) return this.cargoCheckout(customer.id, userId, key, dto)
     if (dto.payment_id) return this.payExisting(customer.id, userId, dto.payment_id)
@@ -186,7 +199,7 @@ export class BookingCheckoutService {
       lines,
       expires_at: booking.hold_expires_at,
     })
-    return this.proceed(userId, payment)
+    return this.proceed(userId, payment, staffReference)
   }
 
   /**
@@ -205,13 +218,12 @@ export class BookingCheckoutService {
   }
 
   /** A payment that needs the customer's card goes to the hosted page; any other is settled on the spot. */
-  private async proceed(userId: string, payment: PaymentRecord): Promise<CheckoutResultDto> {
+  private async proceed(userId: string, payment: PaymentRecord, staffReference?: string): Promise<CheckoutResultDto> {
     if (payment.status !== 'created') {
       return { payment_id: payment.id, status: payment.status, checkout_url: null, insurance_policy: await this.policyOf(payment) }
     }
     if (payment.card_amount > 0 && this.payments.usesHostedCheckout()) {
-      const origin = Object.entries(APP_ORIGINS).find(([, config]) => config.userType === 'customer')?.[0] ?? ''
-      const result = `${origin}/payments/result?payment=${encodeURIComponent(payment.id)}`
+      const result = checkoutResultUrl(payment.id, staffReference)
       // The same checkout asked again keeps the page it already has: ending it would strand a browser already sent there.
       const started = await this.payments.startCheckout(
         userId,

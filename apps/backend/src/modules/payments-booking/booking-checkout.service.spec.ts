@@ -1,0 +1,124 @@
+import { APP_ORIGINS } from '@backend/auth/auth.constants'
+import type { DbService } from '@backend/db/db.service'
+import type { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
+import type { ReleaseService } from '@backend/modules/booking-pnr/confirm/release.service'
+import type { ConfirmService } from '@backend/modules/booking-pnr/confirm/confirm.service'
+import type { BookingInsuranceService } from '@backend/modules/booking-pnr/insurance/insurance.service'
+import type { PaymentsCheckoutService } from '@backend/modules/payments-checkout/payments-checkout.service'
+import type { PaymentRecord } from '@backend/modules/payments-checkout/payment.types'
+import { BookingCheckoutService, checkoutResultUrl } from './booking-checkout.service'
+import type { CheckoutDto } from './dto/checkout.dto'
+
+jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
+
+const originOf = (userType: 'customer' | 'staff') =>
+  Object.entries(APP_ORIGINS).find(([, config]) => config.userType === userType)?.[0] ?? ''
+
+const dto = (reference: string) => ({ booking_reference: reference }) as CheckoutDto
+
+const createdPayment = {
+  id: 'pay-1',
+  status: 'created',
+  card_amount: 100,
+} as unknown as PaymentRecord
+
+const booking = {
+  id: 'booking-1',
+  customer_id: 'cust-1',
+  status: 'held',
+  payment_type: 'cash',
+  currency: 'THB',
+  hold_expires_at: new Date('2026-12-15T10:15:00Z'),
+}
+
+function setup() {
+  const db = {
+    customer: { findFirst: jest.fn().mockResolvedValue({ id: 'cust-1' }) },
+    booking: {
+      findUnique: jest
+        .fn()
+        .mockImplementation((args: { select?: Record<string, unknown> }) =>
+          Promise.resolve('customer' in (args.select ?? {}) ? { customer_id: 'cust-1', customer: { user_id: 'customer-user' } } : booking),
+        ),
+    },
+    booking_coupon: { findMany: jest.fn().mockResolvedValue([{ id: 'cp-1', price_total: 100 }]) },
+  }
+  const payments = {
+    registerSellerConfirmation: jest.fn(),
+    registerSellerRelease: jest.fn(),
+    registerSellerCaptured: jest.fn(),
+    findPaymentByKey: jest.fn().mockResolvedValue(undefined),
+    findLivePaymentForPurchase: jest.fn().mockResolvedValue(undefined),
+    createPayment: jest.fn().mockResolvedValue(createdPayment),
+    cancelUnpaid: jest.fn(),
+    usesHostedCheckout: jest.fn().mockReturnValue(true),
+    startCheckout: jest.fn().mockResolvedValue({ payment_id: 'pay-1', checkout_url: 'https://pay.test/c/cs_1' }),
+    settleWithSeller: jest.fn(),
+  }
+  const clock = { now: () => new Date('2026-12-15T10:00:00Z') }
+  const service = new BookingCheckoutService(
+    db as unknown as DbService,
+    clock as unknown as SimulationClock,
+    payments as unknown as PaymentsCheckoutService,
+    {} as unknown as ConfirmService,
+    {} as unknown as ReleaseService,
+    {} as unknown as BookingInsuranceService,
+  )
+  return { service, db, payments }
+}
+
+describe('checkoutResultUrl', () => {
+  it('sends a customer checkout back to the customer app payment result', () => {
+    expect(checkoutResultUrl('pay-1')).toBe(`${originOf('customer')}/payments/result?payment=pay-1`)
+  })
+
+  it('sends a staff-made booking checkout back to the staff booking lookup for that reference', () => {
+    expect(checkoutResultUrl('pay-1', 'AB12CD')).toBe(`${originOf('staff')}/booking-lookup?reference=AB12CD`)
+  })
+})
+
+describe('BookingCheckoutService hosted page return', () => {
+  it('keeps the customer app result screen for a customer paying their own booking', async () => {
+    const { service, payments } = setup()
+    await service.checkout('user-1', 'key-1', dto('AB12CD'))
+    expect(payments.startCheckout).toHaveBeenCalledWith(
+      'user-1',
+      'pay-1',
+      {
+        success_url: `${originOf('customer')}/payments/result?payment=pay-1&outcome=paid`,
+        cancel_url: `${originOf('customer')}/payments/result?payment=pay-1&outcome=cancelled`,
+      },
+      { reuseOpen: true },
+    )
+  })
+
+  it('returns a staff-taken booking payment to the staff booking lookup on that reference', async () => {
+    const { service, payments } = setup()
+    await service.staffCheckout('key-1', dto('ab12cd'))
+    expect(payments.startCheckout).toHaveBeenCalledWith(
+      'customer-user',
+      'pay-1',
+      {
+        success_url: `${originOf('staff')}/booking-lookup?reference=AB12CD&outcome=paid`,
+        cancel_url: `${originOf('staff')}/booking-lookup?reference=AB12CD&outcome=cancelled`,
+      },
+      { reuseOpen: true },
+    )
+  })
+
+  it('uses the staff return when an idempotency key replays an earlier staff checkout', async () => {
+    const { service, payments } = setup()
+    payments.findPaymentByKey.mockResolvedValue({ id: 'pay-replay', status: 'created', card_amount: 100 })
+    await service.staffCheckout('key-1', dto('AB12CD'))
+    expect(payments.createPayment).not.toHaveBeenCalled()
+    expect(payments.startCheckout).toHaveBeenCalledWith(
+      'customer-user',
+      'pay-replay',
+      {
+        success_url: `${originOf('staff')}/booking-lookup?reference=AB12CD&outcome=paid`,
+        cancel_url: `${originOf('staff')}/booking-lookup?reference=AB12CD&outcome=cancelled`,
+      },
+      { reuseOpen: true },
+    )
+  })
+})
