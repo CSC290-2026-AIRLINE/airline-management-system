@@ -73,6 +73,12 @@ export function CheckInFlow({ api, now = () => new Date() }: { api: CheckInApi; 
     try {
       const view = await api.start({ pnr, lastName, firstName })
       setCheckIn(view)
+      // A check-in that already has its boarding pass is reopened to show the pass again, not to redo the steps.
+      if (view.status === 'checked_in' || view.status === 'boarded') {
+        setPass(await api.boardingPass(view.id))
+        setStep(5)
+        return
+      }
       setStep(2)
     } catch (failure) {
       setError(toFlowError(failure))

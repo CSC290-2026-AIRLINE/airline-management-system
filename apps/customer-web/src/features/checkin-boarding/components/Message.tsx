@@ -18,7 +18,7 @@ const TITLES: Record<string, string> = {
   FORBIDDEN: 'Not allowed',
   EXCESS_UNPAID: 'The excess baggage fee is not paid',
   BAG_REFUSED: 'That bag cannot be accepted',
-  INVALID_STATE: 'This step is not available yet',
+  INVALID_STATE: 'This step is not available',
 }
 
 /** The window is shown in Bangkok time, the airline's base. */
