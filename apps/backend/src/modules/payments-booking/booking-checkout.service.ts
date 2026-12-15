@@ -44,21 +44,38 @@ function statusOf(error: unknown): number | null {
   return typeof candidate?.getStatus === 'function' ? candidate.getStatus() : null
 }
 
+/** Where a hosted checkout page returns: the customer result, or the staff page for the purchase being paid. */
+export type CheckoutReturnTarget =
+  { kind: 'customer' } | { kind: 'booking'; reference: string } | { kind: 'cargo'; cargoBookingId: string } | { kind: 'payment' }
+
+const CUSTOMER_RETURN: CheckoutReturnTarget = { kind: 'customer' }
+
 /**
  * Where a hosted checkout page comes back to: the customer app's payment result screen, or, when a staff member takes
- * the payment for a held booking, the staff booking lookup opened on that reference.
+ * the payment, the staff page for that booking, cargo booking or payment.
  */
 export function checkoutResultUrl(
   paymentId: string,
-  staffReference?: string,
+  target: CheckoutReturnTarget = CUSTOMER_RETURN,
   origins: Record<string, Pick<AppOriginConfig, 'userType'>> = APP_ORIGINS,
 ): string {
-  const userType = staffReference ? 'staff' : 'customer'
+  const userType = target.kind === 'customer' ? 'customer' : 'staff'
   const origin = Object.entries(origins).find(([, config]) => config.userType === userType)?.[0]
   if (!origin) throw new InternalServerErrorException(`No ${userType} web origin is configured`)
-  return staffReference
-    ? `${origin}/booking-lookup?reference=${encodeURIComponent(staffReference)}`
-    : `${origin}/payments/result?payment=${encodeURIComponent(paymentId)}`
+  switch (target.kind) {
+    case 'customer':
+      return `${origin}/payments/result?payment=${encodeURIComponent(paymentId)}`
+    case 'booking':
+      return `${origin}/booking-lookup?reference=${encodeURIComponent(target.reference)}`
+    case 'cargo':
+      return `${origin}/cargo/bookings/${encodeURIComponent(target.cargoBookingId)}`
+    case 'payment':
+      return `${origin}/payments/lookup/${encodeURIComponent(paymentId)}`
+  }
+}
+
+function withOutcome(url: string, outcome: 'paid' | 'cancelled'): string {
+  return `${url}${url.includes('?') ? '&' : '?'}outcome=${outcome}`
 }
 
 /**
@@ -103,10 +120,27 @@ export class BookingCheckoutService {
     if (dto.cargo_booking_id) {
       const cargo = await this.db.cargo_booking.findUnique({
         where: { id: dto.cargo_booking_id },
-        select: { customer_id: true, customer: { select: { user_id: true } } },
+        select: { id: true, customer_id: true, customer: { select: { user_id: true } } },
       })
       if (!cargo) throw new NotFoundException(paymentFailure(PaymentErrorCode.CARGO_NOT_PAYABLE, 'Cargo booking not found'))
-      return this.checkoutFor(cargo.customer_id, cargo.customer.user_id, idempotencyKey, dto)
+      return this.checkoutFor(cargo.customer_id, cargo.customer.user_id, idempotencyKey, dto, {
+        kind: 'cargo',
+        cargoBookingId: cargo.id,
+      })
+    }
+    if (dto.payment_id) {
+      const payment = await this.payments.findPaymentById(dto.payment_id)
+      if (!payment?.payer_customer_id) {
+        throw new NotFoundException(paymentFailure(PaymentErrorCode.PAYMENT_NOT_FOUND, `Payment ${dto.payment_id} not found`))
+      }
+      const customer = await this.db.customer.findFirst({
+        where: { id: payment.payer_customer_id, deleted_at: null },
+        select: { user_id: true },
+      })
+      if (!customer) {
+        throw new NotFoundException(paymentFailure(PaymentErrorCode.PAYMENT_NOT_FOUND, `Payment ${dto.payment_id} not found`))
+      }
+      return this.checkoutFor(payment.payer_customer_id, customer.user_id, idempotencyKey, dto, { kind: 'payment' })
     }
     const reference = dto.booking_reference ?? ''
     const booking = await this.db.booking.findUnique({
@@ -114,7 +148,10 @@ export class BookingCheckoutService {
       select: { customer_id: true, customer: { select: { user_id: true } } },
     })
     if (!booking) throw new NotFoundException(paymentFailure(PaymentErrorCode.BOOKING_NOT_FOUND, `Booking ${reference} not found`))
-    return this.checkoutFor(booking.customer_id, booking.customer.user_id, idempotencyKey, dto, reference.toUpperCase())
+    return this.checkoutFor(booking.customer_id, booking.customer.user_id, idempotencyKey, dto, {
+      kind: 'booking',
+      reference: reference.toUpperCase(),
+    })
   }
 
   private async checkoutFor(
@@ -122,7 +159,7 @@ export class BookingCheckoutService {
     userId: string,
     idempotencyKey: string | undefined,
     dto: CheckoutDto,
-    staffReference?: string,
+    returnTarget: CheckoutReturnTarget = CUSTOMER_RETURN,
   ): Promise<CheckoutResultDto> {
     if (!idempotencyKey?.trim()) {
       throw new UnprocessableEntityException(
@@ -134,10 +171,10 @@ export class BookingCheckoutService {
 
     // The same key from the same customer is the same checkout, whatever happened to the booking since.
     const replay = await this.payments.findPaymentByKey(customer.id, key)
-    if (replay) return this.proceed(userId, replay, staffReference)
+    if (replay) return this.proceed(userId, replay, returnTarget)
 
-    if (dto.cargo_booking_id) return this.cargoCheckout(customer.id, userId, key, dto)
-    if (dto.payment_id) return this.payExisting(customer.id, userId, dto.payment_id)
+    if (dto.cargo_booking_id) return this.cargoCheckout(customer.id, userId, key, dto, returnTarget)
+    if (dto.payment_id) return this.payExisting(customer.id, userId, dto.payment_id, returnTarget)
     const reference = dto.booking_reference ?? ''
 
     const booking = await this.db.booking.findUnique({
@@ -212,7 +249,7 @@ export class BookingCheckoutService {
       lines,
       expires_at: booking.hold_expires_at,
     })
-    return this.proceed(userId, payment, staffReference)
+    return this.proceed(userId, payment, returnTarget)
   }
 
   /**
@@ -231,17 +268,21 @@ export class BookingCheckoutService {
   }
 
   /** A payment that needs the customer's card goes to the hosted page; any other is settled on the spot. */
-  private async proceed(userId: string, payment: PaymentRecord, staffReference?: string): Promise<CheckoutResultDto> {
+  private async proceed(
+    userId: string,
+    payment: PaymentRecord,
+    returnTarget: CheckoutReturnTarget = CUSTOMER_RETURN,
+  ): Promise<CheckoutResultDto> {
     if (payment.status !== 'created') {
       return { payment_id: payment.id, status: payment.status, checkout_url: null, insurance_policy: await this.policyOf(payment) }
     }
     if (payment.card_amount > 0 && this.payments.usesHostedCheckout()) {
-      const result = checkoutResultUrl(payment.id, staffReference)
+      const result = checkoutResultUrl(payment.id, returnTarget)
       // The same checkout asked again keeps the page it already has: ending it would strand a browser already sent there.
       const started = await this.payments.startCheckout(
         userId,
         payment.id,
-        { success_url: `${result}&outcome=paid`, cancel_url: `${result}&outcome=cancelled` },
+        { success_url: withOutcome(result, 'paid'), cancel_url: withOutcome(result, 'cancelled') },
         { reuseOpen: true },
       )
       return { payment_id: payment.id, status: 'created', checkout_url: started.checkout_url, insurance_policy: null }
@@ -255,7 +296,13 @@ export class BookingCheckoutService {
    * `quoted_charge` as it was written at the hold, and the payment expires when the 15-minute hold does. The card is
    * captured only after 17's booking moves from `held` to `booked` (see `CargoSellerService`).
    */
-  private async cargoCheckout(customerId: string, userId: string, key: string, dto: CheckoutDto): Promise<CheckoutResultDto> {
+  private async cargoCheckout(
+    customerId: string,
+    userId: string,
+    key: string,
+    dto: CheckoutDto,
+    returnTarget: CheckoutReturnTarget,
+  ): Promise<CheckoutResultDto> {
     const cargo = await this.db.cargo_booking.findUnique({
       where: { id: dto.cargo_booking_id },
       select: { id: true, customer_id: true, quoted_charge: true, currency: true, hold_expires_at: true, booking_ref: true },
@@ -295,14 +342,19 @@ export class BookingCheckoutService {
       lines: [{ line_type: 'cargo_freight', description: `Air freight ${cargo.booking_ref}`, amount: total }],
       expires_at: cargo.hold_expires_at,
     })
-    return this.proceed(userId, payment)
+    return this.proceed(userId, payment, returnTarget)
   }
 
   /**
    * Pays a payment another feature already started for this customer (an onboard order). Only the payer reaches it, and only
    * while it is still `created`. Flight and cargo payments are made through their own booking, never by id.
    */
-  private async payExisting(customerId: string, userId: string, paymentId: string): Promise<CheckoutResultDto> {
+  private async payExisting(
+    customerId: string,
+    userId: string,
+    paymentId: string,
+    returnTarget: CheckoutReturnTarget,
+  ): Promise<CheckoutResultDto> {
     const payment = await this.payments.findPaymentForPayer(paymentId, customerId)
     if (!payment) throw new NotFoundException(paymentFailure(PaymentErrorCode.PAYMENT_NOT_FOUND, `Payment ${paymentId} not found`))
     if (payment.source_feature === 3 || payment.source_feature === 17 || payment.status !== 'created') {
@@ -310,7 +362,7 @@ export class BookingCheckoutService {
         paymentFailure(PaymentErrorCode.PAYMENT_NOT_PAYABLE, `Payment ${paymentId} cannot be paid this way`, { status: payment.status }),
       )
     }
-    return this.proceed(userId, payment)
+    return this.proceed(userId, payment, returnTarget)
   }
 
   /** Once a flight booking is paid, Feature 11 issues the travel insurance policy it is owed (included, or the add-on line). */

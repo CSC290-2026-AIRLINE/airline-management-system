@@ -43,12 +43,31 @@ function setup() {
         ),
     },
     booking_coupon: { findMany: jest.fn().mockResolvedValue([{ id: 'cp-1', price_total: 100 }]) },
+    cargo_booking: {
+      findUnique: jest.fn().mockImplementation((args: { select?: Record<string, unknown> }) =>
+        Promise.resolve(
+          'customer' in (args.select ?? {})
+            ? { id: 'cargo-1', customer_id: 'cust-1', customer: { user_id: 'customer-user' } }
+            : {
+                id: 'cargo-1',
+                customer_id: 'cust-1',
+                quoted_charge: 100,
+                currency: 'THB',
+                hold_expires_at: booking.hold_expires_at,
+                booking_ref: 'CB-000001',
+              },
+        ),
+      ),
+    },
+    cargo_shipment_event: { findFirst: jest.fn().mockResolvedValue({ status_after: 'held' }) },
   }
   const payments = {
     registerSellerConfirmation: jest.fn(),
     registerSellerRelease: jest.fn(),
     registerSellerCaptured: jest.fn(),
     findPaymentByKey: jest.fn().mockResolvedValue(undefined),
+    findPaymentById: jest.fn().mockResolvedValue(undefined),
+    findPaymentForPayer: jest.fn().mockResolvedValue(undefined),
     findLivePaymentForPurchase: jest.fn().mockResolvedValue(undefined),
     createPayment: jest.fn().mockResolvedValue(createdPayment),
     cancelUnpaid: jest.fn(),
@@ -74,12 +93,22 @@ describe('checkoutResultUrl', () => {
   })
 
   it('sends a staff-made booking checkout back to the staff booking lookup for that reference', () => {
-    expect(checkoutResultUrl('pay-1', 'AB12CD')).toBe(`${originOf('staff')}/booking-lookup?reference=AB12CD`)
+    expect(checkoutResultUrl('pay-1', { kind: 'booking', reference: 'AB12CD' })).toBe(
+      `${originOf('staff')}/booking-lookup?reference=AB12CD`,
+    )
+  })
+
+  it('sends staff cargo checkout back to the staff cargo booking', () => {
+    expect(checkoutResultUrl('pay-1', { kind: 'cargo', cargoBookingId: 'cargo-1' })).toBe(`${originOf('staff')}/cargo/bookings/cargo-1`)
+  })
+
+  it('sends a staff payment checkout back to the staff payment lookup', () => {
+    expect(checkoutResultUrl('pay-1', { kind: 'payment' })).toBe(`${originOf('staff')}/payments/lookup/pay-1`)
   })
 
   it('rejects a staff checkout when no staff web origin is configured', () => {
     const origins = Object.fromEntries(Object.entries(APP_ORIGINS).filter(([, config]) => config.userType === 'customer'))
-    expect(() => checkoutResultUrl('pay-1', 'AB12CD', origins)).toThrow(InternalServerErrorException)
+    expect(() => checkoutResultUrl('pay-1', { kind: 'booking', reference: 'AB12CD' }, origins)).toThrow(InternalServerErrorException)
   })
 
   it('rejects a customer checkout when no customer web origin is configured', () => {
@@ -112,6 +141,55 @@ describe('BookingCheckoutService hosted page return', () => {
       {
         success_url: `${originOf('staff')}/booking-lookup?reference=AB12CD&outcome=paid`,
         cancel_url: `${originOf('staff')}/booking-lookup?reference=AB12CD&outcome=cancelled`,
+      },
+      { reuseOpen: true },
+    )
+  })
+
+  it('returns staff cargo checkout to the staff cargo booking', async () => {
+    const { service, payments } = setup()
+    await service.staffCheckout('key-1', { cargo_booking_id: 'cargo-1' })
+    expect(payments.startCheckout).toHaveBeenCalledWith(
+      'customer-user',
+      'pay-1',
+      {
+        success_url: `${originOf('staff')}/cargo/bookings/cargo-1?outcome=paid`,
+        cancel_url: `${originOf('staff')}/cargo/bookings/cargo-1?outcome=cancelled`,
+      },
+      { reuseOpen: true },
+    )
+  })
+
+  it('returns staff existing-payment checkout to the staff payment lookup', async () => {
+    const { service, db, payments } = setup()
+    const existing = { id: 'pay-existing', payer_customer_id: 'cust-1', source_feature: 12, status: 'created', card_amount: 100 }
+    db.customer.findFirst.mockResolvedValue({ user_id: 'customer-user' })
+    payments.findPaymentById.mockResolvedValue(existing)
+    payments.findPaymentForPayer.mockResolvedValue(existing)
+    await service.staffCheckout('key-1', { payment_id: 'pay-existing' })
+    expect(payments.createPayment).not.toHaveBeenCalled()
+    expect(payments.startCheckout).toHaveBeenCalledWith(
+      'customer-user',
+      'pay-existing',
+      {
+        success_url: `${originOf('staff')}/payments/lookup/pay-existing?outcome=paid`,
+        cancel_url: `${originOf('staff')}/payments/lookup/pay-existing?outcome=cancelled`,
+      },
+      { reuseOpen: true },
+    )
+  })
+
+  it('keeps the customer return for a customer paying an existing payment', async () => {
+    const { service, payments } = setup()
+    const existing = { id: 'pay-existing', source_feature: 12, status: 'created', card_amount: 100 }
+    payments.findPaymentForPayer.mockResolvedValue(existing)
+    await service.checkout('user-1', 'key-1', { payment_id: 'pay-existing' })
+    expect(payments.startCheckout).toHaveBeenCalledWith(
+      'user-1',
+      'pay-existing',
+      {
+        success_url: `${originOf('customer')}/payments/result?payment=pay-existing&outcome=paid`,
+        cancel_url: `${originOf('customer')}/payments/result?payment=pay-existing&outcome=cancelled`,
       },
       { reuseOpen: true },
     )
