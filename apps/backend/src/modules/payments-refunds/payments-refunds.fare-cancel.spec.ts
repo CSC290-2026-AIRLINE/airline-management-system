@@ -7,7 +7,7 @@ import { RefundDecisionDto } from './dto/refund-action.dto'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
-/** REF-0121 is a customer's request waiting in the queue. Here it is tied to a fare line, as a real fare request is. */
+/** REF-0121 is a customer's request waiting in the queue. Here its line is a fare, as a real fare request's is. */
 async function setup(couponId: string | null = 'coupon-1') {
   const repo = new InMemoryRefundRepository()
   const clock = new SimulationClock()
@@ -18,7 +18,6 @@ async function setup(couponId: string | null = 'coupon-1') {
   }
   const svc = new PaymentsRefundsService(repo, clock, audit as unknown as AuditService)
   const request = (await repo.findRefundByReference('REF-0121'))!
-  request.payment_line_id = 'line-1'
   const findTicketCoupon = jest.spyOn(repo, 'findTicketCoupon').mockResolvedValue(couponId)
   const canceller = jest.fn().mockResolvedValue(undefined)
   svc.registerBookingCanceller(canceller)
@@ -34,7 +33,7 @@ describe('approving a refund of a fare cancels the booking', () => {
 
     await svc.decide('REF-0121', 'staff-1', decision(value))
 
-    expect(findTicketCoupon).toHaveBeenCalledWith('line-1')
+    expect(findTicketCoupon).toHaveBeenCalledWith(request.id)
     expect(canceller).toHaveBeenCalledWith({
       reference: request.context.booking_reference,
       couponId: 'coupon-1',

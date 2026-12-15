@@ -580,13 +580,14 @@ export class PrismaRefundRepository implements RefundRepository {
     }
   }
 
-  async findTicketCoupon(paymentLineId: string): Promise<string | null> {
-    if (!UUID.test(paymentLineId)) return null
-    const line = await this.db.payment_line.findUnique({
-      where: { id: paymentLineId },
-      select: { line_type: true, booking_coupon_id: true },
+  /** A stored refund names its line through `refund_line`, not the record's `payment_line_id`, so it is read from there. */
+  async findTicketCoupon(refundId: string): Promise<string | null> {
+    if (!UUID.test(refundId)) return null
+    const line = await this.db.refund_line.findFirst({
+      where: { refund_id: refundId, payment_line: { line_type: { in: ['fare', 'award_fee'] }, booking_coupon_id: { not: null } } },
+      select: { payment_line: { select: { booking_coupon_id: true } } },
     })
-    return line && (line.line_type === 'fare' || line.line_type === 'award_fee') ? line.booking_coupon_id : null
+    return line?.payment_line.booking_coupon_id ?? null
   }
 
   async resolveCustomerId(userId: string): Promise<string | undefined> {

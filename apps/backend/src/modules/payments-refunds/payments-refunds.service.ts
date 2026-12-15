@@ -197,8 +197,8 @@ export class PaymentsRefundsService {
      * Money back on a fare gives the ticket up, so Feature 3 cancels the booking first (refunding its other fares less the
      * fee). If it cannot (a passenger has checked in), the approval fails and nothing is paid.
      */
-    if (dto.decision !== 'reject' && refund.reason === 'customer_request' && refund.payment_line_id && this.bookingCanceller) {
-      const couponId = await this.repo.findTicketCoupon(refund.payment_line_id)
+    if (dto.decision !== 'reject' && refund.reason === 'customer_request' && this.bookingCanceller) {
+      const couponId = await this.repo.findTicketCoupon(refund.id)
       if (couponId) {
         await this.bookingCanceller({ reference: refund.context.booking_reference, couponId, actorId, reason: dto.reason })
       }

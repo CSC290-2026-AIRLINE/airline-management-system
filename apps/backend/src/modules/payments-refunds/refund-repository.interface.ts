@@ -74,8 +74,8 @@ export interface RefundRepository {
 
   /** The purchase a reference names, with the customer who paid. Undefined when no captured payment has that reference. */
   findBooking(reference: string): Promise<BookingInfo | undefined>
-  /** The coupon a fare or award-fee line pays for, so approving its refund can cancel the ticket. Null for any other line. */
-  findTicketCoupon(paymentLineId: string): Promise<string | null>
+  /** The coupon whose fare or award fee a refund gives back, so approving it can cancel the ticket. Null for any other line. */
+  findTicketCoupon(refundId: string): Promise<string | null>
   /** The customer a signed-in user is. Undefined for a user with no customer account. */
   resolveCustomerId(userId: string): Promise<string | undefined>
   /** The customer's captured payments, with what is left to ask money back for on each line. */

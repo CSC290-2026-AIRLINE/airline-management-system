@@ -135,8 +135,8 @@ export class InMemoryRefundRepository implements RefundRepository {
   }
 
   /** The mock lines are not tied to coupons, so no refund here cancels a ticket. */
-  findTicketCoupon(paymentLineId: string): Promise<string | null> {
-    void paymentLineId
+  findTicketCoupon(refundId: string): Promise<string | null> {
+    void refundId
     return Promise.resolve(null)
   }
 
