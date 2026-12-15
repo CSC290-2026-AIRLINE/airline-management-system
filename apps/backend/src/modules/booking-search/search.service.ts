@@ -43,6 +43,13 @@ export interface SearchOption {
 /** How many days ahead the destination fares look, starting tomorrow. */
 const DAYS_AHEAD = 20
 
+/** A route a customer can book: it is active, and so are both of its airports. */
+const ACTIVE_ROUTE = {
+  is_active: true,
+  airport_route_originToairport: { is_active: true },
+  airport_route_destinationToairport: { is_active: true },
+}
+
 export interface DestinationFare {
   code: string
   city: string
@@ -84,17 +91,31 @@ export class SearchService {
     return this.findOptions(request)
   }
 
+  /** Every airport a customer can fly from or to: those on an active route whose two ends are both active. */
+  async airports() {
+    const routes = await this.db.route.findMany({
+      where: ACTIVE_ROUTE,
+      select: {
+        airport_route_originToairport: { select: { iata_code: true, city: true, name: true } },
+        airport_route_destinationToairport: { select: { iata_code: true, city: true, name: true } },
+      },
+    })
+    const found = new Map<string, { code: string; city: string; name: string }>()
+    for (const route of routes) {
+      for (const airport of [route.airport_route_originToairport, route.airport_route_destinationToairport]) {
+        found.set(airport.iata_code, { code: airport.iata_code, city: airport.city, name: airport.name })
+      }
+    }
+    return { airports: [...found.values()].sort((a, b) => a.city.localeCompare(b.city) || a.code.localeCompare(b.code)) }
+  }
+
   /**
    * The cheapest bookable economy fare from one airport to each place its active routes reach, cheapest first. A
    * destination with no bookable fare in the window is left out. `origins` lists the airports that have a route.
    */
   async destinations(origin: string) {
     const routes = await this.db.route.findMany({
-      where: {
-        is_active: true,
-        airport_route_originToairport: { is_active: true },
-        airport_route_destinationToairport: { is_active: true },
-      },
+      where: ACTIVE_ROUTE,
       select: {
         origin: true,
         destination: true,

@@ -10,12 +10,13 @@ import { DatePicker } from '@customer-web/components/ui/date-picker'
 import { Field } from '@customer-web/components/ui/field'
 import { todayKey } from '@customer-web/components/ui/date-keys'
 import { fieldKey, searchIssues, type SearchField } from './search-validation'
-import { AIRPORTS } from './airports'
+import { useAirports } from './airports'
 
 export function FlightSearchForm({ value, onChange, onSubmit, isLoading, errorMessage, hidePassengers }: FlightSearchFormProps) {
   /* The messages are shown once the search has been pressed, so the form is not full of red text before the customer
      has done anything. After that they follow the values, so a fixed field loses its message right away. */
   const [attempted, setAttempted] = useState(false)
+  const airports = useAirports()
   const issues = attempted ? searchIssues(value) : []
   const messageFor = (field: SearchField) => issues.find((issue) => issue.key === fieldKey(field))?.message
 
@@ -63,7 +64,7 @@ export function FlightSearchForm({ value, onChange, onSubmit, isLoading, errorMe
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="">Select airport</SelectItem>
-            {AIRPORTS.map((airport) => (
+            {airports.map((airport) => (
               <SelectItem key={airport.code} value={airport.code}>
                 {airport.city} ({airport.code})
               </SelectItem>
