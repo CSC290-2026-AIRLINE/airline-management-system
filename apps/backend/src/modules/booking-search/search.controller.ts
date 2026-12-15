@@ -10,6 +10,12 @@ export class SearchController {
   constructor(private readonly search: SearchService) {}
 
   @Public()
+  @Get('airports')
+  airports() {
+    return this.search.airports()
+  }
+
+  @Public()
   @Get('destinations')
   destinations(
     @Query(

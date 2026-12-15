@@ -10,10 +10,13 @@ import { useCustomerTrips } from '../api/useCustomerTrips'
 import { ApiErrorBanner } from '../components/ApiErrorBanner'
 import { MessageCard, PageShell } from '../components/PageShell'
 import { BookingCard } from './BookingCard'
+import { useAirports } from '../../booking-search/components/airports'
 import type { TripTab } from './booking-card-model'
 
 export function MyBookingsPage({ tab }: { tab: TripTab }) {
   const { trips, error, isLoading, reload } = useCustomerTrips()
+  // Loads the airport names the cards print, so a new airport shows its city, not its code.
+  useAirports()
   // The references whose hold reached zero: the expiry job moves them to the Past tab.
   const [expiredRefs, setExpiredRefs] = useState<ReadonlySet<string>>(() => new Set())
 
