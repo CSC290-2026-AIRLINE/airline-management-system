@@ -3,9 +3,7 @@ import { useState } from 'react'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { SegmentedControl } from '../components/SegmentedControl'
 import { Callout } from '../components/Callout'
-import { DateField } from '../components/DateField'
 import { FormField } from '../components/FormField'
-import { TIME_RE, TimeField } from '../components/TimeField'
 import { PageHeader } from '../components/PageHeader'
 import { SelectField } from '../components/SelectField'
 import { StaffShell } from '../components/StaffShell'
@@ -13,33 +11,21 @@ import { StatusPill } from '../components/StatusPill'
 import { Toast } from '../components/Toast'
 import { Card } from '../components/Card'
 import { TableWrap } from '../components/TableWrap'
-import { STATUS_LABEL } from '../approval-labels'
-import { availabilityChecks } from '../availability'
 import { CONNECTED } from '../connected'
 import { flightActions } from '../flight-actions'
 import { aircraftGateReasons } from '../aircraft-requests'
 import { RequestAircraft } from '../components/RequestAircraft'
+import { Reschedule, type Slot } from '../components/Reschedule'
 import { useRequestLookup } from '../hooks/useRequestLookup'
 import { usePartners } from '../hooks/usePartners'
-import { capitalize, formatDateTime, localParts, localToIso, WEEKDAYS } from '../format'
+import { capitalize, formatDateTime, WEEKDAYS } from '../format'
 import { useAircraft } from '../hooks/useAircraft'
 import { useDisruptionReasons } from '../hooks/useDisruptionReasons'
 import { emitChange } from '../hooks/fsChange'
 import { useNotice } from '../hooks/useNotice'
 import { BASE, errorMessage, usePagedList } from '../hooks/usePagedList'
 import { useResource } from '../hooks/useResource'
-import type {
-  AirportFeeRow,
-  ApprovalRow,
-  Availability,
-  ConflictRow,
-  AirportRow,
-  CostEstimate,
-  FlightDetail,
-  FlightEventRow,
-  RescheduleCheck,
-  TimetableRow,
-} from '../types'
+import type { AirportFeeRow, ConflictRow, AirportRow, CostEstimate, FlightDetail, FlightEventRow, TimetableRow } from '../types'
 import '../flight-scheduling.css'
 import { Button } from '@staff-web/components/ui/button'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@staff-web/components/ui/table'
@@ -105,12 +91,6 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
       ? [`${new URLSearchParams({ flight_number: flight.data.flight_number, service_date: flight.data.service_date.slice(0, 10) })}`]
       : null,
   )
-  const [proposed, setProposed] = useState('') // YYYY-MM-DDTHH:mm, local at the origin; either part can still be empty
-  const proposedComplete = /^\d{4}-\d{2}-\d{2}T/.test(proposed) && TIME_RE.test(proposed.slice(11))
-  const [checks, setChecks] = useState<RescheduleCheck[] | null>(null)
-  const [slot, setSlot] = useState<{ dep_at: string; arr_at: string } | null>(null)
-  const [approval, setApproval] = useState<ApprovalRow | null>(null)
-
   // Sends one disruption to the backend, then reloads the flight, its events and its conflicts.
   async function send(path: string, method: 'POST' | 'PUT', body: object, success: string) {
     setBusy(true)
@@ -148,105 +128,21 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
   const record = (action: 'delay' | 'divert' | 'hold' | 'cancel', body: object, success: string) =>
     send(action, 'POST', { reason_code: reason, ...body }, success)
 
-  // The proposed time is typed as local time at the origin airport, which is how the approver and the timetable read it.
-  const originZone = flight.data?.route.origin?.timezone ?? 'UTC'
-  const asInstant = (local: string) => localToIso(local.slice(0, 10), local.slice(11, 16), originZone)
-
-  function setProposedParts(date: string, time: string) {
-    setProposed(date || time ? `${date}T${time}` : '')
-    forgetCheck()
-  }
-
-  function forgetCheck() {
-    setChecks(null)
-    setSlot(null)
-    setApproval(null)
-  }
-
-  // Posts JSON to the flight-scheduling API and returns the parsed body, or throws the API's own message.
-  async function post<T>(path: string, body: object): Promise<T> {
-    const res = await fetchWithAuth(`${BASE}${path}`, {
+  // Posts the approved move. The form clears itself; this page reloads what the move changed.
+  async function reschedule(approvalId: string, slot: Slot) {
+    const res = await fetchWithAuth(`${BASE}/flights/${flightId}/reschedule`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ approval_id: approvalId, ...slot }),
     })
     if (!res.ok) throw new Error(await errorMessage(res))
-    emitChange('conflicts') // a delay, a cancel or an aircraft change can raise or clear conflicts
-    return (await res.json()) as T
-  }
-
-  const fail = (e: unknown) => {
-    setWarn(true)
-    say(e instanceof Error ? e.message : String(e))
-  }
-
-  // Read-only: the same gates a reschedule runs, for the flight at the proposed departure.
-  async function check() {
-    forgetCheck()
-    try {
-      const res = await fetchWithAuth(`${BASE}/flights/${flightId}/availability?dep_at=${encodeURIComponent(asInstant(proposed))}`)
-      if (!res.ok) throw new Error(await errorMessage(res))
-      const a = (await res.json()) as Availability
-      setChecks(availabilityChecks(a))
-      setSlot({ dep_at: a.dep_at, arr_at: a.arr_at })
-      // A request for exactly this time may already be approved, for example after picking an offered time on the Approvals page.
-      if (CONNECTED.approvalQueue && a.feasible) {
-        const list = await fetchWithAuth(`${BASE}/approvals?status=approved&limit=100`)
-        if (list.ok) {
-          const rows = (await list.json()) as ApprovalRow[]
-          const found = rows.find(
-            (r) => r.purpose === 'reschedule' && r.flight_id === flightId && Date.parse(r.proposed_dep_at) === Date.parse(a.dep_at),
-          )
-          setApproval(found ?? null)
-        }
-      }
-    } catch (e) {
-      fail(e)
-    }
-  }
-
-  // A reschedule changes the published timetable, so it is a request to the origin airport's (simulated) approver first.
-  async function request(f: FlightDetail) {
-    if (!slot) return
-    setBusy(true)
-    try {
-      const next = await post<ApprovalRow>('/approvals', {
-        purpose: 'reschedule',
-        flight_id: f.id,
-        route_id: f.route.id,
-        flight_number: f.flight_number,
-        service_date: f.service_date.slice(0, 10),
-        aircraft_id: f.aircraft_id,
-        ...slot,
-      })
-      setApproval(next)
-      setWarn(false)
-      say(`Request sent: ${STATUS_LABEL[next.status].toLowerCase()}.`)
-    } catch (e) {
-      fail(e)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  // With the request approved, moves the flight to the approved times.
-  async function reschedule() {
-    if (!slot || !approval) return
-    setBusy(true)
-    try {
-      await post(`/flights/${flightId}/reschedule`, { approval_id: approval.id, ...slot })
-      setWarn(false)
-      say('Flight rescheduled.')
-      forgetCheck()
-      setProposed('')
-      flight.reload()
-      events.reload()
-      conflicts.reload()
-    } catch (e) {
-      fail(e)
-    } finally {
-      setBusy(false)
-    }
+    emitChange('conflicts')
+    setWarn(false)
+    say('Flight rescheduled.')
+    flight.reload()
+    events.reload()
+    conflicts.reload()
+    return true
   }
 
   let body
@@ -277,6 +173,7 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
     const clockNow = new Date().getTime()
     const can = flightActions(f.status, f.dep_at, f.arr_at, clockNow)
     const inAir = f.status === 'holding' || can.hold
+    const originZone = f.route.origin?.timezone ?? 'UTC'
     const destZone = f.route.destination?.timezone ?? 'UTC'
     const origin = f.route.origin?.iata_code ?? '—'
     const destination = f.effective_destination
@@ -670,76 +567,22 @@ export function FlightDetailPage({ flightId }: { flightId: string }) {
                   {CONNECTED.availability && (
                     <Card>
                       <h2>Check another time or reschedule</h2>
-                      <div className="fs-filters">
-                        <DateField
-                          label="Proposed departure date"
-                          value={proposed.slice(0, 10)}
-                          onChange={(date) => setProposedParts(date, proposed.slice(11, 16))}
-                        />
-                        <TimeField
-                          label="Proposed departure time"
-                          value={proposed.slice(11, 16)}
-                          onChange={(e) => setProposedParts(proposed.slice(0, 10), e.target.value)}
-                        />
-                        <FormField
-                          label="Arrival (same flight length)"
-                          value={slot ? localParts(slot.arr_at, destZone).time : '—'}
-                          readOnly
-                        />
-                        <Button
-                          variant="outline"
-                          size="lg"
-                          type="button"
-                          className="fs-align-end"
-                          disabled={!can.change || !proposedComplete}
-                          onClick={() => void check()}
-                        >
-                          Check availability
-                        </Button>
-                      </div>
-                      {checks && (
-                        <>
-                          <ul className="fs-checks">
-                            {checks.map((c) => (
-                              <li key={c.text}>
-                                <StatusPill status={c.label === 'Passed' ? 'ok' : 'failed'} label={c.label} /> {c.text}
-                              </li>
-                            ))}
-                          </ul>
-                          {CONNECTED.approvalQueue && !approval && (
-                            <div className="fs-form-actions">
-                              <Button
-                                type="button"
-                                disabled={busy || !can.change || checks.some((c) => c.label !== 'Passed')}
-                                onClick={() => void request(f)}
-                              >
-                                Request approval for {proposed.slice(11, 16)}
-                              </Button>
-                            </div>
-                          )}
-                          {approval?.status === 'approved' && (
-                            <div className="fs-form-actions">
-                              <Button type="button" disabled={busy || !can.change} onClick={() => void reschedule()}>
-                                Reschedule to {proposed.slice(11, 16)}
-                              </Button>
-                              <span className="fs-sub">Approved by {approval.approver_airport}.</span>
-                            </div>
-                          )}
-                          {approval && approval.status !== 'approved' && (
-                            <Callout
-                              tone="info"
-                              action={
-                                <Link to="/schedule-board" search={{ tab: 'approvals' }}>
-                                  Open Approvals
-                                </Link>
-                              }
-                            >
-                              <b>{STATUS_LABEL[approval.status]}.</b> {approval.response_note ?? 'Waiting for the approver.'} Pick a time
-                              that was offered on the Approvals page, then check that time here again to reschedule.
-                            </Callout>
-                          )}
-                        </>
-                      )}
+                      <Reschedule
+                        flight={f}
+                        canChange={can.change}
+                        busy={busy}
+                        onBusy={setBusy}
+                        onNotice={(message) => {
+                          setWarn(false)
+                          say(message)
+                        }}
+                        onError={(message) => {
+                          if (message === null) return
+                          setWarn(true)
+                          say(message)
+                        }}
+                        onReschedule={reschedule}
+                      />
                     </Card>
                   )}
                 </>
