@@ -580,6 +580,15 @@ export class PrismaRefundRepository implements RefundRepository {
     }
   }
 
+  async findTicketCoupon(paymentLineId: string): Promise<string | null> {
+    if (!UUID.test(paymentLineId)) return null
+    const line = await this.db.payment_line.findUnique({
+      where: { id: paymentLineId },
+      select: { line_type: true, booking_coupon_id: true },
+    })
+    return line && (line.line_type === 'fare' || line.line_type === 'award_fee') ? line.booking_coupon_id : null
+  }
+
   async resolveCustomerId(userId: string): Promise<string | undefined> {
     if (!UUID.test(userId)) return undefined
     const customer = await this.db.customer.findFirst({ where: { user_id: userId, deleted_at: null }, select: { id: true } })

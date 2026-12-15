@@ -1,6 +1,6 @@
 import { StaffBookingLookupService } from './staff/staff-booking-lookup.service'
 import { StaffBookingController } from './staff/staff-booking.controller'
-import { Module } from '@nestjs/common'
+import { Module, type OnModuleInit } from '@nestjs/common'
 import { HoldController } from './hold/hold.controller'
 import { HoldService } from './hold/hold.service'
 import { APP_FILTER } from '@nestjs/core'
@@ -48,6 +48,7 @@ import { InventoryService } from './inventory/inventory.service'
 import { AwardTaxesController } from './hold/award-taxes.controller'
 import { LoyaltyAdapter } from './providers/loyalty.adapter'
 import { PaymentsRefundsModule } from '@backend/modules/payments-refunds/payments-refunds.module'
+import { PaymentsRefundsService } from '@backend/modules/payments-refunds/payments-refunds.service'
 import { BookingRefundAdapter } from '@backend/modules/payments-refunds/booking-refund.adapter'
 import { ScreeningModule } from '@backend/modules/screening/screening.module'
 import { F7ScreeningAdapter } from './providers/screening.adapter'
@@ -188,4 +189,14 @@ import { BookingInsuranceService } from './insurance/insurance.service'
     FlightImpactService,
   ],
 })
-export class BookingPnrModule {}
+export class BookingPnrModule implements OnModuleInit {
+  constructor(
+    private readonly refunds: PaymentsRefundsService,
+    private readonly cancel: CancelService,
+  ) {}
+
+  /** Feature 5 cancels the booking through B7 when staff approve a refund of one of its fares. */
+  onModuleInit(): void {
+    this.refunds.registerBookingCanceller((input) => this.cancel.cancelForRefundedFare(input))
+  }
+}

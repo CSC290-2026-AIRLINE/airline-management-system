@@ -692,3 +692,63 @@ describe('CancelService.staffCancelBooking', () => {
     expect(h.db.$transaction).not.toHaveBeenCalled()
   })
 })
+
+describe('CancelService.cancelForRefundedFare', () => {
+  const input = { reference: REFERENCE, couponId: 'coupon-4', actorId: 'staff-1', reason: 'Customer cannot travel' }
+
+  it('cancels every coupon, and quotes and refunds only the coupons whose fare was not refunded already', async () => {
+    const h = makeHarness()
+
+    await h.service.cancelForRefundedFare(input)
+
+    expect(h.pricing.cancelQuote).toHaveBeenCalledWith({
+      bookingId: BOOKING_ID,
+      couponIds: ['coupon-1', 'coupon-2', 'coupon-3', 'coupon-5', 'coupon-6'],
+    })
+    expect(h.tx.booking_coupon.updateMany).toHaveBeenCalledWith({
+      where: { booking_id: BOOKING_ID, status: 'confirmed' },
+      data: expect.objectContaining({ status: 'cancelled', cancel_reason: 'customer_request' }),
+    })
+    expect(h.seats.releaseForBooking).toHaveBeenCalled()
+    expect(h.refunds.record).toHaveBeenCalledWith({ bookingId: BOOKING_ID, amount: 20, currency: 'USD', reason: 'customer_request' })
+    expect(h.audit.write).toHaveBeenCalledWith(
+      expect.objectContaining({ entityId: BOOKING_ID, reason: 'Fare refund approved: Customer cannot travel' }),
+      h.tx,
+    )
+  })
+
+  it('records no further refund when the refunded fare was the only one', async () => {
+    const h = makeHarness()
+    h.pricing.cancelQuote.mockResolvedValueOnce({ currency: 'USD', fee: 0, refund: 0 })
+
+    await h.service.cancelForRefundedFare(input)
+
+    expect(h.tx.booking_coupon.updateMany).toHaveBeenCalled()
+    expect(h.refunds.record).not.toHaveBeenCalled()
+  })
+
+  it('does nothing for a booking that is already cancelled, so a retried approval goes on', async () => {
+    const h = makeHarness()
+    h.setDetail(makeDetail({ status: 'cancelled' }))
+
+    await expect(h.service.cancelForRefundedFare(input)).resolves.toBeUndefined()
+    expect(h.db.$transaction).not.toHaveBeenCalled()
+    expect(h.refunds.record).not.toHaveBeenCalled()
+  })
+
+  it('refuses once a passenger has checked in, before anything changes', async () => {
+    const h = makeHarness()
+    h.setBlockingCheckIn({ status: 'checked_in', flight_id: 'f2', booking_coupon: { id: 'coupon-1' } })
+
+    await expect(h.service.cancelForRefundedFare(input)).rejects.toMatchObject({ code: 'BOOKING_CLOSED' })
+    expect(h.db.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('refuses a customer token', async () => {
+    const h = makeHarness()
+    h.audit.resolveActor.mockResolvedValueOnce({ type: 'customer', id: 'user-1', role: null })
+
+    await expect(h.service.cancelForRefundedFare(input)).rejects.toBeInstanceOf(ForbiddenException)
+    expect(h.db.$transaction).not.toHaveBeenCalled()
+  })
+})
