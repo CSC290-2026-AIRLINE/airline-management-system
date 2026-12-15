@@ -19,8 +19,9 @@ import { useBiDashboard } from '../hooks/useBiDashboard'
 import { useBiLoad } from '../hooks/useBiLoad'
 import { exportPdf } from '../lib-pdf'
 import { useSimulationDefaults } from '../hooks/useSimulationDefaults'
+import { useAppliedFilters } from '../hooks/useAppliedFilters'
 import { periodEnd } from '../lib-period'
-import { comparison, defaultFilters, previousFilters, relativeChange } from '../lib-comparison'
+import { comparison, previousFilters, relativeChange } from '../lib-comparison'
 import { dataAsOf, formatCompact, formatCount, formatPercent, formatThb } from '../lib-format'
 import { CARD, CHART_GRID, EMPTY_TEXT, FOOTNOTE, KPI_GRID, TOOLTIP } from '../lib-styles'
 
@@ -29,8 +30,9 @@ const CAUSE_COLORS = [BI_COLORS.navy, BI_COLORS.blue, BI_COLORS.teal, '#8a94a6',
 /** The operations dashboard. Mounted only for roles with `f14.operations`, so its requests never run for anyone else. */
 export function OperationsView() {
   // The filter bar edits a draft; the dashboard loads the applied filters, which change only when Apply is clicked.
-  const [draft, setDraft] = useState<BiFilters>(defaultFilters)
-  const [filters, setFilters] = useState<BiFilters>(defaultFilters)
+  // The applied filters live in the URL, so they stay when the user opens another BI view and comes back.
+  const [filters, setFilters] = useAppliedFilters()
+  const [draft, setDraft] = useState<BiFilters>(filters)
   const [drill, setDrill] = useState<Drill>(null)
   // The delay causes whose flights are open. Several can be open at once, so they are not the single `drill`.
   const [openCauses, setOpenCauses] = useState<string[]>([])

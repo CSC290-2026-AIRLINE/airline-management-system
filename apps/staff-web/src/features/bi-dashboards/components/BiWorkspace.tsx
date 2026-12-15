@@ -30,7 +30,10 @@ export function BiWorkspace({ view, views, children }: BiWorkspaceProps) {
         <Label htmlFor="bi-view" className="text-xs font-normal text-muted-foreground">
           View
         </Label>
-        <Select value={view} onValueChange={(id) => void navigate({ to: views.find((item) => item.id === id)?.path ?? '/bi' })}>
+        <Select
+          value={view}
+          onValueChange={(id) => void navigate({ to: views.find((item) => item.id === id)?.path ?? '/bi', search: true })}
+        >
           <SelectTrigger id="bi-view" className="w-full bg-card">
             <SelectValue>{current?.label}</SelectValue>
           </SelectTrigger>
@@ -48,6 +51,7 @@ export function BiWorkspace({ view, views, children }: BiWorkspaceProps) {
           <Link
             key={item.id}
             to={item.path}
+            search
             className={cn(
               '-mb-px border-b-2 border-transparent px-3.5 py-2.5 text-sm whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50',
               view === item.id && 'border-primary font-semibold text-primary',
