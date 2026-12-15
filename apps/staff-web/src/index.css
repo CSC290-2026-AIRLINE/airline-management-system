@@ -4,6 +4,7 @@
 @source '../../customer-web/src/features/booking-search';
 @source '../../customer-web/src/features/booking-pnr';
 @source '../../customer-web/src/components/ui';
+@source '../../customer-web/src/components/Page.tsx';
 /* Crew rostering (F8) palette and fonts; Tailwind itself is imported once, above. */
 @import './features/crew-rostering/build-pairings/types/tokens.css';
 
@@ -93,6 +94,15 @@
   --color-sidebar-accent-foreground: var(--color-primary-foreground);
   --color-sidebar-border: color-mix(in oklab, var(--color-primary-foreground) 15%, transparent);
   --color-sidebar-ring: var(--color-gold);
+
+  /* Tokens the shared customer booking pages (page shell, flight search) use via @source above. */
+  --container-narrow: 40rem;
+  --container-standard: 60rem;
+  --container-wide: 75rem;
+  --text-subheading: 1.125rem;
+  --text-subheading--line-height: 1.625rem;
+  --text-subheading--font-weight: 600;
+  --color-copy: #3b4256;
 
   /* Admin console palette (Figma) */
   --color-navy: #14213d;

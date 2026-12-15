@@ -24,7 +24,7 @@ function BookingWorkspace({ children }: { children: ReactNode }) {
         <div className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 bg-sidebar px-4 text-sidebar-foreground md:hidden">
           <SidebarTrigger aria-label="Open navigation" />
         </div>
-        <div className="min-w-0 flex-1 text-left text-sm text-foreground [&_:is(h1,h2,h3)]:m-0 [&_:is(h1,h2,h3)]:font-sans [&_:is(h1,h2,h3)]:tracking-normal [&_:is(h1,h2,h3)]:text-foreground">
+        <div className="min-w-0 flex-1 text-left text-sm text-foreground [&_:is(h1,h2,h3)]:m-0 [&_:is(h1,h2,h3)]:font-sans [&_:is(h1,h2,h3)]:tracking-normal [&_:is(h1,h2,h3)]:text-foreground [&_.bg-navy_:is(h1,h2,h3)]:text-white">
           {children}
         </div>
       </SidebarInset>
