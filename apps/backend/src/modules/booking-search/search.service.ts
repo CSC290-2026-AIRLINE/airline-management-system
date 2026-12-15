@@ -17,6 +17,7 @@ export interface SearchFare {
   cabin: Cabin
   fareClassId: string
   fareClassCode: string
+  fareClassName: string
   fareQuoteId: string | null
   pricePerPassenger: number
   currency: string
@@ -213,6 +214,7 @@ export class SearchService {
             cabin: fare.cabin,
             fareClassId: fare.id,
             fareClassCode: fare.code,
+            fareClassName: fare.name,
             fareQuoteId: quote.fareQuoteId,
             pricePerPassenger: quote.pricePerPassenger,
             currency: quote.currency,
@@ -224,6 +226,7 @@ export class SearchService {
             cabin: fare.cabin,
             fareClassId: fare.id,
             fareClassCode: fare.code,
+            fareClassName: fare.name,
             fareQuoteId: null,
             pricePerPassenger: 0,
             currency: baseCurrency,
