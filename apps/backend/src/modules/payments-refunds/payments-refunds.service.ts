@@ -941,16 +941,33 @@ export class PaymentsRefundsService {
   async listMyRefundable(userId: string): Promise<RefundableListDto> {
     const customerId = await this.repo.resolveCustomerId(userId)
     const payments = customerId ? await this.repo.listRefundable(customerId) : []
-    const items = payments
-      .map((payment) => ({
-        booking_reference: payment.booking.reference,
-        currency: payment.booking.currency,
-        total: payment.total,
-        lines: payment.lines
-          .filter((line) => line.remaining > 0)
-          .map((line) => ({ description: line.description, amount: line.amount, remaining: line.remaining })),
-      }))
-      .filter((payment) => payment.lines.length > 0)
+    const items = (
+      await Promise.all(
+        payments.map(async (payment) => ({
+          booking_reference: payment.booking.reference,
+          currency: payment.booking.currency,
+          total: payment.total,
+          lines: await Promise.all(
+            payment.lines
+              .filter((line) => line.remaining > 0)
+              .map(async (line) => {
+                /* The same check the request runs, so the estimate matches what the request will be for. */
+                const { fee, fare_rule, fare_rule_note } = await this.checkFareRule(line)
+                const kept = Math.min(fee, line.remaining)
+                return {
+                  description: line.description,
+                  amount: line.amount,
+                  remaining: line.remaining,
+                  fare_rule,
+                  fare_rule_note,
+                  fee: kept,
+                  estimated_return: fare_rule === 'outside' ? 0 : Math.round((line.remaining - kept) * 100) / 100,
+                }
+              }),
+          ),
+        })),
+      )
+    ).filter((payment) => payment.lines.length > 0)
     return { items, total: items.length }
   }
 

@@ -150,7 +150,22 @@ export interface RefundablePaymentDto {
   booking_reference: string
   currency: string
   total: number
-  lines: { description: string; amount: number; remaining: number }[]
+  lines: RefundableLineDto[]
+}
+
+/** One line the customer can ask money back on, with what Feature 4's fare rules say about it. */
+export interface RefundableLineDto {
+  description: string
+  amount: number
+  remaining: number
+  /** `outside` when the fare rules do not refund it: the request goes to staff, who may override. */
+  fare_rule: 'inside' | 'outside'
+  /** The sentence the dialog shows under the estimate. */
+  fare_rule_note: string
+  /** The cancellation fee the fare rules keep, 0 when none. */
+  fee: number
+  /** What the customer would get back: what is left less the fee, or 0 when outside the rules. */
+  estimated_return: number
 }
 
 export type RefundableListDto = ListDto<RefundablePaymentDto>

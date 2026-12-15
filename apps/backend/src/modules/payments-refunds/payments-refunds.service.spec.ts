@@ -233,7 +233,17 @@ describe('PaymentsRefundsService — the customer', () => {
 
     expect(refundable.items.map((payment) => payment.booking_reference)).toContain('K7QF2M')
     expect(refundable.items.find((payment) => payment.booking_reference === 'K7QF2M')?.lines).toEqual(
-      expect.arrayContaining([{ description: 'Seat 12A', amount: 18, remaining: 18 }]),
+      expect.arrayContaining([
+        {
+          description: 'Seat 12A',
+          amount: 18,
+          remaining: 18,
+          fare_rule: 'inside',
+          fare_rule_note: expect.any(String),
+          fee: 0,
+          estimated_return: 18,
+        },
+      ]),
     )
   })
 
@@ -377,6 +387,19 @@ describe('PaymentsRefundsService — Feature 4 fare rule check on a request', ()
 
     expect(await contextOf(created.reference)).toMatchObject({ fare_rule: 'inside', fare_rule_note: expect.stringContaining('150.00 THB') })
     expect(await recordOf(created.reference)).toMatchObject({ amount: 850, fee_withheld: 150 })
+  })
+
+  it('shows the customer the estimate the fare rules give before they ask', async () => {
+    const refundable = jest.fn().mockResolvedValue({ allowed: true, fee: 150, currency: 'THB' })
+    const blocked = jest.fn().mockResolvedValue({ allowed: false, fee: null, currency: 'THB' })
+    const fareLine = async (fee: jest.Mock) => {
+      const { svc } = await makeWithFareRules(fee)
+      const list = await svc.listMyRefundable(USER)
+      return list.items.find((payment) => payment.booking_reference === 'K7QF2M')!.lines.find((line) => line.description === FARE)
+    }
+
+    expect(await fareLine(refundable)).toMatchObject({ fare_rule: 'inside', fee: 150, estimated_return: 1050 })
+    expect(await fareLine(blocked)).toMatchObject({ fare_rule: 'outside', fee: 0, estimated_return: 0 })
   })
 
   it('refuses a request the cancellation fee would swallow whole', async () => {
