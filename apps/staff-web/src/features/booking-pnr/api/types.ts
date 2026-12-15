@@ -186,6 +186,14 @@ export interface HoldBookingResponse {
   holdExpiresAt: string
 }
 
+// POST /staff/checkout (5a). The payment belongs to the booking's customer; `checkoutUrl` is null when it settled on
+// the spot (the fake provider, a voucher covering the total, a zero-cash booking).
+export interface StaffCheckoutResult {
+  paymentId: string
+  status: string
+  checkoutUrl: string | null
+}
+
 export interface PriceChangedDetails {
   previousTotal: number
   newTotal: number

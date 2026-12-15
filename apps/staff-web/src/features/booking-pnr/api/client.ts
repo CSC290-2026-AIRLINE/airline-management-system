@@ -11,6 +11,7 @@ import type {
   StaffBookingPage,
   StaffBookingQuery,
   StaffCancelRequest,
+  StaffCheckoutResult,
   CancelPreview,
 } from './types'
 
@@ -99,6 +100,23 @@ export function useBookingPnrApi() {
     return (await response.json()) as HoldBookingResponse
   }
 
+  /**
+   * Takes the payment for a customer's held booking (Feature 5a). The payer is the booking's customer, so the hosted page,
+   * payment and receipt are theirs. The idempotency key makes a double click or a retry after a refresh one payment.
+   */
+  async function checkoutForCustomer(reference: string, idempotencyKey: string): Promise<StaffCheckoutResult> {
+    const response = await fetchWithAuth('/api/staff/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ booking_reference: reference }),
+    })
+    if (!response.ok) {
+      throw await readError(response)
+    }
+    const body = (await response.json()) as { payment_id: string; status: string; checkout_url: string | null }
+    return { paymentId: body.payment_id, status: body.status, checkoutUrl: body.checkout_url }
+  }
+
   async function listServiceRequests(query: ServiceRequestListQuery): Promise<ServiceRequestQueueItem[]> {
     const response = await fetchWithAuth(`/api/staff/service-requests${toQueryString(query)}`)
     if (!response.ok) {
@@ -126,6 +144,7 @@ export function useBookingPnrApi() {
     getStaffCancelPreview,
     cancelStaffBooking,
     bookForCustomer,
+    checkoutForCustomer,
     listServiceRequests,
     updateServiceRequest,
   }

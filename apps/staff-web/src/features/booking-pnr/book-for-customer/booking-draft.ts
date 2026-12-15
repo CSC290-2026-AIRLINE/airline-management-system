@@ -17,8 +17,14 @@ export interface StaffBookingAttempt {
   key: string
 }
 
+/** The idempotency key of the staff checkout for the held booking, so a retry after a refresh is not a second payment. */
+export interface StaffPaymentAttempt {
+  reference: string
+  key: string
+}
+
 export interface StaffBookingDraft {
-  version: 2
+  version: 3
   /** The account holder's passenger id: Feature 7's staff routes address the customer by it. */
   accountId: string
   step: StaffBookingStep
@@ -30,10 +36,11 @@ export interface StaffBookingDraft {
   choices: SeatChoice[]
   held: HoldBookingResponse | null
   attempt: StaffBookingAttempt | null
+  checkout: StaffPaymentAttempt | null
 }
 
 const STORAGE_KEY = 'f03-staff-booking-draft'
-const VERSION = 2
+const VERSION = 3
 const STEPS: StaffBookingStep[] = ['search', 'passengers', 'seats', 'held']
 const PASSENGER_TYPES: PassengerType[] = ['adult', 'child', 'infant']
 
@@ -129,6 +136,13 @@ function parseAttempt(value: unknown): StaffBookingAttempt | null {
   return { body: value.body, key: value.key }
 }
 
+function parseCheckout(value: unknown): StaffPaymentAttempt | null {
+  if (!isRecord(value)) return null
+  if (!isText(value.reference) || !value.reference) return null
+  if (!isText(value.key) || !value.key) return null
+  return { reference: value.reference, key: value.key }
+}
+
 /** The chosen seats. A choice that lost its shape in storage is dropped rather than restored. */
 function parseChoices(value: unknown): SeatChoice[] {
   if (!Array.isArray(value)) return []
@@ -171,6 +185,8 @@ export function readBookingDraft(): StaffBookingDraft | null {
             itinerary.selections.some((selection) => selection.flight.flightId === choice.flightId),
         )
       : []
+    /* A checkout key only belongs to the held booking it was made for. */
+    const checkout = parseCheckout(value.checkout)
     return {
       version: VERSION,
       accountId,
@@ -182,6 +198,7 @@ export function readBookingDraft(): StaffBookingDraft | null {
       choices,
       held,
       attempt: parseAttempt(value.attempt),
+      checkout: held && checkout?.reference === held.reference ? checkout : null,
     }
   } catch {
     return null
