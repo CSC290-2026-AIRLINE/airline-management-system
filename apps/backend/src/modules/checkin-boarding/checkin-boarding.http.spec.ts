@@ -17,6 +17,14 @@ import { StaffController } from './staff.controller'
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 // Feature 5's module (imported for db mode) reads @nestjs/config, which is ESM only too; memory mode never uses it.
 jest.mock('@nestjs/config', () => ({ ConfigService: class ConfigService {} }))
+// Feature 5's checkout imports Feature 4's pricing module (promo code release), whose DTOs are built with
+// @nestjs/mapped-types. That package is ESM only, so Jest cannot load it; the spec never inspects a DTO.
+jest.mock('@nestjs/mapped-types', () => ({
+  PartialType: (classRef: unknown) => classRef,
+  PickType: (classRef: unknown) => classRef,
+  OmitType: (classRef: unknown) => classRef,
+  IntersectionType: (...classRefs: unknown[]) => classRefs[classRefs.length - 1],
+}))
 
 const CUSTOMER = 'user-anna'
 const STAFF = 'staff-demo'
