@@ -1,9 +1,10 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
 import { PAYMENT_REPOSITORY, type PaymentRepository } from './payment.repository'
 import { PAYMENT_GATEWAY, type PaymentGateway, type ProviderEvent } from './payment.gateway'
+import { PROMO_RELEASE_PORT, type PromoReleasePort } from './promo-release.port'
 import {
   matchesStaffFilter,
   paymentReference,
@@ -161,6 +162,7 @@ export class PaymentsCheckoutService {
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
     private readonly clock: SimulationClock,
     private readonly audit: AuditService,
+    @Optional() @Inject(PROMO_RELEASE_PORT) private readonly promos?: PromoReleasePort,
   ) {}
 
   /* ──────────────────────────────────────────────────────────────────────────── */
@@ -477,8 +479,27 @@ export class PaymentsCheckoutService {
       payment.status = 'reversed'
       payment.updated_at = now
       await this.repo.update(payment)
+      await this.releasePromoUses(payment)
     }
     return { credit_note_number: note.document_number }
+  }
+
+  /**
+   * Gives back the promo code uses of a booking whose fare payment is fully refunded or voided, so the use counts again
+   * for someone else. Never throws: a booking with no use recorded (it was never confirmed) has nothing to release, and
+   * any other failure is logged, because the money side has already happened.
+   */
+  private async releasePromoUses(payment: PaymentRecord): Promise<void> {
+    if (payment.source_feature !== 3 || !payment.booking_id || !this.promos || !this.repo.findPromoUses) return
+    try {
+      for (const use of await this.repo.findPromoUses(payment.booking_id)) {
+        await this.promos.release(use.promo_code_id, use.booking_ref).catch((error: unknown) => {
+          if (!(error instanceof NotFoundException)) throw error
+        })
+      }
+    } catch (error) {
+      this.logger.warn(`Releasing the promo code uses of ${payment.purchase_ref} failed: ${String(error)}`)
+    }
   }
 
   /** A card refund failed. The schema's only way back from `reversed` is a late failure, so the payment is captured again. */
@@ -737,6 +758,7 @@ export class PaymentsCheckoutService {
     await this.closeException(payment, 'voided', actor, reason)
     const updated = await this.repo.update(payment)
     await this.recordStatusChange(updated, before, `Payment ${payment.purchase_ref} voided`, reason, actor)
+    await this.releasePromoUses(updated)
     return updated
   }
 

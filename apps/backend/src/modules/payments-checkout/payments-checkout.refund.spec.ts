@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common'
 import { AuditService } from '@backend/modules/admin-console/audit/audit.service'
 import { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
 import { PaymentsCheckoutService } from './payments-checkout.service'
@@ -5,6 +6,7 @@ import type { CaptureRequest, CaptureResult, PaymentGateway, ProviderEvent, Refu
 import { InMemoryPaymentRepository } from './payment.repository'
 import { DEMO_CUSTOMER_ID, DEMO_USER_ID } from './mock-booking-state'
 import type { RefundSettlement } from './card-refund.types'
+import type { PromoReleasePort } from './promo-release.port'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
 
@@ -29,7 +31,7 @@ const body = (event: Partial<ProviderEvent> & Pick<ProviderEvent, 'id' | 'kind'>
   Buffer.from(JSON.stringify({ type: 'x', payment_id: null, session_id: null, intent_id: null, ...event }))
 
 /** A service with one captured payment of 120.00 paid by card (intent `pi_1`). */
-async function makeCapturedPayment(options: { voucher?: number; withRefund?: boolean } = {}) {
+async function makeCapturedPayment(options: { voucher?: number; withRefund?: boolean; promos?: PromoReleasePort } = {}) {
   const repo = new InMemoryPaymentRepository()
   const clock = new SimulationClock()
   const gateway = makeGateway(options.withRefund ?? true)
@@ -38,7 +40,7 @@ async function makeCapturedPayment(options: { voucher?: number; withRefund?: boo
     tryWrite: jest.fn().mockResolvedValue(true),
     recordSensitiveView: jest.fn().mockResolvedValue({ id: 'audit-1', seq: '1' }),
   }
-  const svc = new PaymentsCheckoutService(repo, gateway, clock, audit as unknown as AuditService)
+  const svc = new PaymentsCheckoutService(repo, gateway, clock, audit as unknown as AuditService, options.promos)
   const payment = await svc.createPayment({
     source_feature: 3,
     purchase_ref: `booking:bk_${Math.random().toString(36).slice(2, 8)}`,
@@ -229,5 +231,45 @@ describe('the provider’s refund webhook', () => {
     svc.registerRefundSettler(settle)
     await svc.handleProviderWebhook(refundEvent('evt_r4', 'refund_succeeded', { payment_id: payment.id, refund_id: null }), 'good')
     expect(settle).not.toHaveBeenCalled()
+  })
+})
+
+describe('Feature 4 promo code uses on a refunded booking', () => {
+  const uses = [
+    { promo_code_id: 'promo-1', booking_ref: 'ABC123' },
+    { promo_code_id: 'promo-2', booking_ref: 'ABC123' },
+  ]
+
+  async function setup(release: jest.Mock) {
+    const made = await makeCapturedPayment({ promos: { release } })
+    made.repo.findPromoUses = jest.fn().mockResolvedValue(uses)
+    const refund = (refund_id: string, fully_refunded: boolean) =>
+      made.svc.recordRefundSucceeded({ payment_id: made.payment.id, refund_id, amount: 120, fully_refunded })
+    return { ...made, refund }
+  }
+
+  it('gives every promo use of the booking back once the fare payment is fully refunded', async () => {
+    const release = jest.fn().mockResolvedValue(undefined)
+    const { refund, repo } = await setup(release)
+
+    await refund('d0000000-0000-4000-8000-000000000001', false)
+    expect(release).not.toHaveBeenCalled()
+
+    await refund('d0000000-0000-4000-8000-000000000002', true)
+    expect(repo.findPromoUses).toHaveBeenCalledWith('bk_test')
+    expect(release.mock.calls).toEqual([
+      ['promo-1', 'ABC123'],
+      ['promo-2', 'ABC123'],
+    ])
+  })
+
+  it('skips a use that was never recorded and still reverses the payment when Feature 4 fails', async () => {
+    const release = jest.fn().mockRejectedValueOnce(new NotFoundException('none')).mockRejectedValueOnce(new Error('db down'))
+    const { refund, repo, payment } = await setup(release)
+
+    await refund('e0000000-0000-4000-8000-000000000001', true)
+
+    expect(release).toHaveBeenCalledTimes(2)
+    expect((await repo.findById(payment.id))?.status).toBe('reversed')
   })
 })

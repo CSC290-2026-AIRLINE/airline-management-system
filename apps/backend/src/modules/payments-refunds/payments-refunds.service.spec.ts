@@ -4,6 +4,7 @@ import { SimulationClock } from '@backend/modules/admin-console/simulation-clock
 import { PaymentsRefundsService } from './payments-refunds.service'
 import { buildSeedRefunds, buildSeedVouchers, InMemoryRefundRepository, seedRepository } from './refund.repository'
 import { CreateRefundRequestDto, IssueCompensationDto, RefundDecisionDto } from './dto/refund-action.dto'
+import { DEMO_CUSTOMER_ID } from './mock-refund-state'
 
 // The service imports the audit writer, which imports DbService. The service only uses Prisma as types, so mocking
 // DbService is enough — no database and no Clerk.
@@ -330,5 +331,73 @@ describe('PaymentsRefundsService — compensation and vouchers', () => {
     const { svc } = await makeService()
 
     await expect(svc.issueCompensation(STAFF, compensation({ booking_reference: 'ZZZZZZ' }))).rejects.toBeInstanceOf(NotFoundException)
+  })
+})
+
+describe('PaymentsRefundsService — Feature 4 fare rule check on a request', () => {
+  const FARE = 'Fare · BKK–CNX · Economy'
+
+  async function makeWithFareRules(fee: jest.Mock | undefined) {
+    const { repo, clock, audit } = await makeService()
+    const listed = await repo.listRefundable(DEMO_CUSTOMER_ID)
+    jest.spyOn(repo, 'listRefundable').mockResolvedValue(
+      listed.map((payment) => ({
+        ...payment,
+        lines: [...payment.lines, { payment_line_id: null, description: FARE, amount: 1200, remaining: 1200, fare_quote_id: 'quote-1' }],
+      })),
+    )
+    const svc = new PaymentsRefundsService(repo, clock, audit as unknown as AuditService, undefined, fee ? { fee } : undefined)
+    const ask = (item: string, amount = 10) =>
+      svc.requestRefund(USER, Object.assign(new CreateRefundRequestDto(), { booking_reference: 'K7QF2M', item, amount, reason: 'x' }))
+    const recordOf = async (reference: string) => (await repo.listRefunds()).find((refund) => refund.reference === reference)!
+    const contextOf = async (reference: string) => (await recordOf(reference)).context
+    return { svc, audit, ask, recordOf, contextOf }
+  }
+
+  it('marks a non-refundable fare as outside the rules, so approving it is an override', async () => {
+    const fee = jest.fn().mockResolvedValue({ allowed: false, fee: null, currency: 'THB' })
+    const { ask, contextOf, audit } = await makeWithFareRules(fee)
+
+    const created = await ask(FARE)
+
+    expect(fee).toHaveBeenCalledWith('quote-1', 'cancel')
+    expect(await contextOf(created.reference)).toMatchObject({
+      fare_rule: 'outside',
+      fare_rule_label: 'Outside rules (non-refundable fare)',
+    })
+    /* The check is recorded with the request, so the Prisma repository reads it back. */
+    expect(audit.tryWrite).toHaveBeenCalledWith(expect.objectContaining({ after: expect.objectContaining({ fare_rule: 'outside' }) }))
+  })
+
+  it('keeps a refundable fare inside the rules and names the cancellation fee', async () => {
+    const fee = jest.fn().mockResolvedValue({ allowed: true, fee: 150, currency: 'THB' })
+    const { ask, contextOf, recordOf } = await makeWithFareRules(fee)
+
+    const created = await ask(FARE, 1000)
+
+    expect(await contextOf(created.reference)).toMatchObject({ fare_rule: 'inside', fare_rule_note: expect.stringContaining('150.00 THB') })
+    expect(await recordOf(created.reference)).toMatchObject({ amount: 850, fee_withheld: 150 })
+  })
+
+  it('refuses a request the cancellation fee would swallow whole', async () => {
+    const fee = jest.fn().mockResolvedValue({ allowed: true, fee: 150, currency: 'THB' })
+    const { ask } = await makeWithFareRules(fee)
+
+    await expect(ask(FARE, 100)).rejects.toThrow(/leaves nothing to refund/)
+  })
+
+  it('does not ask Feature 4 about a line with no quote, and lets staff decide when the rules cannot be read', async () => {
+    const fee = jest.fn().mockRejectedValue(new Error('Fare quote quote-1 not found'))
+    const { ask, contextOf } = await makeWithFareRules(fee)
+
+    const seat = await ask('Seat 12A')
+    expect(fee).not.toHaveBeenCalled()
+    expect((await contextOf(seat.reference)).fare_rule).toBe('inside')
+
+    const fare = await ask(FARE)
+    expect(await contextOf(fare.reference)).toMatchObject({
+      fare_rule: 'inside',
+      fare_rule_note: expect.stringContaining('could not be read'),
+    })
   })
 })

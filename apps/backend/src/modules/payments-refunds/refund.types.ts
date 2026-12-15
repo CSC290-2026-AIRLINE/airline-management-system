@@ -8,7 +8,7 @@ import type { RefundMethod, RefundReason, RefundStatus, VoucherStatus } from './
  * rules said, who decided. Until the real tables are read, the mock keeps them here, next to the row.
  *
  * TODO(F5b): each of these is read from its real source — the booking and line from the payment (`payment_line`), the
- * fare rule check from Feature 4's `quote-fee`, the decision from `audit_log`. `customer_reason` has no column yet:
+ * fare rule check from Feature 4's `quote-fee` (recorded with the request), the decision from `audit_log`. `customer_reason` has no column yet:
  * `refund.reason` is a closed enum and `decision_note` is the staff's note, so the customer's own words are a schema gap
  * to raise with the Database Team.
  */
@@ -130,6 +130,8 @@ export interface RefundableLine {
   amount: number
   /** What is left to ask for: the line's amount minus the refunds that are not rejected or failed. */
   remaining: number
+  /** For a fare line, the coupon's Feature 4 quote, whose fare rules say whether the fare is refundable. */
+  fare_quote_id?: string | null
 }
 
 /** A captured payment of the customer's, with what can still be refunded on it. */
