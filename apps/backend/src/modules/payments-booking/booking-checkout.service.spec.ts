@@ -1,4 +1,4 @@
-import { InternalServerErrorException } from '@nestjs/common'
+import { ForbiddenException, InternalServerErrorException } from '@nestjs/common'
 import { APP_ORIGINS } from '@backend/auth/auth.constants'
 import type { DbService } from '@backend/db/db.service'
 import type { SimulationClock } from '@backend/modules/admin-console/simulation-clock'
@@ -8,6 +8,7 @@ import type { BookingInsuranceService } from '@backend/modules/booking-pnr/insur
 import type { PaymentsCheckoutService } from '@backend/modules/payments-checkout/payments-checkout.service'
 import type { PaymentRecord } from '@backend/modules/payments-checkout/payment.types'
 import { BookingCheckoutService, checkoutResultUrl } from './booking-checkout.service'
+import { StaffCheckoutController } from './checkout.controller'
 import type { CheckoutDto } from './dto/checkout.dto'
 
 jest.mock('@backend/db/db.service', () => ({ DbService: class {} }))
@@ -209,5 +210,38 @@ describe('BookingCheckoutService hosted page return', () => {
       },
       { reuseOpen: true },
     )
+  })
+})
+
+describe('Book for customer checkout scope', () => {
+  it('lets the Book for customer screen pay a booking reference', async () => {
+    const { service, payments } = setup()
+    await service.staffCheckout('key-1', dto('AB12CD'), 'f03.book_for_customer')
+    expect(payments.startCheckout).toHaveBeenCalled()
+  })
+
+  it('refuses cargo checkout for the Book for customer screen without reading the cargo booking', async () => {
+    const { service, db, payments } = setup()
+    await expect(service.staffCheckout('key-1', { cargo_booking_id: 'cargo-1' }, 'f03.book_for_customer')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    )
+    expect(db.cargo_booking.findUnique).not.toHaveBeenCalled()
+    expect(payments.startCheckout).not.toHaveBeenCalled()
+  })
+
+  it('refuses existing-payment checkout for the Book for customer screen', async () => {
+    const { service, payments } = setup()
+    await expect(service.staffCheckout('key-1', { payment_id: 'pay-existing' }, 'f03.book_for_customer')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    )
+    expect(payments.findPaymentById).not.toHaveBeenCalled()
+    expect(payments.startCheckout).not.toHaveBeenCalled()
+  })
+
+  it('passes the screen that opened the route from the controller to the service', async () => {
+    const svc = { staffCheckout: jest.fn().mockResolvedValue({ payment_id: 'pay-1', status: 'captured', checkout_url: null }) }
+    const controller = new StaffCheckoutController(svc as never)
+    await controller.checkout({ screenAccess: { screenCode: 'f03.book_for_customer' } }, 'key-1', dto('AB12CD'))
+    expect(svc.staffCheckout).toHaveBeenCalledWith('key-1', { booking_reference: 'AB12CD' }, 'f03.book_for_customer')
   })
 })

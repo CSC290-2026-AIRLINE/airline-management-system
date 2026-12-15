@@ -1,7 +1,8 @@
-import { Body, Controller, Headers, HttpCode, Post, UseFilters, UsePipes, ValidationPipe } from '@nestjs/common'
+import { Body, Controller, Headers, HttpCode, Post, Req, UseFilters, UsePipes, ValidationPipe } from '@nestjs/common'
 import { CurrentUser } from '@backend/auth/decorators/current-user.decorator'
 import type { AuthenticatedUser } from '@backend/auth/guards/jwt-auth.guard'
 import { RequireScreen } from '@backend/modules/admin-console/decorators/require-screen.decorator'
+import type { ScreenAccess } from '@backend/modules/admin-console/guards/screen-access.guard'
 import { PaymentsErrorFilter } from '@backend/modules/payments-checkout/payments-error.filter'
 import { BookingCheckoutService } from './booking-checkout.service'
 import { CheckoutDto, type CheckoutResultDto } from './dto/checkout.dto'
@@ -29,7 +30,7 @@ export class CheckoutController {
 
 /**
  * `/api/staff/checkout` — the same checkout for a booking an agent made; the payer is the booking's customer. Payment
- * lookup and Book for customer both take payment here, so either screen opens it.
+ * lookup and Book for customer both take payment here; Book for customer is limited to a flight booking reference.
  */
 @Controller('staff/checkout')
 @UseFilters(PaymentsErrorFilter)
@@ -40,7 +41,11 @@ export class StaffCheckoutController {
   @Post()
   @RequireScreen('f5.payment_lookup', 'f03.book_for_customer')
   @HttpCode(200)
-  checkout(@Headers('idempotency-key') idempotencyKey: string | undefined, @Body() dto: CheckoutDto): Promise<CheckoutResultDto> {
-    return this.svc.staffCheckout(idempotencyKey, dto)
+  checkout(
+    @Req() request: { screenAccess?: Pick<ScreenAccess, 'screenCode'> },
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Body() dto: CheckoutDto,
+  ): Promise<CheckoutResultDto> {
+    return this.svc.staffCheckout(idempotencyKey, dto, request.screenAccess?.screenCode)
   }
 }

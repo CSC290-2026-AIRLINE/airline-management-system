@@ -114,9 +114,13 @@ export class BookingCheckoutService {
 
   /**
    * A staff member starts the checkout of a booking they made for a customer. The payer is the booking's customer, so the
-   * payment, the hosted page and the receipt are the customer's, exactly as if they had paid themselves.
+   * payment, the hosted page and the receipt are the customer's, exactly as if they had paid themselves. Book for
+   * customer may only pay a flight booking reference; cargo and existing payments stay on Payment lookup.
    */
-  async staffCheckout(idempotencyKey: string | undefined, dto: CheckoutDto): Promise<CheckoutResultDto> {
+  async staffCheckout(idempotencyKey: string | undefined, dto: CheckoutDto, screenCode?: string): Promise<CheckoutResultDto> {
+    if (screenCode === 'f03.book_for_customer' && (dto.cargo_booking_id || dto.payment_id)) {
+      throw new ForbiddenException('Book for customer can only take payment for a booking reference')
+    }
     if (dto.cargo_booking_id) {
       const cargo = await this.db.cargo_booking.findUnique({
         where: { id: dto.cargo_booking_id },
