@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useAppAuth } from '@staff-web/auth/AuthProvider'
 import { Button } from '@staff-web/components/ui/button'
 import { STATUS_LABEL } from '../approval-labels'
@@ -42,7 +42,11 @@ export function Reschedule({ flight, canChange, busy, onBusy, onNotice, onError,
   const asInstant = (local: string) => localToIso(local.slice(0, 10), local.slice(11, 16), originZone)
   const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e))
 
+  // Bumped on every check and every edit, so a slow availability response for an older time is ignored.
+  const checkRun = useRef(0)
+
   function forgetCheck() {
+    checkRun.current += 1
     setChecks(null)
     setSlot(null)
     setApproval(null)
@@ -56,11 +60,14 @@ export function Reschedule({ flight, canChange, busy, onBusy, onNotice, onError,
   // Read-only: the same gates a reschedule runs, for the flight at the proposed departure.
   async function check() {
     forgetCheck()
+    const run = checkRun.current
+    const stale = () => run !== checkRun.current
     onError(null)
     try {
       const res = await fetchWithAuth(`${BASE}/flights/${flight.id}/availability?dep_at=${encodeURIComponent(asInstant(proposed))}`)
       if (!res.ok) throw new Error(await errorMessage(res))
       const a = (await res.json()) as Availability
+      if (stale()) return
       setChecks(availabilityChecks(a))
       setSlot({ dep_at: a.dep_at, arr_at: a.arr_at })
       // A request for exactly this time may already be approved, for example after picking an offered time on the Approvals page.
@@ -68,6 +75,7 @@ export function Reschedule({ flight, canChange, busy, onBusy, onNotice, onError,
         const list = await fetchWithAuth(`${BASE}/approvals?status=approved&limit=100`)
         if (list.ok) {
           const rows = (await list.json()) as ApprovalRow[]
+          if (stale()) return
           const found = rows.find(
             (r) => r.purpose === 'reschedule' && r.flight_id === flight.id && Date.parse(r.proposed_dep_at) === Date.parse(a.dep_at),
           )
@@ -75,7 +83,7 @@ export function Reschedule({ flight, canChange, busy, onBusy, onNotice, onError,
         }
       }
     } catch (e) {
-      fail(e)
+      if (!stale()) fail(e)
     }
   }
 

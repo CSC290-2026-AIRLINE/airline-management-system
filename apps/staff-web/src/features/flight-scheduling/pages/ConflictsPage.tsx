@@ -5,6 +5,7 @@ import { Callout } from '../components/Callout'
 import { Card } from '../components/Card'
 import { Reschedule, type Slot } from '../components/Reschedule'
 import { CONNECTED } from '../connected'
+import { flightActions } from '../flight-actions'
 import { usePartners } from '../hooks/usePartners'
 import { FormField } from '../components/FormField'
 import { ListState } from '../components/ListState'
@@ -70,6 +71,8 @@ export function ConflictsPage() {
   const available = option?.available === true
   const impact = useResource<FlightImpact>(CONNECTED.impact && active ? `/flights/${active.flight_id}/impact` : null, fetchWithAuth)
   const flight = useResource<FlightDetail>(active && mode === 'Reschedule' ? `/flights/${active.flight_id}` : null, fetchWithAuth)
+  // The same gate as the flight page: a departed or cancelled flight cannot be moved.
+  const can = flight.data ? flightActions(flight.data.status, flight.data.dep_at, flight.data.arr_at, new Date().getTime()) : null
   const partners = active ? partnersFor(active.flight.route.origin, active.flight.route.destination) : []
   const ready = available && mode !== 'Reschedule' && reason !== '' && (mode === 'Cancel and refund' || pick !== '')
 
@@ -262,11 +265,16 @@ export function ConflictsPage() {
               <>
                 {flight.error && <p role="alert">Could not load the flight: {flight.error}</p>}
                 {flight.loading && <p>Loading flight…</p>}
+                {flight.data?.id === active.flight_id && can && !can.change && (
+                  <Callout tone="info">
+                    <b>This flight {can.reason}.</b> It can no longer be rescheduled.
+                  </Callout>
+                )}
                 {flight.data?.id === active.flight_id && (
                   <Reschedule
                     key={active.id}
                     flight={flight.data}
-                    canChange
+                    canChange={can?.change === true}
                     busy={busy}
                     onBusy={setBusy}
                     onNotice={say}
